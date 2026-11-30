@@ -7,7 +7,17 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115,<1.0",
     "httpx>=0.28,<1.0",
+    "langchain-text-splitters>=0.3,<1.0",
     "uvicorn>=0.34,<1.0",
+]
+
+[project.optional-dependencies]
+# Retrieval backends are optional because they are large: the embedding extra
+# pulls a local model runtime. The pipeline depends on protocols, so the suite
+# and the rest of the backend run without them; install to index for real.
+rag = [
+    "chromadb>=0.5,<2.0",
+    "sentence-transformers>=3.0,<6.0",
 ]
 
 [dependency-groups]
