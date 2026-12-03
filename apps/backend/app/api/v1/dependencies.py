@@ -1,7 +1,8 @@
 from collections.abc import AsyncGenerator
+from secrets import compare_digest
 from typing import Protocol
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from app.api.v1.contracts import (
     ChatRequest,
@@ -57,8 +58,7 @@ class TokenService(Protocol):
     ) -> TokenResponse: ...
 
 
-# Approved team boundary: teammates own use cases, persistence and provider calls.
-# Until those services are wired here, fail with 503, never fabricated success.
+# Unwired integrations fail with 503, never fabricated success.
 def get_chat_service() -> ChatService:
     raise HTTPException(status_code=503, detail="Chat service unavailable")
 
@@ -67,16 +67,43 @@ def get_chat_stream_service() -> ChatStreamService:
     raise HTTPException(status_code=503, detail="Chat service unavailable")
 
 
-def get_history_service() -> HistoryService:
-    raise HTTPException(status_code=503, detail="History service unavailable")
+def require_profile_access(request: Request, unavailable: str) -> None:
+    token = getattr(request.app.state, "profile_token", None)
+    if token is None:
+        raise HTTPException(503, unavailable)
+    headers = request.headers.getlist("authorization")
+    authorization = headers[0] if len(headers) == 1 else ""
+    scheme, _, credential = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not compare_digest(
+        credential.encode(), token.encode()
+    ):
+        raise HTTPException(
+            401,
+            "Profile authorization required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+def get_history_service(request: Request) -> HistoryService:
+    service = getattr(request.app.state, "history_service", None)
+    unavailable = "History service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
 
 
 def get_document_service() -> DocumentService:
     raise HTTPException(status_code=503, detail="Document service unavailable")
 
 
-def get_settings_service() -> SettingsService:
-    raise HTTPException(status_code=503, detail="Settings service unavailable")
+def get_settings_service(request: Request) -> SettingsService:
+    service = getattr(request.app.state, "settings_service", None)
+    unavailable = "Settings service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
 
 
 def get_token_service() -> TokenService:

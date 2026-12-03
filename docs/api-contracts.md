@@ -3,13 +3,19 @@
 These provisional contracts belong to the HTTP boundary, not to implemented use
 cases. All paths below have prefix `/api/v1`. JSON is the request/response format
 except the POST SSE response described below.
-Only Health works without an injected service; the other operations return 503,
-not simulated success. No persistence, credential storage, document indexing,
-provider calls, authentication, or credential verification is implemented.
+Health, History, and Settings work in the local application. History and Settings
+require local SQLite and a configured profile bearer on every read and write.
+Send it only in the `Authorization: Bearer …` header over loopback. Missing or
+invalid authorization for an available profile returns HTTP 401 with
+`WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`.
+Missing or invalid server configuration uses the same service-specific 503 as
+unavailable storage. Health is public; chat, streaming, documents, and tokens
+still return 503 unless overridden. Provider credential storage and verification,
+document indexing, and provider calls are not implemented.
 
 ## Operations
 
-| Method and path | Request | Success (HTTP 200, injected service only) |
+| Method and path | Request | Success (HTTP 200 unless noted) |
 | --- | --- | --- |
 | `GET /health` | None | `{"status":"ok"}` |
 | `POST /chat` | Required `message: string`; optional `chat_id: string or null` (default null), `document_ids: string[]` (default []) | `chat_id: string`, `message_id: string`, `message: string` |
@@ -51,6 +57,11 @@ PATCH fields as optional but non-null, with `minProperties: 1` to reject empty
 objects. Runtime validators enforce the same rules. Response objects expose
 only declared fields.
 
+Settings persist only the provider and model. A new profile defaults to
+`{"provider":"openai","model":"gpt-5"}`. Changing the provider alone leaves the
+model unchanged. The backend does not validate provider/model compatibility or
+contact the provider.
+
 ## History and document association seams
 
 `ChatSummary` has `chat_id`, `title` (empty allowed, at most 80 characters),
@@ -69,7 +80,9 @@ service-reported missing chats. Deletion delegates once and returns 204 without 
 body: the service owns
 removing messages and associations, never documents or user files. The service
 also owns persistent, non-AI title generation from the first message (max 80).
-No deletion, generation or persistence is implemented here.
+Local SQLite deletes the chat, its messages, and message attachment references
+in one transaction. It does not delete documents or files. The first stored
+message supplies the persistent title (first 80 characters, without AI).
 
 `ChatService.send` must validate all document IDs before any mutation and raise
 422 `{"detail":"Unknown document ID"}` for unknown IDs. The adapter validates
@@ -125,7 +138,8 @@ event/payload models; consumers must parse SSE framing before decoding data.
 
 ## Errors and secret handling
 
-Missing service dependencies raise HTTP 503 with these exact JSON bodies:
+Missing service dependencies raise HTTP 503 with these exact JSON bodies. The
+History and Settings bodies also apply when their local storage is unavailable:
 
 - Chat: `{"detail":"Chat service unavailable"}`
 - History (list/messages/delete): `{"detail":"History service unavailable"}`
@@ -185,11 +199,9 @@ until secure storage and access policy are implemented separately.
 
 ## Extending the service seams
 
-The team approved routers/contracts now while teammates own business logic,
-persistence, and provider adapters. See the ownership/503 comment in
-`apps/backend/app/api/v1/dependencies.py`; missing integrations must never become
-success fallbacks. `main.py` includes the central `api/v1/router.py`; the existing
-Health route stays independent of services.
+The application lifespan wires History and Settings to SQLite. Missing
+integrations must never become success fallbacks. The Health route stays
+independent of services and database readiness.
 
 Implement the corresponding asynchronous Protocol outside the HTTP layer:
 
@@ -205,10 +217,9 @@ Implement the corresponding asynchronous Protocol outside the HTTP layer:
 - `TokenService.status() -> list[TokenResponse]`
 
 Replace only the relevant `get_*_service` wiring when its real implementation is
-ready. Until then leave its explicit 503. Keep provisional schemas close to the
-routes; do not create database/service implementations just to populate folders.
-Tests use `app.dependency_overrides[get_*_service]` with in-memory fakes and clear
-overrides afterwards. Run locked pytest and Ruff from `apps/backend` (see its
+ready. Until then leave its explicit 503. Contract tests can override the getters
+with `app.dependency_overrides[get_*_service]`. SQLite integration tests run the
+real lifespan with a temporary path passed to `create_app(database_path=...)`. Run locked pytest and Ruff from `apps/backend` (see its
 README); verify delegation, no calls/mutation for invalid inputs, secret-safe
 errors, OpenAPI, and the unchanged Health response. Commit/PR explanations of
 this ownership decision are handled by the integration owner separately.

@@ -1,10 +1,10 @@
 # Deski backend
 
 FastAPI HTTP contracts with a deterministic health route and injectable Chat,
-History, Document, Settings, and Token service boundaries. There is no database, AI/RAG
-implementation, authentication, credential storage, token issuance, or desktop
-process orchestration. Token means a provider credential, not an issued session
-or authentication token.
+History, Document, Settings, and Token service boundaries. History and Settings
+use a local SQLite database and require a local profile bearer. There is no
+AI/RAG implementation, credential storage, token issuance, or desktop process
+orchestration. The `/tokens` API concerns provider credentials, not profile access.
 
 ## Requirements and setup
 
@@ -22,20 +22,23 @@ The explicit development bind is loopback only. Stop the server with Ctrl-C.
 `{"status":"ok"}`. This is a liveness response, not a database or AI readiness
 check. FastAPI's development API docs are at `/docs`.
 
-No environment variables or secrets are required. No CORS middleware is enabled;
-future desktop integration must explicitly decide its permitted origins rather
-than enabling wildcard CORS. This unauthenticated development scaffold is not a
-production deployment configuration and must not be exposed to a network.
+Health needs no credential. To enable History and Settings, have the trusted
+local launcher generate a fresh URL-safe bearer from at least 32 cryptographically
+random bytes (for example with `secrets.token_urlsafe(32)`), retain it in memory,
+and pass it privately as `DESKI_PROFILE_TOKEN` in the backend child's environment.
+Use the same value in the client's `Authorization: Bearer …` header. Do not put it
+in command arguments, URLs, files, or logs. Missing or invalid server configuration
+leaves these operations at 503; with a configured live service, missing or invalid
+authorization returns 401. Restart with a fresh bearer to rotate it. No CORS
+middleware is enabled. Keep the backend on loopback; do not expose it to a network.
 
 ## API contracts and teammate integration
 
 All routes use `/api/v1`. Health remains exactly HTTP 200 `{"status":"ok"}`.
-The approved team decision is to ship routers/contracts now without implementing
-teammates' use cases: every unwired service fails explicitly with HTTP 503,
-never a fabricated success. The ownership/503 comment is beside dependency
-wiring in `app/api/v1/dependencies.py`.
+History and Settings are wired at startup. Chat, streaming, documents, and tokens
+remain unwired and fail explicitly with HTTP 503, never fabricated success.
 
-| Operation | Input | Success with injected service (HTTP 200) |
+| Operation | Input | Success (HTTP 200 unless noted) |
 | --- | --- | --- |
 | `POST /chat` | `message`, optional `chat_id`, `document_ids` (default []) | `chat_id`, `message_id`, `message` |
 | `POST /chat/stream` | Same as POST /chat | POST SSE: start, delta*, done or error |
@@ -85,7 +88,26 @@ History dates are timezone-aware and normalized to UTC ISO8601 by the adapter,
 which also guarantees ordering. Empty titles are allowed (max 80 characters).
 Services own title generation/persistence, unknown-document 422 validation before
 mutation, missing-chat 404, and deletion of messages/associations without removing
-documents/files. None of these storage effects is implemented.
+documents/files. SQLite implements history reads and atomic chat deletion; chat
+and document endpoints remain unwired.
+
+## Local storage
+
+Startup creates `Deski/deski.sqlite3` under the local user data directory:
+`~/Library/Application Support` on macOS, `%LOCALAPPDATA%` (or `~/AppData/Local`)
+on Windows, and `$XDG_DATA_HOME` (absolute paths only) or `~/.local/share`
+elsewhere. Importing the app does not open or create the database. On POSIX the
+Deski directory and database must be owned by the current user and inaccessible
+to other users; new paths use modes `0700` and `0600`. Windows uses inherited
+profile permissions. The database is not encrypted and does not store credentials.
+Only run the server on loopback.
+
+The initial settings are `openai` and `gpt-5`. PATCH persists only supplied
+fields and does not check with a provider. When startup cannot initialize the
+database, History and Settings return their documented 503 until restart; Health
+remains a liveness check. Storage errors during requests also return those 503s.
+Run lifespan integration tests with `create_app(database_path=..., profile_token=...)`,
+a synthetic bearer, and a private temporary directory, not the default user profile.
 
 POST `/chat/stream` uses a separate `ChatStreamService.open` async-generator seam;
 missing wiring returns the same Chat 503. Acquisition and the first start event
@@ -101,13 +123,12 @@ Keys use `SecretStr`, are not echoed, stored, verified, or sent to providers;
 there is no expiry assumption. OpenAPI contains no credential examples. Do not
 send secrets to other routes: validation is redacted, but their successful
 responses or intentional service HTTP errors are not credential boundaries.
-This is still an unauthenticated development-only API.
 
 [Complete contracts and extension instructions](../../docs/api-contracts.md)
 describe bounds, errors, and service Protocols. Implement those async interfaces
 in teammate-owned modules, then replace the corresponding `get_*_service`
-wiring. Keep defaults at 503 until real services exist. Tests override these
-getters with fakes; no success fallback is enabled in the application.
+wiring. Keep defaults at 503 until real services exist. Tests can override these getters with fakes; no simulated success fallback is
+enabled in the application.
 
 ## Checks
 
@@ -144,7 +165,9 @@ for exact commands, lifecycle guarantees, packaging limits, and unverified platf
 - `app/main.py`: ASGI application composition and router registration.
 - `app/api/v1/`: central router, HTTP contracts, Protocols and dependency getters;
   keep transport concerns here. These schemas are provisional boundary models.
-- `tests/`: observable API behavior through httpx's ASGI transport.
+- `app/services/`: History and Settings operations behind repository ports.
+- `app/db/`: SQLite schema, adapters, and transaction boundaries.
+- `tests/`: observable API behavior in process, including real SQLite.
 
 The following boundaries are reserved, documented here instead of creating empty
 modules. Create them only when real functionality needs them:
@@ -152,13 +175,11 @@ modules. Create them only when real functionality needs them:
 | Future path | Responsibility |
 | --- | --- |
 | `app/core/` | Validated settings and cross-cutting application policy |
-| `app/db/` | Database connections, persistence, and transaction boundaries |
 | `app/schemas/` | Shared domain schemas if later needed beyond the API boundary |
-| `app/services/` | Application use cases independent of HTTP transport |
 | `app/rag/` | Retrieval and indexing workflows |
 | `app/llm/` | Model-provider adapters and model-call boundaries |
 
 Future routes should call application services rather than implement persistence
-or provider calls directly. Database selection, migrations, model providers,
-secrets, authentication, CORS policy, and desktop-managed startup remain separate
+or provider calls directly. Future schema upgrades, model providers, secrets,
+CORS policy, and desktop-managed startup remain separate
 work; none are implied or provisioned by this foundation.

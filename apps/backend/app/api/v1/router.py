@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.v1.contracts import (
     ChatRequest,
@@ -23,6 +23,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.history import router as history_router
 from app.api.v1.streaming import router as streaming_router
 from app.api.v1.tokens import router as token_router
+from app.services import StorageUnavailable
 
 router = APIRouter()
 router.include_router(health_router)
@@ -58,7 +59,10 @@ async def documents(
 async def settings(
     service: Annotated[SettingsService, Depends(get_settings_service)],
 ) -> SettingsResponse:
-    return await service.get()
+    try:
+        return await service.get()
+    except StorageUnavailable:
+        raise HTTPException(503, "Settings service unavailable") from None
 
 
 @services.patch("/settings", tags=["settings"], response_model=SettingsResponse)
@@ -66,7 +70,10 @@ async def update_settings(
     payload: SettingsPatch,
     service: Annotated[SettingsService, Depends(get_settings_service)],
 ) -> SettingsResponse:
-    return await service.update(payload)
+    try:
+        return await service.update(payload)
+    except StorageUnavailable:
+        raise HTTPException(503, "Settings service unavailable") from None
 
 
 router.include_router(services)
