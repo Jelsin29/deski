@@ -4,14 +4,16 @@ import stat
 from asyncio import run
 from contextlib import closing
 from shutil import copy2
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.contracts import HistoryMessage
+from app.db import sqlite
 from app.db.history import append_message, create_chat
-from app.db.sqlite import Database
+from app.db.sqlite import Database, profile_database_path
 from app.main import create_app
 from app.services.history import ChatNotFound, HistoryRepository, LocalHistory
 
@@ -218,6 +220,127 @@ def test_storage_failure_keeps_health_and_errors_safe(database_path):
                 {"detail": f"{service} service unavailable"},
             )
         assert not list(database_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("platform", "os_name", "env_key", "env_path", "expected"),
+    [
+        ("darwin", "posix", "XDG_DATA_HOME", "absolute", "Library/Application Support"),
+        ("win32", "nt", "LOCALAPPDATA", "absolute", "custom"),
+        ("win32", "nt", "LOCALAPPDATA", None, "AppData/Local"),
+        ("linux", "posix", "XDG_DATA_HOME", "absolute", "custom"),
+        ("linux", "posix", "XDG_DATA_HOME", "relative", ".local/share"),
+    ],
+)
+def test_profile_database_path_selection(
+    tmp_path, monkeypatch, platform, os_name, env_key, env_path, expected
+):
+    home = tmp_path / "home"
+    custom = tmp_path / "custom"
+    env = {}
+    if env_path is not None:
+        env[env_key] = str(custom) if env_path == "absolute" else env_path
+    monkeypatch.setattr(sqlite, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(sqlite, "os", SimpleNamespace(name=os_name, environ=env))
+    monkeypatch.setattr(sqlite.Path, "home", classmethod(lambda cls: home))
+
+    root = custom if expected == "custom" else home / expected
+    assert profile_database_path() == root / "Deski" / "deski.sqlite3"
+
+
+@pytest.mark.parametrize(
+    ("target", "mode", "links"),
+    [
+        ("directory", stat.S_IFLNK | 0o700, 1),
+        ("directory", stat.S_IFDIR | 0o755, 1),
+        ("file", stat.S_IFREG | 0o600, 2),
+        ("file", stat.S_IFREG | 0o644, 1),
+    ],
+)
+def test_settings_reject_unsafe_database_metadata(
+    local_client, database_path, monkeypatch, target, mode, links
+):
+    path = "/api/v1/settings"
+    before = database_path.read_bytes()
+    target_path = database_path if target == "file" else database_path.parent
+    real_lstat = sqlite.Path.lstat
+    owner = database_path.parent.stat().st_uid
+
+    def lstat(path):
+        if path == target_path:
+            return SimpleNamespace(st_mode=mode, st_nlink=links, st_uid=owner)
+        if path == database_path.parent:
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=owner)
+        return real_lstat(path)
+
+    with monkeypatch.context() as platform:
+        platform.setattr(
+            sqlite, "os", SimpleNamespace(name="posix", getuid=lambda: owner)
+        )
+        platform.setattr(sqlite.Path, "lstat", lstat)
+        response = local_client.patch(path, json={"model": "rejected"})
+
+    assert (response.status_code, response.content) == (
+        503,
+        b'{"detail":"Settings service unavailable"}',
+    )
+    assert database_path.read_bytes() == before
+    assert local_client.get(path).json() == {"provider": "openai", "model": "gpt-5"}
+
+
+def test_startup_does_not_overwrite_unclaimed_database(database_path):
+    database_path.parent.mkdir(mode=0o700)
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.execute("CREATE TABLE unrelated (value TEXT)")
+        with connection:
+            connection.execute("INSERT INTO unrelated VALUES ('keep')")
+    database_path.chmod(0o600)
+    before = database_path.read_bytes()
+
+    with profile_client(database_path) as client:
+        response = client.get("/api/v1/settings")
+        assert (response.status_code, response.content) == (
+            503,
+            b'{"detail":"Settings service unavailable"}',
+        )
+        assert client.get("/api/v1/health").json() == {"status": "ok"}
+
+    assert database_path.read_bytes() == before
+
+
+def test_startup_cannot_create_database_under_file(database_path):
+    parent = database_path.parent
+    parent.write_bytes(b"keep this file")
+
+    with profile_client(database_path) as client:
+        response = client.get("/api/v1/settings")
+        assert (response.status_code, response.content) == (
+            503,
+            b'{"detail":"Settings service unavailable"}',
+        )
+        assert client.get("/api/v1/health").json() == {"status": "ok"}
+
+    assert parent.read_bytes() == b"keep this file"
+
+
+def test_missing_settings_row_is_unavailable_and_patch_does_not_recreate_it(
+    local_client, database_path
+):
+    with Database(database_path).transaction(write=True) as connection:
+        connection.execute("DELETE FROM settings")
+    before = database_path.read_bytes()
+    path = "/api/v1/settings"
+
+    for response in (
+        local_client.get(path),
+        local_client.patch(path, json={"model": "rejected"}),
+        local_client.get(path),
+    ):
+        assert (response.status_code, response.content) == (
+            503,
+            b'{"detail":"Settings service unavailable"}',
+        )
+    assert database_path.read_bytes() == before
 
 
 def test_runtime_storage_failure_does_not_recreate_database(

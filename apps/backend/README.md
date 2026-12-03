@@ -163,6 +163,20 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
+If coverage.py 7.13.4 is already available in the backend environment, measure
+all production modules (not just the modules imported by a selected test):
+
+```sh
+coverage_dir=$(mktemp -d)
+export COVERAGE_FILE="$coverage_dir/.coverage"
+uv run --locked --no-sync python -m coverage run --branch --source=app -m pytest
+uv run --locked --no-sync python -m coverage json --fail-under=100 -o "$coverage_dir/coverage.json"
+```
+
+The JSON reports line and branch totals separately. Both covered counts must
+equal their respective totals, and `files` must include every Python source under
+`app/`. The project lockfile does not yet provision coverage.py in a fresh clone.
+
 The health and contract tests use httpx's ASGI transport in process; they do not
 start a server or exercise Electron, platform networking, or desktop/backend
 integration. Contract tests verify delegation through fake services, rejected

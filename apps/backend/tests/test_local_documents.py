@@ -6,11 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1.contracts import HistoryMessage
+from app.db.documents import DocumentStore
 from app.db.history import create_chat
 from app.db.schema import APPLICATION_ID, SCHEMA_V1
 from app.db.sqlite import Database
 from app.main import create_app
-from app.services.documents import UnknownDocument
+from app.services import StorageUnavailable
+from app.services.documents import Document, UnknownDocument
 
 TOKEN = "synthetic-profile-token-for-local-tests-only"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -81,6 +83,19 @@ def test_document_persists_and_survives_chat_deletion(path):
             404,
             b'{"detail":"Chat not found"}',
         )
+
+
+def test_duplicate_document_id_preserves_original_record(path):
+    database = Database(path)
+    database.initialize()
+    store = DocumentStore(database)
+    original = Document("fixed-id", "original", "original text")
+    store.insert(original)
+
+    with pytest.raises(StorageUnavailable):
+        store.insert(Document("fixed-id", "replacement", "replacement text"))
+
+    assert store.fetch(("fixed-id",)) == {"fixed-id": original}
 
 
 def test_rejected_documents_do_not_touch_database(path):

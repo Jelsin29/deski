@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from app.llm.openai import OpenAIChatAdapter, ProviderError
+from app.llm.openai import OpenAIChatAdapter, ProviderError, _sse_lines
 
 MESSAGES = [{"role": "user", "content": "Hello"}]
 CALL = {"model": "fixture-model", "messages": MESSAGES, "credential": "fixture-key"}
@@ -30,6 +30,7 @@ def test_completion_posts_explicit_call_data():
     "url",
     [
         "http://fixture.test/chat",
+        "https://[fixture.test/chat",
         "https://fixture-key@fixture.test/chat",
         "https://fixture.test/chat?key=fixture-key",
         "https://fixture.test/chat#fragment",
@@ -68,6 +69,40 @@ def test_completion_failures_are_safe_and_never_follow_redirects(result, caplog)
     assert "fixture-key" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {"error": "fixture diagnostic", "choices": [{"message": {"content": "Hi"}}]},
+        {"choices": "not a list"},
+        {"choices": [None]},
+        {"choices": []},
+        {"choices": [{"message": {"content": 42}}]},
+    ],
+)
+def test_completion_rejects_payloads_without_usable_text(payload):
+    adapter = OpenAIChatAdapter(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+    )
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(adapter.complete(**CALL))
+
+    assert error.value.__context__ is None
+
+
+def test_invalid_credential_never_reaches_transport():
+    def respond(request):
+        pytest.fail("Invalid credentials must be rejected before sending a request")
+
+    adapter = OpenAIChatAdapter(transport=httpx.MockTransport(respond))
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(adapter.complete(**{**CALL, "credential": "invalid credential"}))
+
+    assert error.value.__context__ is None
+
+
 class FixtureStream(httpx.AsyncByteStream):
     def __init__(self, chunks, *, wait=False):
         self.chunks = chunks
@@ -102,6 +137,7 @@ def test_stream_frames_events_and_closes_at_done():
     body = FixtureStream(
         [
             b": keepalive\r\n\r\n",
+            b'data: {"choices":[],"usage":{"total_tokens":1}}\r\n\r\n',
             b'data: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n',
             DELTA[:12],
             DELTA[12:],
@@ -145,6 +181,8 @@ def test_stream_preserves_unicode_separators_inside_json(ending):
     [
         ([DELTA], "text/event-stream"),
         ([b"data: fixture-key\n\n"], "text/event-stream"),
+        ([b'data: {"choices":[{"delta":null}]}\n\n'], "text/event-stream"),
+        ([b"data: [DONE]"], "text/event-stream"),
         ([b'data: {"choices":[{"delta":{"content":42}}]}\n\n'], "text/event-stream"),
         ([DELTA], "application/json"),
     ],
@@ -162,6 +200,18 @@ def test_stream_protocol_failure_closes_safely(chunks, content_type):
         asyncio.run(collect())
     assert error.value.__context__ is None
     assert body.closed
+
+
+def test_sse_line_splitter_preserves_split_crlf_and_unterminated_tail():
+    async def chunks():
+        # HTTPX filters empty text chunks; exercise the splitter's iterator contract.
+        for chunk in ("first\r", "", "\nsecond", "\nlast"):
+            yield chunk
+
+    async def collect():
+        return [line async for line in _sse_lines(chunks())]
+
+    assert asyncio.run(collect()) == ["first", "second", "last"]
 
 
 def test_stream_early_exit_closes():

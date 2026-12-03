@@ -182,6 +182,21 @@ def test_upstream_rejection_is_safe_and_leaves_no_chat(chat_client, path):
     assert client.get("/api/v1/chats").json() == []
 
 
+def test_oversized_completion_is_unavailable_and_does_not_save(chat_client):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(lambda: completion("x" * 10_001))
+
+    response = client.post("/api/v1/chat", json={"message": "question"})
+
+    assert (response.status_code, response.content) == (
+        503,
+        b'{"detail":"Chat service unavailable"}',
+    )
+    assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []
+
+
 def test_stream_truncation_has_error_and_keeps_existing_history(chat_client):
     client, _, replies = chat_client
     configure(client)
@@ -211,6 +226,35 @@ def test_stream_truncation_has_error_and_keeps_existing_history(chat_client):
     )
     assert client.get(path).json() == history
     assert client.get("/api/v1/chats").json() == chats
+
+
+def test_stream_rejects_delta_over_total_limit_without_saving(chat_client):
+    client, calls, replies = chat_client
+    configure(client)
+    at_limit = "x" * 10_000
+
+    def event(text):
+        return "data: " + json.dumps({"choices": [{"delta": {"content": text}}]})
+
+    replies.append(
+        lambda: stream("\n\n".join([event(at_limit), event("!"), "data: [DONE]", ""]))
+    )
+
+    response = client.post("/api/v1/chat/stream", json={"message": "question"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/event-stream; charset=utf-8"
+    start = response.text.split("\n\n", 1)[0]
+    assert start.startswith("event: start\ndata: ")
+    chat_id = json.loads(start.split("data: ", 1)[1])["chat_id"]
+    assert response.text == (
+        f'event: start\ndata: {{"chat_id":"{chat_id}"}}\n\n'
+        f'event: delta\ndata: {{"text":"{at_limit}"}}\n\n'
+        'event: error\ndata: {"detail":"Chat stream failed"}\n\n'
+    )
+    assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []
+    assert client.get(f"/api/v1/chats/{chat_id}/messages").status_code == 404
 
 
 def test_deleting_chat_during_generation_cannot_resurrect_it(chat_client):
