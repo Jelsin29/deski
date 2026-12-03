@@ -9,8 +9,9 @@ Send it only in the `Authorization: Bearer …` header over loopback. Missing or
 invalid authorization for an available profile returns HTTP 401 with
 `WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`.
 Missing or invalid server configuration uses the same service-specific 503 as
-unavailable storage. Health is public; chat, streaming, and tokens
-still return 503 unless overridden. Provider credential storage and verification,
+unavailable storage. Tokens also require the profile bearer but do not require
+SQLite; their distinct error bodies are defined below. Health is public; chat
+and streaming still return 503 unless overridden. Provider verification,
 document indexing, and provider calls are not implemented.
 
 ## Operations
@@ -23,7 +24,7 @@ document indexing, and provider calls are not implemented.
 | `GET /chats` | None | `ChatSummary[]`, newest updated first |
 | `GET /chats/{chat_id}/messages` | Opaque chat ID | `HistoryMessage[]`, oldest created first |
 | `DELETE /chats/{chat_id}` | Opaque chat ID | HTTP **204**, no body |
-| `GET /tokens` | None | `[{"provider":"openai","configured":false},{"provider":"anthropic","configured":true}]` (example metadata) |
+| `GET /tokens` | None | `[{"provider":"openai","configured":false},{"provider":"anthropic","configured":false}]` (example metadata) |
 | `POST /documents` | Required `document_name: string`, `content: string` | `document_id: string`, `document_name: string` |
 | `GET /settings` | None | `provider: Provider`, `model: string` |
 | `PATCH /settings` | `provider: Provider` and/or `model: string` | Complete `provider`, `model` pair |
@@ -51,7 +52,9 @@ String lengths are inclusive character counts, not byte/upload limits:
 | Token `api_key` (request only) | 1 | 4,096 |
 
 Every string above must contain a non-whitespace character. Values are not
-trimmed or normalized. Non-string JSON values are rejected. Request objects
+trimmed or normalized. The live OpenAI token service rejects credentials containing
+whitespace or characters outside printable ASCII with a sanitized 422. Non-string
+JSON values are rejected. Request objects
 reject unknown fields. Explicit null is accepted only for optional `chat_id`.
 PATCH must contain at least one known field; `{}` and null field values are
 invalid. Omitted PATCH fields must remain unchanged; services use
@@ -181,24 +184,26 @@ Non-token slash-routing behavior is unchanged.
 
 Token routes alone replace validation errors (including malformed JSON and
 invalid provider paths) with HTTP 422 `{"detail":"Invalid token request"}`.
-Token service HTTP exceptions keep their status but discard detail and headers:
-503 uses the unavailable body above; other statuses use
-`{"detail":"Token request failed"}`. Unexpected exceptions, including invalid
+Token HTTP exceptions (including from the profile guard) keep their status but
+discard detail and headers: 503 uses the unavailable body above; other statuses
+use `{"detail":"Token request failed"}`. A missing or invalid bearer with a
+configured profile therefore returns 401 without a `WWW-Authenticate` header. Unexpected exceptions, including invalid
 service responses, return HTTP 500 `{"detail":"Token service failed"}`. This
 boundary does not log request bodies or caught exceptions. Its existing route
 handler and path guard take precedence over the ordinary error policy; token
 messages and header redaction are unchanged.
 
 `api_key` uses Pydantic `SecretStr`; OpenAPI marks it write-only/password and
-contains no credential examples. Plaintext is accessible to the future service
-only via `get_secret_value()`. Success contains metadata only. A submitted key is
-data for a future secure-storage service, not a credential validated against a
-provider. No format/prefix, expiry, or provider-validity assumptions are made.
-`configured` reports service metadata, not proof of provider access. Today keys
-are neither stored nor forwarded. Future services must not log plaintext, include
-it in response metadata, or add credential examples to OpenAPI. The token routes do not yet have an access policy; never expose this API to a
-network or use real provider credentials until that policy and secure storage are
-implemented.
+contains no credential examples. Success contains metadata only. An authorized
+`PUT /tokens/openai` replaces the current OpenAI credential in this backend
+instance's memory. `configured` means a credential is present, not that it has
+been verified with the provider. No format/prefix, expiry, or provider-validity
+assumptions are made. Anthropic metadata remains unconfigured and an authorized
+`PUT /tokens/anthropic` with valid input returns 503
+`{"detail":"Token service unavailable"}` without changing any credential.
+Credentials are lost on backend restart and are never put in SQLite, a file,
+or the OS keychain. This API does not send credentials to providers, return
+them, or log them. Keep the backend on loopback.
 
 ## Extending the service seams
 

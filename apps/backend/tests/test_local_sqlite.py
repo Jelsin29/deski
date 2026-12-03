@@ -338,9 +338,6 @@ def test_composed_app_preserves_unwired_public_contracts(local_client):
     for method, path, body, service in [
         ("POST", "chat", {"message": "ok"}, "Chat"),
         ("POST", "chat/stream", {"message": "ok"}, "Chat"),
-        ("GET", "tokens", None, "Token"),
-        ("PUT", "tokens/openai", {"api_key": "synthetic"}, "Token"),
-        ("PUT", "tokens/openai", {"api_key": None}, "Token"),
     ]:
         response = local_client.request(method, f"/api/v1/{path}", json=body)
         assert (response.status_code, response.json()) == (

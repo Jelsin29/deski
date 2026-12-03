@@ -1,10 +1,10 @@
 # Deski backend
 
 FastAPI HTTP contracts with a deterministic health route and injectable Chat,
-History, Document, Settings, and Token service boundaries. History, Documents, and Settings
-use a local SQLite database and require a local profile bearer. There is no
-AI/RAG implementation, credential storage, token issuance, or desktop process
-orchestration. The `/tokens` API concerns provider credentials, not profile access.
+History, Document, Settings, and Token service boundaries. History, Documents, and
+Settings use SQLite and require a local profile bearer. The same bearer protects
+`/tokens`, which manages separate provider credentials in process memory. Chat and
+RAG are not wired; the backend does not issue profile tokens or manage the desktop process.
 
 ## Requirements and setup
 
@@ -22,7 +22,7 @@ The explicit development bind is loopback only. Stop the server with Ctrl-C.
 `{"status":"ok"}`. This is a liveness response, not a database or AI readiness
 check. FastAPI's development API docs are at `/docs`.
 
-Health needs no credential. To enable History, Documents, and Settings, have the trusted
+Health needs no credential. To enable History, Documents, Settings, and Tokens, have the trusted
 local launcher generate a fresh URL-safe bearer from at least 32 cryptographically
 random bytes (for example with `secrets.token_urlsafe(32)`), retain it in memory,
 and pass it privately as `DESKI_PROFILE_TOKEN` in the backend child's environment.
@@ -35,8 +35,8 @@ middleware is enabled. Keep the backend on loopback; do not expose it to a netwo
 ## API contracts and teammate integration
 
 All routes use `/api/v1`. Health remains exactly HTTP 200 `{"status":"ok"}`.
-History, Documents, and Settings are wired at startup. Chat, streaming, and tokens
-remain unwired and fail explicitly with HTTP 503, never fabricated success.
+History, Documents, Settings, and OpenAI token configuration are wired. Chat and
+streaming are unwired and return HTTP 503, never fabricated success.
 
 | Operation | Input | Success (HTTP 200 unless noted) |
 | --- | --- | --- |
@@ -119,19 +119,35 @@ framed `event:` and JSON `data:` lines. Events carry start `{chat_id}`, delta
 `{text}`, done `{message_id}`, or error `{detail}`. After start all failures use
 fixed `Chat stream failed` detail and close, without a subsequent done. Done is
 also terminal; disconnect/cancellation closes the upstream generator and
-propagates cancellation. No provider/network/persistence implementation is added.
+propagates cancellation. No provider or persistence service is wired to this route yet.
 See the complete contracts for producer obligations, bounds, and framing types.
 
-Keys use `SecretStr`, are not echoed, stored, verified, or sent to providers;
-there is no expiry assumption. OpenAPI contains no credential examples. Do not
-send secrets to other routes: validation is redacted, but their successful
-responses or intentional service HTTP errors are not credential boundaries.
+Keys use `SecretStr` at the HTTP boundary. OpenAI keys remain in memory until
+replacement or restart; they are not echoed, persisted, or verified by `/tokens`.
+The service rejects keys containing whitespace or non-printable-ASCII characters
+rather than recording a key the HTTP adapter cannot send. OpenAPI has no credential
+examples. Do not send secrets to unrelated routes.
 
 [Complete contracts and extension instructions](../../docs/api-contracts.md)
 describe bounds, errors, and service Protocols. Implement those async interfaces
 in teammate-owned modules, then replace the corresponding `get_*_service`
 wiring. Keep defaults at 503 until real services exist. Tests can override these getters with fakes; no simulated success fallback is
 enabled in the application.
+
+## Provider adapter (not wired to routes)
+
+`app.llm.openai.OpenAIChatAdapter.complete(model=..., messages=..., credential=...)`
+returns text. Use `async with adapter.stream(...) as deltas` and iterate `deltas`
+for incremental text; exit the context even when stopping early. The adapter
+reports upstream failures as `ProviderError` and propagates cancellation.
+T4 owns orchestration and credential lookup; the adapter takes all call data explicitly.
+
+The optional `endpoint` is the full HTTPS Chat Completions URL and is trusted
+operator configuration only, never request input. The operator must trust the
+endpoint with the supplied provider credential and message contents. The adapter
+uses TLS verification and disables redirects and environment proxies. Do not enable
+HTTPX/httpcore wire diagnostics in deployments that handle credentials. Tests inject
+an HTTPX transport and do not contact providers.
 
 ## Checks
 
@@ -180,7 +196,6 @@ modules. Create them only when real functionality needs them:
 | `app/core/` | Validated settings and cross-cutting application policy |
 | `app/schemas/` | Shared domain schemas if later needed beyond the API boundary |
 | `app/rag/` | Retrieval and indexing workflows |
-| `app/llm/` | Model-provider adapters and model-call boundaries |
 
 Future routes should call application services rather than implement persistence
 or provider calls directly. Later schema upgrades, model providers, secrets,

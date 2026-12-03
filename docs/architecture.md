@@ -36,8 +36,8 @@ FastAPI exposes `GET /api/v1/health` as liveness, not database or AI readiness.
 Routes belong in the versioned API layer; use cases belong in services.
 The [backend contract](../apps/backend/README.md) describes its in-process test
 and loopback-only launch. Loopback does not identify the caller: the production
-History, Documents, and Settings dependencies also require the profile owner's bearer before
-handing a request a live service. The bearer stays out of SQLite. This is not a
+History, Documents, Settings, and Tokens dependencies also require the profile
+owner's bearer before handing a request a live service. The bearer stays out of SQLite. This is not a
 network deployment or protection against processes that can read the owner's
 process state or files.
 
@@ -58,6 +58,14 @@ store or a guarantee of erasure from filesystem snapshots or backups. Later
 chat and document writers can share `Database.transaction(write=True)` and
 compose writes with `create_chat` and `append_message` without an intermediate
 commit. Provider credentials are never stored in SQLite.
+
+The application factory creates a fresh in-memory OpenAI credential store per
+backend instance and injects it into the token HTTP service independently of
+SQLite. The store starts empty after restart. There are no file, keychain, or
+environment reads for provider credentials. Tokens exposes only configured
+metadata; it does not validate credentials with a provider. Chat composition
+can use the store's internal `current()` method to get the latest credential
+without involving the HTTP token service.
 
 Schema v2 adds a standalone documents table. Startup checks the shipped v1
 schema, SQLite integrity, and foreign keys before adding the table and advancing

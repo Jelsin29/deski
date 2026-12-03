@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
 from app.api.v1.contracts import ErrorResponse
-from app.api.v1.dependencies import LocalDocumentHTTPService
+from app.api.v1.dependencies import LocalDocumentHTTPService, LocalTokenHTTPService
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
 from app.db.documents import DocumentStore
@@ -17,6 +17,7 @@ from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
 from app.db.sqlite import Database, profile_database_path
 from app.services import StorageUnavailable
+from app.services.credentials import OpenAICredentials
 from app.services.documents import LocalDocuments
 from app.services.history import LocalHistory
 from app.services.settings import LocalSettings
@@ -64,6 +65,9 @@ def create_app(
         if profile_token and fullmatch(r"[A-Za-z0-9_-]{43,}", profile_token)
         else None
     )
+    credentials = OpenAICredentials()
+    application.state.openai_credentials = credentials
+    application.state.token_service = LocalTokenHTTPService(credentials)
     application.include_router(api_router, prefix="/api/v1")
     return application
 
