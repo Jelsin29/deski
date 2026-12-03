@@ -9,12 +9,15 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
 from app.api.v1.contracts import ErrorResponse
+from app.api.v1.dependencies import LocalDocumentHTTPService
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
+from app.db.documents import DocumentStore
 from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
 from app.db.sqlite import Database, profile_database_path
 from app.services import StorageUnavailable
+from app.services.documents import LocalDocuments
 from app.services.history import LocalHistory
 from app.services.settings import LocalSettings
 
@@ -32,11 +35,16 @@ def create_app(
             yield
             return
 
+        documents = LocalDocuments(DocumentStore(database))
+        application.state.document_lookup = documents
+        application.state.document_service = LocalDocumentHTTPService(documents)
         application.state.history_service = LocalHistory(HistoryStore(database))
         application.state.settings_service = LocalSettings(SettingsStore(database))
         try:
             yield
         finally:
+            del application.state.document_service
+            del application.state.document_lookup
             del application.state.history_service
             del application.state.settings_service
 

@@ -1,7 +1,7 @@
 # Deski backend
 
 FastAPI HTTP contracts with a deterministic health route and injectable Chat,
-History, Document, Settings, and Token service boundaries. History and Settings
+History, Document, Settings, and Token service boundaries. History, Documents, and Settings
 use a local SQLite database and require a local profile bearer. There is no
 AI/RAG implementation, credential storage, token issuance, or desktop process
 orchestration. The `/tokens` API concerns provider credentials, not profile access.
@@ -22,7 +22,7 @@ The explicit development bind is loopback only. Stop the server with Ctrl-C.
 `{"status":"ok"}`. This is a liveness response, not a database or AI readiness
 check. FastAPI's development API docs are at `/docs`.
 
-Health needs no credential. To enable History and Settings, have the trusted
+Health needs no credential. To enable History, Documents, and Settings, have the trusted
 local launcher generate a fresh URL-safe bearer from at least 32 cryptographically
 random bytes (for example with `secrets.token_urlsafe(32)`), retain it in memory,
 and pass it privately as `DESKI_PROFILE_TOKEN` in the backend child's environment.
@@ -35,7 +35,7 @@ middleware is enabled. Keep the backend on loopback; do not expose it to a netwo
 ## API contracts and teammate integration
 
 All routes use `/api/v1`. Health remains exactly HTTP 200 `{"status":"ok"}`.
-History and Settings are wired at startup. Chat, streaming, documents, and tokens
+History, Documents, and Settings are wired at startup. Chat, streaming, and tokens
 remain unwired and fail explicitly with HTTP 503, never fabricated success.
 
 | Operation | Input | Success (HTTP 200 unless noted) |
@@ -88,8 +88,9 @@ History dates are timezone-aware and normalized to UTC ISO8601 by the adapter,
 which also guarantees ordering. Empty titles are allowed (max 80 characters).
 Services own title generation/persistence, unknown-document 422 validation before
 mutation, missing-chat 404, and deletion of messages/associations without removing
-documents/files. SQLite implements history reads and atomic chat deletion; chat
-and document endpoints remain unwired.
+documents/files. `POST /documents` stores the submitted text and label as-is and
+returns only the label and a new opaque ID. There is no HTTP retrieval endpoint,
+indexing, or provider disclosure. Chat endpoints remain unwired.
 
 ## Local storage
 
@@ -104,8 +105,10 @@ Only run the server on loopback.
 
 The initial settings are `openai` and `gpt-5`. PATCH persists only supplied
 fields and does not check with a provider. When startup cannot initialize the
-database, History and Settings return their documented 503 until restart; Health
+database, History, Documents, and Settings return their documented 503 until restart; Health
 remains a liveness check. Storage errors during requests also return those 503s.
+A validated Deski v1 profile is upgraded atomically to v2 by adding the document
+table; existing attachment references are unchanged and do not supply document text.
 Run lifespan integration tests with `create_app(database_path=..., profile_token=...)`,
 a synthetic bearer, and a private temporary directory, not the default user profile.
 
@@ -165,7 +168,7 @@ for exact commands, lifecycle guarantees, packaging limits, and unverified platf
 - `app/main.py`: ASGI application composition and router registration.
 - `app/api/v1/`: central router, HTTP contracts, Protocols and dependency getters;
   keep transport concerns here. These schemas are provisional boundary models.
-- `app/services/`: History and Settings operations behind repository ports.
+- `app/services/`: History, Documents, and Settings operations behind repository ports.
 - `app/db/`: SQLite schema, adapters, and transaction boundaries.
 - `tests/`: observable API behavior in process, including real SQLite.
 
@@ -180,6 +183,6 @@ modules. Create them only when real functionality needs them:
 | `app/llm/` | Model-provider adapters and model-call boundaries |
 
 Future routes should call application services rather than implement persistence
-or provider calls directly. Future schema upgrades, model providers, secrets,
+or provider calls directly. Later schema upgrades, model providers, secrets,
 CORS policy, and desktop-managed startup remain separate
 work; none are implied or provisioned by this foundation.

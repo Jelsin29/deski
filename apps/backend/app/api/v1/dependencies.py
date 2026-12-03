@@ -18,6 +18,7 @@ from app.api.v1.contracts import (
     TokenRequest,
     TokenResponse,
 )
+from app.services.documents import LocalDocuments
 
 
 class ChatService(Protocol):
@@ -93,8 +94,26 @@ def get_history_service(request: Request) -> HistoryService:
     return service
 
 
-def get_document_service() -> DocumentService:
-    raise HTTPException(status_code=503, detail="Document service unavailable")
+class LocalDocumentHTTPService:
+    def __init__(self, documents: LocalDocuments) -> None:
+        self.documents = documents
+
+    async def create(self, payload: DocumentRequest) -> DocumentResponse:
+        document_id = await self.documents.create(
+            payload.document_name, payload.content
+        )
+        return DocumentResponse(
+            document_id=document_id, document_name=payload.document_name
+        )
+
+
+def get_document_service(request: Request) -> DocumentService:
+    service = getattr(request.app.state, "document_service", None)
+    unavailable = "Document service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
 
 
 def get_settings_service(request: Request) -> SettingsService:

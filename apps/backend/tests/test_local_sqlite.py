@@ -338,7 +338,6 @@ def test_composed_app_preserves_unwired_public_contracts(local_client):
     for method, path, body, service in [
         ("POST", "chat", {"message": "ok"}, "Chat"),
         ("POST", "chat/stream", {"message": "ok"}, "Chat"),
-        ("POST", "documents", {"content": "x", "document_name": "n"}, "Document"),
         ("GET", "tokens", None, "Token"),
         ("PUT", "tokens/openai", {"api_key": "synthetic"}, "Token"),
         ("PUT", "tokens/openai", {"api_key": None}, "Token"),

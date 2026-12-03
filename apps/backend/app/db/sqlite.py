@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from app.db.schema import APPLICATION_ID, SCHEMA, VERSION
+from app.db.schema import APPLICATION_ID, DOCUMENTS_TABLE, SCHEMA, SCHEMA_V1, VERSION
 from app.services import StorageUnavailable
 
 
@@ -58,6 +58,9 @@ class Database:
                 identity = self._identity(connection)
                 if identity == (APPLICATION_ID, VERSION):
                     return
+                if identity == (APPLICATION_ID, 1):
+                    self._migrate_v1(connection)
+                    return
                 if (
                     identity != (0, 0)
                     or connection.execute(
@@ -71,6 +74,31 @@ class Database:
                 connection.execute(f"PRAGMA user_version = {VERSION}")
         except OSError:
             raise StorageUnavailable from None
+
+    @staticmethod
+    def _migrate_v1(connection: sqlite3.Connection) -> None:
+        # Validate the shipped schema before making any changes. Automatic
+        # indexes have NULL SQL; SQLite-owned statistics are not app schema.
+        actual = {
+            row[0]
+            for row in connection.execute(
+                "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL "
+                "AND name NOT GLOB 'sqlite_*'"
+            )
+        }
+        expected = {
+            statement.strip()
+            for statement in SCHEMA_V1
+            if statement.lstrip().startswith("CREATE")
+        }
+        if (
+            actual != expected
+            or [row[0] for row in connection.execute("PRAGMA quick_check")] != ["ok"]
+            or connection.execute("PRAGMA foreign_key_check").fetchone() is not None
+        ):
+            raise StorageUnavailable
+        connection.execute(DOCUMENTS_TABLE)
+        connection.execute(f"PRAGMA user_version = {VERSION}")
 
     @staticmethod
     def _identity(connection: sqlite3.Connection) -> tuple[int, int]:

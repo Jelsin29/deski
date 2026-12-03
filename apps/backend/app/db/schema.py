@@ -1,6 +1,6 @@
 APPLICATION_ID = 0x4445534B  # DESK
-VERSION = 1
-SCHEMA = (
+VERSION = 2
+SCHEMA_V1 = (
     """
     CREATE TABLE settings (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -37,3 +37,12 @@ SCHEMA = (
     )
     """,
 )
+
+DOCUMENTS_TABLE = """
+CREATE TABLE documents (
+    document_id TEXT PRIMARY KEY NOT NULL,
+    document_name TEXT NOT NULL,
+    content TEXT NOT NULL
+)
+"""
+SCHEMA = (*SCHEMA_V1, DOCUMENTS_TABLE)

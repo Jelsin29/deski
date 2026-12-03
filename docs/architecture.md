@@ -13,7 +13,7 @@ start both. The desktop does not manage the backend process lifecycle.
 | `apps/desktop/src/renderer/` | Framework-free TypeScript chat UI (features, Atomic Design components, pages) |
 | `apps/backend/app/main.py` | FastAPI application composition and router registration |
 | `apps/backend/app/api/v1/` | Versioned HTTP contracts; unwired services return 503 |
-| `apps/backend/app/services/` | History and Settings use cases with repository ports |
+| `apps/backend/app/services/` | History, Documents, and Settings use cases with repository ports |
 | `apps/backend/app/db/` | Local SQLite schema, transactions, and repository adapters |
 | `packages/api-types/` | Generated declarations from public `app.openapi()` |
 | `scripts/` | Local generation, developer process coordination, wheel build and fixture tests |
@@ -36,7 +36,7 @@ FastAPI exposes `GET /api/v1/health` as liveness, not database or AI readiness.
 Routes belong in the versioned API layer; use cases belong in services.
 The [backend contract](../apps/backend/README.md) describes its in-process test
 and loopback-only launch. Loopback does not identify the caller: the production
-History and Settings dependencies also require the profile owner's bearer before
+History, Documents, and Settings dependencies also require the profile owner's bearer before
 handing a request a live service. The bearer stays out of SQLite. This is not a
 network deployment or protection against processes that can read the owner's
 process state or files.
@@ -44,12 +44,12 @@ process state or files.
 ## Local persistence
 
 The ASGI lifespan initializes a versioned SQLite database in the local user
-profile and injects repository adapters into the History and Settings services.
+profile and injects repository adapters into the History, Documents, and Settings services.
 Tests can run the same composition using a private temporary path. Services run
 blocking storage off the event loop. Every operation opens a bounded, closed
 connection; reads use a snapshot and writes use explicit transactions with
 foreign keys enabled. Initialization does not rewrite an unknown database or
-schema version. A failed initialization leaves History and Settings unavailable
+schema version. A failed initialization leaves History, Documents, and Settings unavailable
 until restart, without affecting Health.
 
 Chat deletion cascades to messages and attachment references, not documents or
@@ -58,6 +58,17 @@ store or a guarantee of erasure from filesystem snapshots or backups. Later
 chat and document writers can share `Database.transaction(write=True)` and
 compose writes with `create_chat` and `append_message` without an intermediate
 commit. Provider credentials are never stored in SQLite.
+
+Schema v2 adds a standalone documents table. Startup checks the shipped v1
+schema, SQLite integrity, and foreign keys before adding the table and advancing
+the version in the same transaction. Migration preserves attachment snapshots;
+legacy references without stored text are not converted into documents.
+
+The internal document service resolves explicitly selected IDs in caller order,
+including duplicates; unknown IDs reject the whole selection. Local search filters
+that same selection by a Unicode case-insensitive literal content substring and
+returns no matches for a blank query. Search does not use labels, enumerate the
+profile, expose an HTTP endpoint, or authorize disclosure to a provider.
 
 ## Planned architecture — not implemented
 
@@ -80,8 +91,7 @@ Create backend boundaries only when functionality needs them:
 | `app/llm/` | Model-provider adapters and model-call boundaries |
 
 Future routes should call services rather than perform persistence or provider
-calls directly. Schema upgrades beyond version 1, AI providers, secret storage,
-and retrieval remain future work.
+calls directly. AI providers, secret storage, and indexed retrieval remain future work.
 
 ## Reference choices
 

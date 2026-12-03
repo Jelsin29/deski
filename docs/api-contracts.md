@@ -1,15 +1,15 @@
 # Backend API contracts
 
-These provisional contracts belong to the HTTP boundary, not to implemented use
-cases. All paths below have prefix `/api/v1`. JSON is the request/response format
+These contracts belong to the HTTP boundary. All paths below have prefix `/api/v1`. JSON is the request/response format
 except the POST SSE response described below.
-Health, History, and Settings work in the local application. History and Settings
+Health, History, Documents, and Settings work in the local application. History,
+Documents, and Settings
 require local SQLite and a configured profile bearer on every read and write.
 Send it only in the `Authorization: Bearer …` header over loopback. Missing or
 invalid authorization for an available profile returns HTTP 401 with
 `WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`.
 Missing or invalid server configuration uses the same service-specific 503 as
-unavailable storage. Health is public; chat, streaming, documents, and tokens
+unavailable storage. Health is public; chat, streaming, and tokens
 still return 503 unless overridden. Provider credential storage and verification,
 document indexing, and provider calls are not implemented.
 
@@ -33,6 +33,9 @@ document indexing, and provider calls are not implemented.
 is not an identifier. IDs are opaque strings, not UUIDs. Documents accept text,
 never a filesystem path parameter;
 `document_name` is a label, not a path to open. No files are read by these routes.
+On success the authenticated document route stores the name and content unchanged
+and returns only the name and a new opaque ID. Identical labels are allowed.
+There is no HTTP lookup or search endpoint.
 
 ## Input and output bounds
 
@@ -139,7 +142,7 @@ event/payload models; consumers must parse SSE framing before decoding data.
 ## Errors and secret handling
 
 Missing service dependencies raise HTTP 503 with these exact JSON bodies. The
-History and Settings bodies also apply when their local storage is unavailable:
+History, Documents, and Settings bodies also apply when local storage is unavailable:
 
 - Chat: `{"detail":"Chat service unavailable"}`
 - History (list/messages/delete): `{"detail":"History service unavailable"}`
@@ -193,13 +196,13 @@ data for a future secure-storage service, not a credential validated against a
 provider. No format/prefix, expiry, or provider-validity assumptions are made.
 `configured` reports service metadata, not proof of provider access. Today keys
 are neither stored nor forwarded. Future services must not log plaintext, include
-it in response metadata, or add credential examples to OpenAPI. This development
-API has no authentication; never expose it to a network or use real credentials
-until secure storage and access policy are implemented separately.
+it in response metadata, or add credential examples to OpenAPI. The token routes do not yet have an access policy; never expose this API to a
+network or use real provider credentials until that policy and secure storage are
+implemented.
 
 ## Extending the service seams
 
-The application lifespan wires History and Settings to SQLite. Missing
+The application lifespan wires History, Documents, and Settings to SQLite. Missing
 integrations must never become success fallbacks. The Health route stays
 independent of services and database readiness.
 

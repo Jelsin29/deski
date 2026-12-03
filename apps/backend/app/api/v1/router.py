@@ -52,7 +52,10 @@ async def documents(
     payload: DocumentRequest,
     service: Annotated[DocumentService, Depends(get_document_service)],
 ) -> DocumentResponse:
-    return await service.create(payload)
+    try:
+        return await service.create(payload)
+    except StorageUnavailable:
+        raise HTTPException(503, "Document service unavailable") from None
 
 
 @services.get("/settings", tags=["settings"], response_model=SettingsResponse)
