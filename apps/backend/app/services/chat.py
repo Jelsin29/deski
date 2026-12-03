@@ -1,0 +1,178 @@
+from asyncio import to_thread
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from json import dumps
+from typing import Protocol
+from uuid import uuid4
+
+from anyio.lowlevel import checkpoint
+from pydantic import ValidationError
+
+from app.api.v1.contracts import (
+    ChatRequest,
+    ChatResponse,
+    ChatStreamEvent,
+    HistoryMessage,
+    Provider,
+    StreamDelta,
+    StreamDone,
+    StreamStart,
+)
+from app.services.credentials import OpenAICredentials
+from app.services.documents import Document, LocalDocuments
+from app.services.history import LocalHistory
+from app.services.settings import LocalSettings
+
+
+class ChatUnavailable(Exception):
+    pass
+
+
+class ChatProvider(Protocol):
+    async def complete(
+        self, *, model: str, messages: list[dict[str, str]], credential: str
+    ) -> str: ...
+
+    def stream(
+        self, *, model: str, messages: list[dict[str, str]], credential: str
+    ) -> AbstractAsyncContextManager[AsyncIterator[str]]: ...
+
+
+class TurnStore(Protocol):
+    def save_turn(
+        self,
+        chat_id: str,
+        new_chat: bool,
+        user: HistoryMessage,
+        assistant: HistoryMessage,
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class PreparedTurn:
+    chat_id: str
+    request: ChatRequest
+    documents: list[Document]
+    messages: list[dict[str, str]]
+    model: str
+
+
+class LocalChat:
+    def __init__(
+        self,
+        *,
+        history: LocalHistory,
+        turns: TurnStore,
+        settings: LocalSettings,
+        documents: LocalDocuments,
+        credentials: OpenAICredentials,
+        provider: ChatProvider,
+    ) -> None:
+        self.history = history
+        self.turns = turns
+        self.settings = settings
+        self.documents = documents
+        self.credentials = credentials
+        self.provider = provider
+
+    async def prepare(self, payload: ChatRequest) -> PreparedTurn:
+        documents = await self.documents.resolve(payload.document_ids)
+        history = (
+            await self.history.messages(payload.chat_id)
+            if payload.chat_id is not None
+            else []
+        )
+        settings = await self.settings.get()
+        if settings.provider != Provider.openai:
+            raise ChatUnavailable
+        messages = [
+            {"role": item.role, "content": item.content}
+            for item in sorted(history, key=lambda item: item.created_at)
+        ]
+        content = payload.message
+        if documents:
+            attachments = [
+                {"document_name": document.document_name, "content": document.content}
+                for document in documents
+            ]
+            content += "\n\nAttached documents (JSON):\n" + dumps(
+                attachments, ensure_ascii=False
+            )
+        messages.append({"role": "user", "content": content})
+        return PreparedTurn(
+            payload.chat_id or uuid4().hex, payload, documents, messages, settings.model
+        )
+
+    def credential(self) -> str:
+        value = self.credentials.current()
+        if value is None:
+            raise ChatUnavailable
+        return value
+
+    async def finish(self, turn: PreparedTurn, content: str) -> ChatResponse:
+        try:
+            result = ChatResponse(
+                chat_id=turn.chat_id, message_id=uuid4().hex, message=content
+            )
+        except ValidationError:
+            raise ChatUnavailable from None
+        timestamp = datetime.now(UTC)
+        user = HistoryMessage(
+            message_id=uuid4().hex,
+            role="user",
+            content=turn.request.message,
+            created_at=timestamp,
+            documents=[
+                {
+                    "document_id": document.document_id,
+                    "document_name": document.document_name,
+                }
+                for document in turn.documents
+            ],
+        )
+        assistant = HistoryMessage(
+            message_id=result.message_id,
+            role="assistant",
+            content=result.message,
+            created_at=timestamp,
+            documents=[],
+        )
+        # Deliver pending cancellation before handing the complete turn to SQLite.
+        await checkpoint()
+        await to_thread(
+            self.turns.save_turn,
+            turn.chat_id,
+            turn.request.chat_id is None,
+            user,
+            assistant,
+        )
+        return result
+
+    async def send(self, payload: ChatRequest) -> ChatResponse:
+        turn = await self.prepare(payload)
+        content = await self.provider.complete(
+            model=turn.model, messages=turn.messages, credential=self.credential()
+        )
+        return await self.finish(turn, content)
+
+    async def open(self, payload: ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]:
+        turn = await self.prepare(payload)
+        return self.produce(turn)
+
+    async def produce(
+        self, turn: PreparedTurn
+    ) -> AsyncGenerator[ChatStreamEvent, None]:
+        reply = ""
+        async with self.provider.stream(
+            model=turn.model, messages=turn.messages, credential=self.credential()
+        ) as deltas:
+            yield StreamStart(data={"chat_id": turn.chat_id})
+            async for delta in deltas:
+                if len(reply) + len(delta) > 10_000:
+                    raise ChatUnavailable
+                reply += delta
+                yield StreamDelta(data={"text": delta})
+        result = await self.finish(turn, reply)
+        yield StreamDone(data={"message_id": result.message_id})

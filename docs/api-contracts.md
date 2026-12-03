@@ -2,17 +2,15 @@
 
 These contracts belong to the HTTP boundary. All paths below have prefix `/api/v1`. JSON is the request/response format
 except the POST SSE response described below.
-Health, History, Documents, and Settings work in the local application. History,
-Documents, and Settings
-require local SQLite and a configured profile bearer on every read and write.
+Chat, History, Documents, and Settings require local SQLite and a configured
+profile bearer on every read and write.
 Send it only in the `Authorization: Bearer …` header over loopback. Missing or
 invalid authorization for an available profile returns HTTP 401 with
 `WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`.
 Missing or invalid server configuration uses the same service-specific 503 as
 unavailable storage. Tokens also require the profile bearer but do not require
-SQLite; their distinct error bodies are defined below. Health is public; chat
-and streaming still return 503 unless overridden. Provider verification,
-document indexing, and provider calls are not implemented.
+SQLite; their distinct error bodies are defined below. Health is public.
+Provider credential verification and document indexing are not implemented.
 
 ## Operations
 
@@ -65,8 +63,8 @@ only declared fields.
 
 Settings persist only the provider and model. A new profile defaults to
 `{"provider":"openai","model":"gpt-5"}`. Changing the provider alone leaves the
-model unchanged. The backend does not validate provider/model compatibility or
-contact the provider.
+model unchanged. Settings operations do not validate provider/model compatibility
+or contact the provider.
 
 ## History and document association seams
 
@@ -96,6 +94,23 @@ ID syntax only; document existence is service-owned. `document_ids` is non-null,
 with no additional count/uniqueness restriction. GET /models is not delivered. `TokenService.status` supplies exactly one metadata item
 per provider; the guarded HTTP adapter emits openai then anthropic, filtering
 undeclared fields and rejecting missing/duplicate/invalid provider results safely.
+
+Both chat routes use the current OpenAI model and in-memory provider credential.
+The provider receives user and assistant history in order, the new message, and
+content for only the explicitly listed document IDs on that request. Every ID
+is resolved before contacting the provider. Stored attachment bodies are not
+reloaded unless explicitly listed. Replayed messages can still contain quotes or
+summaries from earlier turns. The profile bearer is never sent to the provider.
+
+A successful generation saves both messages in one SQLite transaction; no write
+transaction is held during generation. The returned message ID is the persisted
+assistant ID. A missing chat returns 404 before generation; a chat deleted during
+generation is never recreated. A failed generation or write saves no part of the
+turn. A disconnect before saving cancels generation; once a completed turn has
+been handed to SQLite, it may commit even if the client misses `done`. Read
+history to reconcile that outcome. Missing storage, unsupported or unconfigured providers, and upstream
+failure before start return the Chat 503. After start, failure to save the turn
+produces the same terminal error frame as a failed generation.
 
 ## POST streaming producer and terminal contract
 
@@ -202,12 +217,13 @@ assumptions are made. Anthropic metadata remains unconfigured and an authorized
 `PUT /tokens/anthropic` with valid input returns 503
 `{"detail":"Token service unavailable"}` without changing any credential.
 Credentials are lost on backend restart and are never put in SQLite, a file,
-or the OS keychain. This API does not send credentials to providers, return
-them, or log them. Keep the backend on loopback.
+or the OS keychain. The token routes do not send credentials to providers, return
+them, or log them. Chat uses the configured credential for provider requests.
+Keep the backend on loopback.
 
 ## Extending the service seams
 
-The application lifespan wires History, Documents, and Settings to SQLite. Missing
+The application lifespan wires Chat, History, Documents, and Settings to SQLite. Missing
 integrations must never become success fallbacks. The Health route stays
 independent of services and database readiness.
 

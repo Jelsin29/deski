@@ -54,17 +54,18 @@ until restart, without affecting Health.
 
 Chat deletion cascades to messages and attachment references, not documents or
 files. SQLite secure deletion is enabled on writes; this is not an encrypted
-store or a guarantee of erasure from filesystem snapshots or backups. Later
-chat and document writers can share `Database.transaction(write=True)` and
-compose writes with `create_chat` and `append_message` without an intermediate
-commit. Provider credentials are never stored in SQLite.
+store or a guarantee of erasure from filesystem snapshots or backups. The chat
+writer reuses `create_chat` and `append_message` in one write transaction after
+provider completion. When extending an existing chat it checks for the chat in
+that transaction, so deletion during generation cannot recreate it. Provider
+credentials are never stored in SQLite.
 
 The application factory creates a fresh in-memory OpenAI credential store per
 backend instance and injects it into the token HTTP service independently of
 SQLite. The store starts empty after restart. There are no file, keychain, or
 environment reads for provider credentials. Tokens exposes only configured
-metadata; it does not validate credentials with a provider. Chat composition
-can use the store's internal `current()` method to get the latest credential
+metadata; it does not validate credentials with a provider. Chat uses the
+store's internal `current()` method to get the latest credential
 without involving the HTTP token service.
 
 Schema v2 adds a standalone documents table. Startup checks the shipped v1
@@ -96,10 +97,10 @@ Create backend boundaries only when functionality needs them:
 | `app/core/` | Validated settings and cross-cutting policy |
 | `app/schemas/` | Request/response data contracts |
 | `app/rag/` | Retrieval and indexing workflows |
-| `app/llm/` | Model-provider adapters and model-call boundaries |
 
 Future routes should call services rather than perform persistence or provider
-calls directly. AI providers, secret storage, and indexed retrieval remain future work.
+calls directly. Additional providers, durable secret storage, and indexed
+retrieval remain future work.
 
 ## Reference choices
 

@@ -1,0 +1,259 @@
+import json
+from asyncio import to_thread
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db.sqlite import Database
+from app.main import create_app
+
+TOKEN = "synthetic-profile-token-for-local-tests-only"
+PROVIDER_KEY = "synthetic-provider-key"
+
+
+@pytest.fixture
+def chat_client(tmp_path):
+    calls = []
+    replies = []
+
+    async def provider(request):
+        calls.append(request)
+        return await to_thread(replies.pop(0))
+
+    app = create_app(
+        database_path=tmp_path / "profile" / "deski.sqlite3",
+        profile_token=TOKEN,
+        provider_transport=httpx.MockTransport(provider),
+    )
+    with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
+        yield client, calls, replies
+
+
+def configure(client):
+    response = client.put("/api/v1/tokens/openai", json={"api_key": PROVIDER_KEY})
+    assert (response.status_code, response.json()) == (
+        200,
+        {"provider": "openai", "configured": True},
+    )
+
+
+def completion(text):
+    return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+
+def stream(data):
+    return httpx.Response(200, text=data, headers={"content-type": "text/event-stream"})
+
+
+def upload(client, name, content):
+    response = client.post(
+        "/api/v1/documents", json={"document_name": name, "content": content}
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_chat_then_stream_persist_ordered_turns_and_send_only_selected_documents(
+    chat_client,
+):
+    client, calls, replies = chat_client
+    configure(client)
+    selected = upload(client, "selected.md", "explicit document body")
+    upload(client, "unselected.md", "private unselected document body")
+    client.patch("/api/v1/settings", json={"model": "test-model"}).raise_for_status()
+    replies.extend(
+        [
+            lambda: completion("first answer"),
+            lambda: stream(
+                'data: {"choices":[{"delta":{"content":"second answer"}}]}\n\n'
+                "data: [DONE]\n\n"
+            ),
+        ]
+    )
+    response = client.post(
+        "/api/v1/chat",
+        json={
+            "message": "first question",
+            "document_ids": [selected["document_id"]] * 2,
+        },
+    )
+    assert response.status_code == 200
+    first = response.json()
+    assert first == {
+        "chat_id": first["chat_id"],
+        "message_id": first["message_id"],
+        "message": "first answer",
+    }
+    response = client.post(
+        "/api/v1/chat/stream",
+        json={"chat_id": first["chat_id"], "message": "second question"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/event-stream; charset=utf-8"
+    path = f"/api/v1/chats/{first['chat_id']}/messages"
+    history = client.get(path).json()
+    second_id = history[-1]["message_id"]
+    assert response.text == (
+        f'event: start\ndata: {{"chat_id":"{first["chat_id"]}"}}\n\n'
+        'event: delta\ndata: {"text":"second answer"}\n\n'
+        f'event: done\ndata: {{"message_id":"{second_id}"}}\n\n'
+    )
+    assert [(item["role"], item["content"], item["documents"]) for item in history] == [
+        ("user", "first question", [selected, selected]),
+        ("assistant", "first answer", []),
+        ("user", "second question", []),
+        ("assistant", "second answer", []),
+    ]
+    assert history[1]["message_id"] == first["message_id"]
+    assert len({item["message_id"] for item in history}) == 4
+    chats = client.get("/api/v1/chats").json()
+    assert [(chat["chat_id"], chat["title"]) for chat in chats] == [
+        (first["chat_id"], "first question")
+    ]
+    assert len(calls) == 2
+    for index, request in enumerate(calls):
+        assert request.headers["Authorization"] == f"Bearer {PROVIDER_KEY}"
+        assert TOKEN not in str(request.headers) + request.content.decode()
+        payload = json.loads(request.content)
+        assert (payload["model"], payload["stream"]) == ("test-model", bool(index))
+        assert "private unselected document body" not in request.content.decode()
+    assert calls[0].content.decode().count("explicit document body") == 2
+    assert json.loads(calls[1].content)["messages"] == [
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "first answer"},
+        {"role": "user", "content": "second question"},
+    ]
+
+
+@pytest.mark.parametrize("path", ["/api/v1/chat", "/api/v1/chat/stream"])
+def test_chat_rejections_do_not_contact_provider_or_write(chat_client, path):
+    client, calls, _ = chat_client
+    assert (response := client.post(path, json={"message": "hello"})).status_code == 503
+    assert response.content == b'{"detail":"Chat service unavailable"}'
+    configure(client)
+    document = upload(client, "selected", "selected content")
+    for headers, body, status, detail in [
+        (
+            {"Authorization": "Bearer wrong"},
+            {"message": "hello"},
+            401,
+            "Profile authorization required",
+        ),
+        ({}, {"message": " "}, 422, "Invalid request"),
+        (
+            {},
+            {"message": "hello", "document_ids": [document["document_id"], "unknown"]},
+            422,
+            "Unknown document ID",
+        ),
+        ({}, {"message": "hello", "chat_id": "missing"}, 404, "Chat not found"),
+    ]:
+        response = client.post(path, headers=headers, json=body)
+        assert (response.status_code, response.content) == (
+            status,
+            json.dumps({"detail": detail}, separators=(",", ":")).encode(),
+        )
+        if status == 401:
+            assert response.headers["www-authenticate"] == "Bearer"
+        assert calls == []
+        assert client.get("/api/v1/chats").json() == []
+    client.patch("/api/v1/settings", json={"provider": "anthropic"}).raise_for_status()
+    response = client.post(path, json={"message": "hello"})
+    assert (response.status_code, response.content) == (
+        503,
+        b'{"detail":"Chat service unavailable"}',
+    )
+    assert calls == []
+    assert client.get("/api/v1/chats").json() == []
+
+
+@pytest.mark.parametrize("path", ["/api/v1/chat", "/api/v1/chat/stream"])
+def test_upstream_rejection_is_safe_and_leaves_no_chat(chat_client, path):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(lambda: httpx.Response(403, text="private provider diagnostic"))
+    response = client.post(path, json={"message": "question"})
+    assert (response.status_code, response.content) == (
+        503,
+        b'{"detail":"Chat service unavailable"}',
+    )
+    assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []
+
+
+def test_stream_truncation_has_error_and_keeps_existing_history(chat_client):
+    client, _, replies = chat_client
+    configure(client)
+    replies.extend(
+        [
+            lambda: completion("answer"),
+            lambda: stream('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'),
+        ]
+    )
+    first = (
+        client.post("/api/v1/chat", json={"message": "question"})
+        .raise_for_status()
+        .json()
+    )
+    chat_id = first["chat_id"]
+    path = f"/api/v1/chats/{chat_id}/messages"
+    history = client.get(path).json()
+    chats = client.get("/api/v1/chats").json()
+    response = client.post(
+        "/api/v1/chat/stream", json={"message": "next", "chat_id": chat_id}
+    )
+    assert response.status_code == 200
+    assert response.text == (
+        f'event: start\ndata: {{"chat_id":"{chat_id}"}}\n\n'
+        'event: delta\ndata: {"text":"partial"}\n\n'
+        'event: error\ndata: {"detail":"Chat stream failed"}\n\n'
+    )
+    assert client.get(path).json() == history
+    assert client.get("/api/v1/chats").json() == chats
+
+
+def test_deleting_chat_during_generation_cannot_resurrect_it(chat_client):
+    client, _, replies = chat_client
+    configure(client)
+    replies.append(lambda: completion("answer"))
+    chat_id = (
+        client.post("/api/v1/chat", json={"message": "question"})
+        .raise_for_status()
+        .json()["chat_id"]
+    )
+
+    def delete_then_reply():
+        response = client.delete(f"/api/v1/chats/{chat_id}")
+        assert (response.status_code, response.content) == (204, b"")
+        return completion("stale answer")
+
+    replies.append(delete_then_reply)
+    response = client.post("/api/v1/chat", json={"message": "next", "chat_id": chat_id})
+    assert (response.status_code, response.content) == (
+        404,
+        b'{"detail":"Chat not found"}',
+    )
+    assert client.get("/api/v1/chats").json() == []
+    assert client.get(f"/api/v1/chats/{chat_id}/messages").status_code == 404
+
+
+def test_assistant_write_failure_rolls_back_new_chat(tmp_path, chat_client):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(lambda: completion("answer"))
+    with Database(tmp_path / "profile" / "deski.sqlite3").transaction(
+        write=True
+    ) as connection:
+        connection.execute("""
+            CREATE TRIGGER reject_assistant BEFORE INSERT ON messages
+            WHEN NEW.role = 'assistant'
+            BEGIN SELECT RAISE(FAIL, 'private storage diagnostic'); END
+        """)
+    response = client.post("/api/v1/chat", json={"message": "question"})
+    assert (response.status_code, response.content) == (
+        503,
+        b'{"detail":"Chat service unavailable"}',
+    )
+    assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []

@@ -15,6 +15,7 @@ from app.api.v1.dependencies import (
     ChatService,
     DocumentService,
     SettingsService,
+    chat_http_errors,
     get_chat_service,
     get_document_service,
     get_settings_service,
@@ -44,7 +45,8 @@ services = APIRouter(responses={503: {"model": ErrorResponse}})
 async def chat(
     payload: ChatRequest, service: Annotated[ChatService, Depends(get_chat_service)]
 ) -> ChatResponse:
-    return await service.send(payload)
+    with chat_http_errors():
+        return await service.send(payload)
 
 
 @services.post("/documents", tags=["documents"], response_model=DocumentResponse)

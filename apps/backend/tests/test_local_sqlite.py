@@ -333,17 +333,8 @@ def test_write_transaction_rolls_back_and_preserves_existing_history(
     )
 
 
-def test_composed_app_preserves_unwired_public_contracts(local_client):
+def test_composed_app_preserves_token_path_guards(local_client):
     del local_client.headers["Authorization"]
-    for method, path, body, service in [
-        ("POST", "chat", {"message": "ok"}, "Chat"),
-        ("POST", "chat/stream", {"message": "ok"}, "Chat"),
-    ]:
-        response = local_client.request(method, f"/api/v1/{path}", json=body)
-        assert (response.status_code, response.json()) == (
-            503,
-            {"detail": f"{service} service unavailable"},
-        )
     response = local_client.put("/api/v1/tokens/openai/", json={"api_key": "synthetic"})
     assert (response.status_code, response.json()) == (
         400,

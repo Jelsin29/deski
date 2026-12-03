@@ -1,4 +1,5 @@
 from collections.abc import AsyncGenerator
+from contextlib import contextmanager
 from secrets import compare_digest
 from typing import Protocol
 
@@ -18,8 +19,12 @@ from app.api.v1.contracts import (
     TokenRequest,
     TokenResponse,
 )
+from app.llm.openai import ProviderError
+from app.services import StorageUnavailable
+from app.services.chat import ChatUnavailable, LocalChat
 from app.services.credentials import OpenAICredentials, is_bearer_credential
-from app.services.documents import LocalDocuments
+from app.services.documents import LocalDocuments, UnknownDocument
+from app.services.history import ChatNotFound
 
 
 class ChatService(Protocol):
@@ -60,13 +65,33 @@ class TokenService(Protocol):
     ) -> TokenResponse: ...
 
 
-# Unwired integrations fail with 503, never fabricated success.
-def get_chat_service() -> ChatService:
-    raise HTTPException(status_code=503, detail="Chat service unavailable")
+def local_chat(request: Request) -> LocalChat:
+    service = getattr(request.app.state, "chat_service", None)
+    unavailable = "Chat service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
 
 
-def get_chat_stream_service() -> ChatStreamService:
-    raise HTTPException(status_code=503, detail="Chat service unavailable")
+def get_chat_service(request: Request) -> ChatService:
+    return local_chat(request)
+
+
+def get_chat_stream_service(request: Request) -> ChatStreamService:
+    return local_chat(request)
+
+
+@contextmanager
+def chat_http_errors():
+    try:
+        yield
+    except ChatNotFound:
+        raise HTTPException(404, "Chat not found") from None
+    except UnknownDocument:
+        raise HTTPException(422, "Unknown document ID") from None
+    except (ChatUnavailable, ProviderError, StorageUnavailable):
+        raise HTTPException(503, "Chat service unavailable") from None
 
 
 def require_profile_access(request: Request, unavailable: str) -> None:

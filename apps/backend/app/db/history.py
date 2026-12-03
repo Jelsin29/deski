@@ -4,6 +4,7 @@ from typing import Any
 from app.api.v1.contracts import HistoryMessage
 from app.db.sqlite import Database
 from app.services import StorageUnavailable
+from app.services.history import ChatNotFound
 
 
 def create_chat(
@@ -84,6 +85,28 @@ class HistoryStore:
                     }
                 )
             return list(messages.values())
+
+    def save_turn(
+        self,
+        chat_id: str,
+        new_chat: bool,
+        user: HistoryMessage,
+        assistant: HistoryMessage,
+    ) -> None:
+        try:
+            with self.database.transaction(write=True) as connection:
+                if new_chat:
+                    create_chat(connection, chat_id, user)
+                else:
+                    chat = connection.execute(
+                        "SELECT 1 FROM chats WHERE chat_id = ?", (chat_id,)
+                    ).fetchone()
+                    if chat is None:
+                        raise ChatNotFound
+                    append_message(connection, chat_id, user)
+                append_message(connection, chat_id, assistant)
+        except IntegrityError:
+            raise StorageUnavailable from None
 
     def delete(self, chat_id: str) -> bool:
         try:

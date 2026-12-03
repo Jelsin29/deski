@@ -6,6 +6,7 @@ from re import fullmatch
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from httpx import AsyncBaseTransport
 from starlette.exceptions import HTTPException
 
 from app.api.v1.contracts import ErrorResponse
@@ -16,7 +17,9 @@ from app.db.documents import DocumentStore
 from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
 from app.db.sqlite import Database, profile_database_path
+from app.llm.openai import OpenAIChatAdapter
 from app.services import StorageUnavailable
+from app.services.chat import LocalChat
 from app.services.credentials import OpenAICredentials
 from app.services.documents import LocalDocuments
 from app.services.history import LocalHistory
@@ -24,8 +27,13 @@ from app.services.settings import LocalSettings
 
 
 def create_app(
-    *, database_path: Path | None = None, profile_token: str | None = None
+    *,
+    database_path: Path | None = None,
+    profile_token: str | None = None,
+    provider_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
+    provider = OpenAIChatAdapter(transport=provider_transport)
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         try:
@@ -37,13 +45,25 @@ def create_app(
             return
 
         documents = LocalDocuments(DocumentStore(database))
+        turns = HistoryStore(database)
+        history = LocalHistory(turns)
+        settings = LocalSettings(SettingsStore(database))
+        application.state.chat_service = LocalChat(
+            history=history,
+            turns=turns,
+            settings=settings,
+            documents=documents,
+            credentials=credentials,
+            provider=provider,
+        )
         application.state.document_lookup = documents
         application.state.document_service = LocalDocumentHTTPService(documents)
-        application.state.history_service = LocalHistory(HistoryStore(database))
-        application.state.settings_service = LocalSettings(SettingsStore(database))
+        application.state.history_service = history
+        application.state.settings_service = settings
         try:
             yield
         finally:
+            del application.state.chat_service
             del application.state.document_service
             del application.state.document_lookup
             del application.state.history_service
