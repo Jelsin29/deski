@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator
 from contextlib import suppress
 from typing import Annotated
 
-from anyio import CancelScope
+from anyio import CancelScope, create_task_group
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import TypeAdapter
 from starlette.responses import StreamingResponse
@@ -18,7 +18,11 @@ from app.api.v1.contracts import (
     StreamError,
     StreamStart,
 )
-from app.api.v1.dependencies import ChatStreamService, get_chat_stream_service
+from app.api.v1.dependencies import (
+    ChatStreamService,
+    chat_http_errors,
+    get_chat_stream_service,
+)
 
 router = APIRouter()
 validator = TypeAdapter(ChatStreamEvent)
@@ -48,22 +52,55 @@ def frame(event: ChatStreamEvent) -> str:
 
 
 class EventStreamResponse(StreamingResponse):
-    def __init__(self, upstream, first):
-        self.upstream = upstream
+    def __init__(self, service: ChatStreamService, payload: ChatRequest):
+        self.service = service
+        self.payload = payload
+        self.upstream = None
         super().__init__(
-            self.frames(first),
+            self.frames(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache"},
         )
 
-    async def __call__(self, scope, receive, send):
+    async def acquire(self):
         try:
-            await super().__call__(scope, receive, send)
-        finally:
-            await close(self.upstream)
+            with chat_http_errors():
+                self.upstream = await self.service.open(self.payload)
+                first = validator.validate_python(await pull(self.upstream))
+            if not isinstance(first, StreamStart):
+                raise ValueError("Expected start")
+            self.first = first
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, "Chat service unavailable") from None
 
-    async def frames(self, first) -> AsyncGenerator[str, None]:
-        yield frame(first)
+    async def __call__(self, scope, receive, send):
+        failure = None
+        # Monitor receive even before response headers and on ASGI 2.4+, where
+        # watching for send failures alone cannot interrupt a stalled provider.
+        async with create_task_group() as group:
+
+            async def disconnect():
+                await self.listen_for_disconnect(receive)
+                group.cancel_scope.cancel()
+
+            group.start_soon(disconnect)
+            try:
+                await self.acquire()
+                with suppress(OSError):
+                    await self.stream_response(send)
+            except HTTPException as error:
+                failure = error
+            finally:
+                group.cancel_scope.cancel()
+                if self.upstream is not None:
+                    await close(self.upstream)
+        if failure is not None:
+            raise failure
+
+    async def frames(self) -> AsyncGenerator[str, None]:
+        yield frame(self.first)
         try:
             while True:
                 event = validator.validate_python(await pull(self.upstream))
@@ -96,6 +133,7 @@ class EventStreamResponse(StreamingResponse):
                 }
             }
         },
+        404: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
     description=(
@@ -106,18 +144,4 @@ async def stream_chat(
     payload: ChatRequest,
     service: Annotated[ChatStreamService, Depends(get_chat_stream_service)],
 ) -> EventStreamResponse:
-    upstream = None
-    try:
-        upstream = await service.open(payload)
-        first = validator.validate_python(await pull(upstream))
-        if not isinstance(first, StreamStart):
-            raise ValueError("Expected start")
-    except BaseException as error:
-        if upstream is not None:
-            await close(upstream)
-        if isinstance(error, HTTPException):
-            raise
-        if not isinstance(error, Exception):
-            raise
-        raise HTTPException(503, "Chat service unavailable") from None
-    return EventStreamResponse(upstream, first)
+    return EventStreamResponse(service, payload)

@@ -1,7 +1,9 @@
 from collections.abc import AsyncGenerator
+from contextlib import contextmanager
+from secrets import compare_digest
 from typing import Protocol
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 from app.api.v1.contracts import (
     ChatRequest,
@@ -17,6 +19,12 @@ from app.api.v1.contracts import (
     TokenRequest,
     TokenResponse,
 )
+from app.llm.openai import ProviderError
+from app.services import StorageUnavailable
+from app.services.chat import ChatUnavailable, LocalChat
+from app.services.credentials import OpenAICredentials, is_bearer_credential
+from app.services.documents import LocalDocuments, UnknownDocument
+from app.services.history import ChatNotFound
 
 
 class ChatService(Protocol):
@@ -57,27 +65,117 @@ class TokenService(Protocol):
     ) -> TokenResponse: ...
 
 
-# Approved team boundary: teammates own use cases, persistence and provider calls.
-# Until those services are wired here, fail with 503, never fabricated success.
-def get_chat_service() -> ChatService:
-    raise HTTPException(status_code=503, detail="Chat service unavailable")
+def local_chat(request: Request) -> LocalChat:
+    service = getattr(request.app.state, "chat_service", None)
+    unavailable = "Chat service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
 
 
-def get_chat_stream_service() -> ChatStreamService:
-    raise HTTPException(status_code=503, detail="Chat service unavailable")
+def get_chat_service(request: Request) -> ChatService:
+    return local_chat(request)
 
 
-def get_history_service() -> HistoryService:
-    raise HTTPException(status_code=503, detail="History service unavailable")
+def get_chat_stream_service(request: Request) -> ChatStreamService:
+    return local_chat(request)
 
 
-def get_document_service() -> DocumentService:
-    raise HTTPException(status_code=503, detail="Document service unavailable")
+@contextmanager
+def chat_http_errors():
+    try:
+        yield
+    except ChatNotFound:
+        raise HTTPException(404, "Chat not found") from None
+    except UnknownDocument:
+        raise HTTPException(422, "Unknown document ID") from None
+    except (ChatUnavailable, ProviderError, StorageUnavailable):
+        raise HTTPException(503, "Chat service unavailable") from None
 
 
-def get_settings_service() -> SettingsService:
-    raise HTTPException(status_code=503, detail="Settings service unavailable")
+def require_profile_access(request: Request, unavailable: str) -> None:
+    token = getattr(request.app.state, "profile_token", None)
+    if token is None:
+        raise HTTPException(503, unavailable)
+    headers = request.headers.getlist("authorization")
+    authorization = headers[0] if len(headers) == 1 else ""
+    scheme, _, credential = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not compare_digest(
+        credential.encode(), token.encode()
+    ):
+        raise HTTPException(
+            401,
+            "Profile authorization required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
-def get_token_service() -> TokenService:
-    raise HTTPException(status_code=503, detail="Token service unavailable")
+def get_history_service(request: Request) -> HistoryService:
+    service = getattr(request.app.state, "history_service", None)
+    unavailable = "History service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
+
+
+class LocalDocumentHTTPService:
+    def __init__(self, documents: LocalDocuments) -> None:
+        self.documents = documents
+
+    async def create(self, payload: DocumentRequest) -> DocumentResponse:
+        document_id = await self.documents.create(
+            payload.document_name, payload.content
+        )
+        return DocumentResponse(
+            document_id=document_id, document_name=payload.document_name
+        )
+
+
+def get_document_service(request: Request) -> DocumentService:
+    service = getattr(request.app.state, "document_service", None)
+    unavailable = "Document service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
+
+
+def get_settings_service(request: Request) -> SettingsService:
+    service = getattr(request.app.state, "settings_service", None)
+    unavailable = "Settings service unavailable"
+    if service is None:
+        raise HTTPException(503, unavailable)
+    require_profile_access(request, unavailable)
+    return service
+
+
+class LocalTokenHTTPService:
+    def __init__(self, credentials: OpenAICredentials) -> None:
+        self._credentials = credentials
+
+    async def status(self) -> list[TokenResponse]:
+        return [
+            TokenResponse(
+                provider=Provider.openai,
+                configured=self._credentials.current() is not None,
+            ),
+            TokenResponse(provider=Provider.anthropic, configured=False),
+        ]
+
+    async def configure(
+        self, provider: Provider, payload: TokenRequest
+    ) -> TokenResponse:
+        if provider != Provider.openai:
+            raise HTTPException(503, "Token service unavailable")
+        credential = payload.api_key.get_secret_value()
+        if not is_bearer_credential(credential):
+            raise HTTPException(422, "Token request failed")
+        self._credentials.replace(credential)
+        return TokenResponse(provider=provider, configured=True)
+
+
+def get_token_service(request: Request) -> TokenService:
+    require_profile_access(request, "Token service unavailable")
+    return request.app.state.token_service
