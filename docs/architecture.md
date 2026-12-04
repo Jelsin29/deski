@@ -12,7 +12,9 @@ start both. The desktop does not manage the backend process lifecycle.
 | `apps/desktop/src/preload/` | Narrow typed `window.deski` bridge over IPC |
 | `apps/desktop/src/renderer/` | Framework-free TypeScript chat UI (features, Atomic Design components, pages) |
 | `apps/backend/app/main.py` | FastAPI application composition and router registration |
-| `apps/backend/app/api/v1/` | Health and Chat/Document/Settings/Token contracts; unwired services return 503 |
+| `apps/backend/app/api/v1/` | Versioned HTTP contracts; unwired services return 503 |
+| `apps/backend/app/services/` | History, Documents, and Settings use cases with repository ports |
+| `apps/backend/app/db/` | Local SQLite schema, transactions, and repository adapters |
 | `packages/api-types/` | Generated declarations from public `app.openapi()` |
 | `scripts/` | Local generation, developer process coordination, wheel build and fixture tests |
 | `docs/` | Architecture and AI-use records |
@@ -31,35 +33,74 @@ messages, notices), organisms (sidebar, composer, message list) and pages.
 Lower-level UI tiers must not import pages.
 
 FastAPI exposes `GET /api/v1/health` as liveness, not database or AI readiness.
-Routes belong in the versioned API layer; future use cases belong in services.
+Routes belong in the versioned API layer; use cases belong in services.
 The [backend contract](../apps/backend/README.md) describes its in-process test
-and loopback-only development launch. There is no authentication or CORS policy
-for desktop integration, and the scaffold must not be exposed to a network.
+and loopback-only launch. Loopback does not identify the caller: the production
+History, Documents, Settings, and Tokens dependencies also require the profile
+owner's bearer before handing a request a live service. The bearer stays out of SQLite. This is not a
+network deployment or protection against processes that can read the owner's
+process state or files.
+
+## Local persistence
+
+The ASGI lifespan initializes a versioned SQLite database in the local user
+profile and injects repository adapters into the History, Documents, and Settings services.
+Tests can run the same composition using a private temporary path. Services run
+blocking storage off the event loop. Every operation opens a bounded, closed
+connection; reads use a snapshot and writes use explicit transactions with
+foreign keys enabled. Initialization does not rewrite an unknown database or
+schema version. A failed initialization leaves History, Documents, and Settings unavailable
+until restart, without affecting Health.
+
+Chat deletion cascades to messages and attachment references, not documents or
+files. SQLite secure deletion is enabled on writes; this is not an encrypted
+store or a guarantee of erasure from filesystem snapshots or backups. The chat
+writer reuses `create_chat` and `append_message` in one write transaction after
+provider completion. When extending an existing chat it checks for the chat in
+that transaction, so deletion during generation cannot recreate it. Provider
+credentials are never stored in SQLite.
+
+The application factory creates a fresh in-memory OpenAI credential store per
+backend instance and injects it into the token HTTP service independently of
+SQLite. The store starts empty after restart. There are no file, keychain, or
+environment reads for provider credentials. Tokens exposes only configured
+metadata; it does not validate credentials with a provider. Chat uses the
+store's internal `current()` method to get the latest credential
+without involving the HTTP token service.
+
+Schema v2 adds a standalone documents table. Startup checks the shipped v1
+schema, SQLite integrity, and foreign keys before adding the table and advancing
+the version in the same transaction. Migration preserves attachment snapshots;
+legacy references without stored text are not converted into documents.
+
+The internal document service resolves explicitly selected IDs in caller order,
+including duplicates; unknown IDs reject the whole selection. Local search filters
+that same selection by a Unicode case-insensitive literal content substring and
+returns no matches for a blank query. Search does not use labels, enumerate the
+profile, expose an HTTP endpoint, or authorize disclosure to a provider.
 
 ## Planned architecture — not implemented
 
 Desktop-managed backend startup is future work: define ownership, loopback binding,
 readiness checks, bounded startup/shutdown, crash handling, and cleanup so child
 processes do not outlive the app. A health response alone is not an integration
-security design. Today `npm run dev` only coordinates development processes;
-it adds no readiness handshake, IPC, renderer networking, or executable behavior.
+security design. Later, Electron main should provision a fresh bearer for the
+backend child and attach it to protected requests, without exposing it through
+preload IPC or to the renderer. Today `npm run dev` only coordinates development
+processes; it adds no readiness handshake, IPC, renderer networking, or executable
+behavior.
 
 Create backend boundaries only when functionality needs them:
 
 | Future module | Responsibility |
 | --- | --- |
 | `app/core/` | Validated settings and cross-cutting policy |
-| `app/db/` | Connections, persistence, and transaction boundaries |
 | `app/schemas/` | Request/response data contracts |
-| `app/services/` | Application use cases, independent of HTTP transport |
 | `app/rag/` | Retrieval and indexing workflows |
-| `app/llm/` | Model-provider adapters and model-call boundaries |
 
 Future routes should call services rather than perform persistence or provider
-calls directly. Supplied project notes plan **SQLite**; no database, migrations,
-or persistence code exists. Storage location, schema, migration strategy, and
-privacy policy still need decisions. AI providers, secrets, authentication, and
-retrieval design likewise remain future work, not implied scaffold capabilities.
+calls directly. Additional providers, durable secret storage, and indexed
+retrieval remain future work.
 
 ## Reference choices
 

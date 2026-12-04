@@ -1,15 +1,20 @@
 # Backend API contracts
 
-These provisional contracts belong to the HTTP boundary, not to implemented use
-cases. All paths below have prefix `/api/v1`. JSON is the request/response format
+These contracts belong to the HTTP boundary. All paths below have prefix `/api/v1`. JSON is the request/response format
 except the POST SSE response described below.
-Only Health works without an injected service; the other operations return 503,
-not simulated success. No persistence, credential storage, document indexing,
-provider calls, authentication, or credential verification is implemented.
+Chat, History, Documents, and Settings require local SQLite and a configured
+profile bearer on every read and write.
+Send it only in the `Authorization: Bearer …` header over loopback. Missing or
+invalid authorization for an available profile returns HTTP 401 with
+`WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`.
+Missing or invalid server configuration uses the same service-specific 503 as
+unavailable storage. Tokens also require the profile bearer but do not require
+SQLite; their distinct error bodies are defined below. Health is public.
+Provider credential verification and document indexing are not implemented.
 
 ## Operations
 
-| Method and path | Request | Success (HTTP 200, injected service only) |
+| Method and path | Request | Success (HTTP 200 unless noted) |
 | --- | --- | --- |
 | `GET /health` | None | `{"status":"ok"}` |
 | `POST /chat` | Required `message: string`; optional `chat_id: string or null` (default null), `document_ids: string[]` (default []) | `chat_id: string`, `message_id: string`, `message: string` |
@@ -17,7 +22,7 @@ provider calls, authentication, or credential verification is implemented.
 | `GET /chats` | None | `ChatSummary[]`, newest updated first |
 | `GET /chats/{chat_id}/messages` | Opaque chat ID | `HistoryMessage[]`, oldest created first |
 | `DELETE /chats/{chat_id}` | Opaque chat ID | HTTP **204**, no body |
-| `GET /tokens` | None | `[{"provider":"openai","configured":false},{"provider":"anthropic","configured":true}]` (example metadata) |
+| `GET /tokens` | None | `[{"provider":"openai","configured":false},{"provider":"anthropic","configured":false}]` (example metadata) |
 | `POST /documents` | Required `document_name: string`, `content: string` | `document_id: string`, `document_name: string` |
 | `GET /settings` | None | `provider: Provider`, `model: string` |
 | `PATCH /settings` | `provider: Provider` and/or `model: string` | Complete `provider`, `model` pair |
@@ -27,6 +32,9 @@ provider calls, authentication, or credential verification is implemented.
 is not an identifier. IDs are opaque strings, not UUIDs. Documents accept text,
 never a filesystem path parameter;
 `document_name` is a label, not a path to open. No files are read by these routes.
+On success the authenticated document route stores the name and content unchanged
+and returns only the name and a new opaque ID. Identical labels are allowed.
+There is no HTTP lookup or search endpoint.
 
 ## Input and output bounds
 
@@ -42,7 +50,9 @@ String lengths are inclusive character counts, not byte/upload limits:
 | Token `api_key` (request only) | 1 | 4,096 |
 
 Every string above must contain a non-whitespace character. Values are not
-trimmed or normalized. Non-string JSON values are rejected. Request objects
+trimmed or normalized. The live OpenAI token service rejects credentials containing
+whitespace or characters outside printable ASCII with a sanitized 422. Non-string
+JSON values are rejected. Request objects
 reject unknown fields. Explicit null is accepted only for optional `chat_id`.
 PATCH must contain at least one known field; `{}` and null field values are
 invalid. Omitted PATCH fields must remain unchanged; services use
@@ -50,6 +60,11 @@ invalid. Omitted PATCH fields must remain unchanged; services use
 PATCH fields as optional but non-null, with `minProperties: 1` to reject empty
 objects. Runtime validators enforce the same rules. Response objects expose
 only declared fields.
+
+Settings persist only the provider and model. A new profile defaults to
+`{"provider":"openai","model":"gpt-5"}`. Changing the provider alone leaves the
+model unchanged. Settings operations do not validate provider/model compatibility
+or contact the provider.
 
 ## History and document association seams
 
@@ -69,7 +84,9 @@ service-reported missing chats. Deletion delegates once and returns 204 without 
 body: the service owns
 removing messages and associations, never documents or user files. The service
 also owns persistent, non-AI title generation from the first message (max 80).
-No deletion, generation or persistence is implemented here.
+Local SQLite deletes the chat, its messages, and message attachment references
+in one transaction. It does not delete documents or files. The first stored
+message supplies the persistent title (first 80 characters, without AI).
 
 `ChatService.send` must validate all document IDs before any mutation and raise
 422 `{"detail":"Unknown document ID"}` for unknown IDs. The adapter validates
@@ -77,6 +94,23 @@ ID syntax only; document existence is service-owned. `document_ids` is non-null,
 with no additional count/uniqueness restriction. GET /models is not delivered. `TokenService.status` supplies exactly one metadata item
 per provider; the guarded HTTP adapter emits openai then anthropic, filtering
 undeclared fields and rejecting missing/duplicate/invalid provider results safely.
+
+Both chat routes use the current OpenAI model and in-memory provider credential.
+The provider receives user and assistant history in order, the new message, and
+content for only the explicitly listed document IDs on that request. Every ID
+is resolved before contacting the provider. Stored attachment bodies are not
+reloaded unless explicitly listed. Replayed messages can still contain quotes or
+summaries from earlier turns. The profile bearer is never sent to the provider.
+
+A successful generation saves both messages in one SQLite transaction; no write
+transaction is held during generation. The returned message ID is the persisted
+assistant ID. A missing chat returns 404 before generation; a chat deleted during
+generation is never recreated. A failed generation or write saves no part of the
+turn. A disconnect before saving cancels generation; once a completed turn has
+been handed to SQLite, it may commit even if the client misses `done`. Read
+history to reconcile that outcome. Missing storage, unsupported or unconfigured providers, and upstream
+failure before start return the Chat 503. After start, failure to save the turn
+produces the same terminal error frame as a failed generation.
 
 ## POST streaming producer and terminal contract
 
@@ -125,7 +159,8 @@ event/payload models; consumers must parse SSE framing before decoding data.
 
 ## Errors and secret handling
 
-Missing service dependencies raise HTTP 503 with these exact JSON bodies:
+Missing service dependencies raise HTTP 503 with these exact JSON bodies. The
+History, Documents, and Settings bodies also apply when local storage is unavailable:
 
 - Chat: `{"detail":"Chat service unavailable"}`
 - History (list/messages/delete): `{"detail":"History service unavailable"}`
@@ -164,32 +199,33 @@ Non-token slash-routing behavior is unchanged.
 
 Token routes alone replace validation errors (including malformed JSON and
 invalid provider paths) with HTTP 422 `{"detail":"Invalid token request"}`.
-Token service HTTP exceptions keep their status but discard detail and headers:
-503 uses the unavailable body above; other statuses use
-`{"detail":"Token request failed"}`. Unexpected exceptions, including invalid
+Token HTTP exceptions (including from the profile guard) keep their status but
+discard detail and headers: 503 uses the unavailable body above; other statuses
+use `{"detail":"Token request failed"}`. A missing or invalid bearer with a
+configured profile therefore returns 401 without a `WWW-Authenticate` header. Unexpected exceptions, including invalid
 service responses, return HTTP 500 `{"detail":"Token service failed"}`. This
 boundary does not log request bodies or caught exceptions. Its existing route
 handler and path guard take precedence over the ordinary error policy; token
 messages and header redaction are unchanged.
 
 `api_key` uses Pydantic `SecretStr`; OpenAPI marks it write-only/password and
-contains no credential examples. Plaintext is accessible to the future service
-only via `get_secret_value()`. Success contains metadata only. A submitted key is
-data for a future secure-storage service, not a credential validated against a
-provider. No format/prefix, expiry, or provider-validity assumptions are made.
-`configured` reports service metadata, not proof of provider access. Today keys
-are neither stored nor forwarded. Future services must not log plaintext, include
-it in response metadata, or add credential examples to OpenAPI. This development
-API has no authentication; never expose it to a network or use real credentials
-until secure storage and access policy are implemented separately.
+contains no credential examples. Success contains metadata only. An authorized
+`PUT /tokens/openai` replaces the current OpenAI credential in this backend
+instance's memory. `configured` means a credential is present, not that it has
+been verified with the provider. No format/prefix, expiry, or provider-validity
+assumptions are made. Anthropic metadata remains unconfigured and an authorized
+`PUT /tokens/anthropic` with valid input returns 503
+`{"detail":"Token service unavailable"}` without changing any credential.
+Credentials are lost on backend restart and are never put in SQLite, a file,
+or the OS keychain. The token routes do not send credentials to providers, return
+them, or log them. Chat uses the configured credential for provider requests.
+Keep the backend on loopback.
 
 ## Extending the service seams
 
-The team approved routers/contracts now while teammates own business logic,
-persistence, and provider adapters. See the ownership/503 comment in
-`apps/backend/app/api/v1/dependencies.py`; missing integrations must never become
-success fallbacks. `main.py` includes the central `api/v1/router.py`; the existing
-Health route stays independent of services.
+The application lifespan wires Chat, History, Documents, and Settings to SQLite. Missing
+integrations must never become success fallbacks. The Health route stays
+independent of services and database readiness.
 
 Implement the corresponding asynchronous Protocol outside the HTTP layer:
 
@@ -205,10 +241,9 @@ Implement the corresponding asynchronous Protocol outside the HTTP layer:
 - `TokenService.status() -> list[TokenResponse]`
 
 Replace only the relevant `get_*_service` wiring when its real implementation is
-ready. Until then leave its explicit 503. Keep provisional schemas close to the
-routes; do not create database/service implementations just to populate folders.
-Tests use `app.dependency_overrides[get_*_service]` with in-memory fakes and clear
-overrides afterwards. Run locked pytest and Ruff from `apps/backend` (see its
+ready. Until then leave its explicit 503. Contract tests can override the getters
+with `app.dependency_overrides[get_*_service]`. SQLite integration tests run the
+real lifespan with a temporary path passed to `create_app(database_path=...)`. Run locked pytest and Ruff from `apps/backend` (see its
 README); verify delegation, no calls/mutation for invalid inputs, secret-safe
 errors, OpenAPI, and the unchanged Health response. Commit/PR explanations of
 this ownership decision are handled by the integration owner separately.
