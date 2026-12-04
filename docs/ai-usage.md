@@ -54,19 +54,23 @@ that the course's final requirements are fulfilled.
   `[project.optional-dependencies]` `rag` extra keeps `uv sync --locked` at 47
   installed packages, while the protocols let tests inject fakes that exercise
   the real sequencing.
-- **Validation:** From `apps/backend` on Python 3.12.16: `uv sync --locked`
-  (47 packages), `uv run --locked pytest` reports 137 passed, of which 53 are
-  new in `tests/test_rag_*.py`; `uv run --locked ruff check .` and
-  `uv run --locked ruff format --check .` both pass over 34 files. Authored
-  lines: 577 source, 500 tests; `uv.lock` additionally grew by 1,951 generated
+- **Validation:** Rebased onto `main` after the backend services landed. From
+  `apps/backend` on Python 3.12.16: `uv sync --locked` installs 47 packages,
+  `uv run --locked pytest` reports 223 passed and 1 skipped, of which 53 are new
+  in `tests/test_rag_*.py`; the skip is the pre-existing POSIX-permissions case
+  in `test_local_sqlite.py`. `uv run --locked ruff check .` and
+  `uv run --locked ruff format --check .` both pass over 53 files. Authored
+  lines: 577 source, 500 tests; `uv.lock` additionally grew by 1,999 generated
   lines, which resolution produced rather than a human.
 - **Limitations and next steps:** `Qwen3Embedder` and `ChromaVectorStore` are
   **not** runtime-verified: no embedding model was loaded and no Chroma
   collection was opened, so their lazy imports, call shapes and persistence
   behavior remain unproven. `parse_query_result` is tested against a
   hand-written response shape, not a response captured from Chroma. Retrieval
-  quality is untested, no route or service calls the pipeline, and the owner of
-  `app/services/` will connect it when the Document and Chat handlers land.
+  quality is untested, and no route or service calls the pipeline. The Chat
+  service now exists and sends whole attached documents to the provider, so
+  wiring retrieval into `services/chat.py` is the next step and needs that
+  file's author to agree the seam.
 
 ## Future entry template
 
