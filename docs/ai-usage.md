@@ -28,6 +28,50 @@ that the course's final requirements are fulfilled.
 - **Reference adaptation:** use clear docs, small PRs, and app/docs separation
   without copying unrelated stacks, approval labels, harnesses, or special assets.
 
+## Retrieval pipeline entry
+
+### Task and date: document retrieval pipeline (`app/rag/`), 30.11.2026
+
+- **Issue/PR:** `feat/backend-rag-pipeline`. Scope is the retrieval stages only:
+  loading, chunking, embedding, vector storage and the pipeline that sequences
+  them. No route, service or dependency wiring changes, so every endpoint keeps
+  its existing 503.
+- **Tool/model and assistance:** Claude Opus 5 through Claude Code drafted the
+  modules, their docstrings and the test suite from the agreed stack notes
+  (Chroma, `langchain-text-splitters`, Qwen3-Embedding) and the existing HTTP
+  contracts.
+- **Human decisions:** The owner required stage protocols (`Chunker`,
+  `Embedder`, `VectorStore`) so the pipeline's control flow is testable without a
+  model or a database, and rejected making the heavy backends default
+  dependencies. The loader was kept text-only, with no filesystem access, to
+  match the contract rule that documents arrive as content and `document_name`
+  is a label. Indexing deletes a document's chunks before writing new ones,
+  because overwriting by chunk id alone leaves orphans when an edited document
+  produces fewer chunks.
+- **Challenge and solution:** The agreed embedding model pulls a local model
+  runtime, which would force every teammate to download it merely to run the
+  backend suite. Declaring `chromadb` and `sentence-transformers` under a
+  `[project.optional-dependencies]` `rag` extra keeps `uv sync --locked` at 47
+  installed packages, while the protocols let tests inject fakes that exercise
+  the real sequencing.
+- **Validation:** Rebased onto `main` after the backend services landed. From
+  `apps/backend` on Python 3.12.16: `uv sync --locked` installs 47 packages,
+  `uv run --locked pytest` reports 223 passed and 1 skipped, of which 53 are new
+  in `tests/test_rag_*.py`; the skip is the pre-existing POSIX-permissions case
+  in `test_local_sqlite.py`. `uv run --locked ruff check .` and
+  `uv run --locked ruff format --check .` both pass over 53 files. Authored
+  lines: 577 source, 500 tests; `uv.lock` additionally grew by 1,999 generated
+  lines, which resolution produced rather than a human.
+- **Limitations and next steps:** `Qwen3Embedder` and `ChromaVectorStore` are
+  **not** runtime-verified: no embedding model was loaded and no Chroma
+  collection was opened, so their lazy imports, call shapes and persistence
+  behavior remain unproven. `parse_query_result` is tested against a
+  hand-written response shape, not a response captured from Chroma. Retrieval
+  quality is untested, and no route or service calls the pipeline. The Chat
+  service now exists and sends whole attached documents to the provider, so
+  wiring retrieval into `services/chat.py` is the next step and needs that
+  file's author to agree the seam.
+
 ## Future entry template
 
 Copy this section for meaningful AI-assisted tasks; never include private prompts,
