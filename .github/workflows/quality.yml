@@ -1,0 +1,37 @@
+name: Build and quality
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck:api
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - run: npm run build
+      - run: npm run gen-types:check
+      - run: npm run test:tooling
+      - run: npm run build-backend -- --verify
+      - run: uv sync --locked
+        working-directory: apps/backend
+      - run: uv run --locked pytest --cov=app --cov-report=term --cov-report=xml:coverage.xml
+        working-directory: apps/backend
+      - run: uv run --locked ruff check .
+        working-directory: apps/backend
+      - run: uv run --locked ruff format --check .
+        working-directory: apps/backend
