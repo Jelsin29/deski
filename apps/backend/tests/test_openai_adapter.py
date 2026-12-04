@@ -4,7 +4,8 @@ import json
 import httpx
 import pytest
 
-from app.llm.openai import OpenAIChatAdapter, ProviderError, _sse_lines
+from app.llm.common import _sse_lines
+from app.llm.openai import OpenAIChatAdapter, ProviderError
 
 MESSAGES = [{"role": "user", "content": "Hello"}]
 CALL = {"model": "fixture-model", "messages": MESSAGES, "credential": "fixture-key"}

@@ -1,33 +1,25 @@
 """Outbound text-only Anthropic Messages API adapter."""
 
 import json
-import re
 from collections.abc import AsyncIterator, Mapping, Sequence
-from contextlib import AsyncExitStack, aclosing, asynccontextmanager
-from urllib.parse import urlsplit
+from contextlib import asynccontextmanager
 
 import httpx
 
-from app.llm.openai import ProviderError
+from app.llm.common import (
+    ProviderError,
+    data_events,
+    request_response,
+    stream_response,
+)
+from app.llm.common import (
+    endpoint as validate_endpoint,
+)
 from app.services.credentials import is_bearer_credential
 
 DEFAULT_ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_MAX_TOKENS = 4096
-
-
-def _endpoint(value: str) -> httpx.URL:
-    try:
-        if not any(char.isspace() or ord(char) < 32 for char in value) and not any(
-            char in value for char in "?#\\"
-        ):
-            parts = urlsplit(value)
-            url = httpx.URL(value)
-            if url.scheme == "https" and url.host and "@" not in parts.netloc:
-                return url
-    except (ValueError, httpx.InvalidURL):
-        pass
-    raise ValueError("Invalid provider endpoint")
 
 
 def _extract_text_blocks(payload: object) -> str:
@@ -67,37 +59,9 @@ def _format_messages(
     return system_prompt, formatted
 
 
-async def _sse_lines(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
-    pending = ""
-    after_cr = False
-    async for chunk in chunks:
-        if not chunk:
-            continue
-        if after_cr:
-            chunk = chunk.removeprefix("\n")
-        after_cr = chunk.endswith("\r")
-        start = 0
-        for boundary in re.finditer(r"\r\n?|\n", chunk):
-            yield pending + chunk[start : boundary.start()]
-            pending = ""
-            start = boundary.end()
-        pending += chunk[start:]
-    if pending:
-        yield pending
-
 async def _deltas(response: httpx.Response) -> AsyncIterator[str]:
-    data: list[str] = []
     try:
-        async for line in _sse_lines(response.aiter_text()):
-            if line:
-                field, _, value = line.partition(":")
-                if field == "data":
-                    data.append(value.removeprefix(" "))
-                continue
-            if not data:
-                continue
-            raw_event = "\n".join(data)
-            data.clear()
+        async for raw_event in data_events(response):
             payload = json.loads(raw_event)
             if not isinstance(payload, dict) or "error" in payload:
                 raise ProviderError()
@@ -128,7 +92,7 @@ class AnthropicChatAdapter:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._endpoint = _endpoint(endpoint)
+        self._endpoint = validate_endpoint(endpoint)
         self._api_version = api_version
         self._max_tokens = max_tokens
         self._transport = transport
@@ -154,29 +118,16 @@ class AnthropicChatAdapter:
         if system_prompt is not None:
             body["system"] = system_prompt
 
-        async with AsyncExitStack() as stack:
-            client = await stack.enter_async_context(
-                httpx.AsyncClient(
-                    transport=self._transport, trust_env=False, follow_redirects=False
-                )
-            )
-            try:
-                response = await stack.enter_async_context(
-                    client.stream(
-                        "POST",
-                        self._endpoint,
-                        headers={
-                            "x-api-key": credential,
-                            "anthropic-version": self._api_version,
-                            "content-type": "application/json",
-                        },
-                        json=body,
-                        )
-                )
-            except (httpx.HTTPError, httpx.InvalidURL, ValueError):
-                response = None
-            if response is None or not response.is_success:
-                raise ProviderError()
+        async with request_response(
+            endpoint=self._endpoint,
+            transport=self._transport,
+            headers={
+                "x-api-key": credential,
+                "anthropic-version": self._api_version,
+                "content-type": "application/json",
+            },
+            body=body,
+        ) as response:
             yield response
 
     async def complete(
@@ -196,11 +147,10 @@ class AnthropicChatAdapter:
     async def stream(
         self, *, model: str, messages: Sequence[Mapping[str, str]], credential: str
     ) -> AsyncIterator[AsyncIterator[str]]:
-        async with self._response(
-            model=model, messages=messages, credential=credential, stream=True
-        ) as response:
-            media_type = response.headers.get("content-type", "").partition(";")[0]
-            if media_type.strip().lower() != "text/event-stream":
-                raise ProviderError()
-            async with aclosing(_deltas(response)) as deltas:
-                yield deltas
+        async with stream_response(
+            self._response(
+                model=model, messages=messages, credential=credential, stream=True
+            ),
+            _deltas,
+        ) as deltas:
+            yield deltas
