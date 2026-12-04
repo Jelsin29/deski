@@ -116,3 +116,8 @@ retrieval remain future work.
 
 These references inform boundaries, not a product clone or extra implementation
 scope. Runtime and platform limitations are summarized in the [root README](../README.md).
+
+## Core utilities and Alembic migrations (PR #12)
+
+- **`apps/backend/app/core/`**: Provides environment-driven settings (`AppConfig`), HMAC-SHA256 secret hashing, provider/token format validation (`validate_token_format`), and centralized logging (`get_logger`) with automatic API key redaction (`sk-REDACTED`).
+- **`apps/backend/alembic/`**: Documents and versions the SQLite schema (`settings`, `chats`, `messages`, `message_documents`, `documents`) in alignment with `app/db/schema.py` without introducing extra runtime dependencies.
