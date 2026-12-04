@@ -19,6 +19,7 @@ Backend history and token status contracts are connected to the UI; their
 services must still be implemented for live use.
 
 - [Shared development, type generation, and wheel tooling](docs/development-tooling.md)
+- [Build, CI, and local SonarQube checks](docs/quality.md)
 
 ## Local setup
 
@@ -74,7 +75,7 @@ return HTTP 503, never fake success.
 The desktop was launched on macOS against the fake API. Windows and Linux are
 unverified; live backend integration remains unverified. The build emits
 code/assets, not an installer. There is
-no installer packaging, signing, or CI configuration. The backend wheel is a
+no installer packaging or signing. The backend wheel is a
 Python package, not a standalone executable. See each app README for exact limits.
 
 ## Course and collaboration

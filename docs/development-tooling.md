@@ -94,7 +94,8 @@ wheel; installing the wheel does not include tests or httpx. Isolated verificati
 resolves the wheel's runtime dependency ranges; normal development uses uv.lock.
 
 A wheel still requires Python and dependencies. It is not an executable, Electron
-bundle, installer, signing/release pipeline, or CI integration. Dist artifacts,
+bundle, installer, or signing/release pipeline. CI runs the tooling checks (see
+[quality checks](quality.md)). Dist artifacts,
 cache directories, secrets, docs snapshots and original downloads must not be
 committed or bundled. Change the expected wheel filename in tooling when bumping
 the backend project version.
