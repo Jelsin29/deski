@@ -12,10 +12,8 @@ export function escapeHtml(text: string): string {
     .replaceAll("'", '&#39;');
 }
 
-const FENCE = /```[^\n]*\n([\s\S]*?)(?:```|$)/g;
 const UNORDERED_ITEM = /^\s*[-*]\s+/;
 const ORDERED_ITEM = /^\s*\d+[.)]\s+/;
-const HEADING = /^(#{1,3})\s+(.*)$/;
 
 function renderInline(text: string): string {
   // Odd segments are inside backticks and must stay literal.
@@ -76,11 +74,12 @@ function renderBlock(block: string): string {
     }
 
     flushList();
-    const heading = HEADING.exec(line);
-    if (heading) {
+    let hashes = 0;
+    while (line[hashes] === '#' && hashes < 4) hashes++;
+    if (hashes >= 1 && hashes <= 3 && (line[hashes] === ' ' || line[hashes] === '\t')) {
       flushParagraph();
-      const level = (heading[1]?.length ?? 1) + 2; // # → h3, keeps replies below page titles
-      html.push(`<h${level}>${renderInline(heading[2] ?? '')}</h${level}>`);
+      const level = hashes + 2; // # → h3, keeps replies below page titles
+      html.push(`<h${level}>${renderInline(line.slice(hashes).trimStart())}</h${level}>`);
     } else {
       paragraph.push(line);
     }
@@ -104,10 +103,17 @@ export function renderMarkdown(source: string): string {
   let html = '';
   let cursor = 0;
 
-  for (const match of normalized.matchAll(FENCE)) {
-    html += renderText(normalized.slice(cursor, match.index));
-    html += `<pre><code>${escapeHtml((match[1] ?? '').replace(/\n$/, ''))}</code></pre>`;
-    cursor = match.index + match[0].length;
+  while (cursor < normalized.length) {
+    const start = normalized.indexOf('```', cursor);
+    if (start === -1) break;
+    const openingEnd = normalized.indexOf('\n', start + 3);
+    if (openingEnd === -1) break;
+    const closingStart = normalized.indexOf('```', openingEnd + 1);
+    const contentEnd = closingStart === -1 ? normalized.length : closingStart;
+    const content = normalized.slice(openingEnd + 1, contentEnd);
+    html += renderText(normalized.slice(cursor, start));
+    html += `<pre><code>${escapeHtml(content.replace(/\n$/, ''))}</code></pre>`;
+    cursor = closingStart === -1 ? normalized.length : closingStart + 3;
   }
   return html + renderText(normalized.slice(cursor));
 }
