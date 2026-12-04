@@ -16,6 +16,7 @@
     "@deski/api-types": "0.1.0",
     "@types/node": "22.20.5",
     "electron": "45.2.3",
+    "jsdom": "27.4.0",
     "typescript": "5.9.3"
   }
 }
