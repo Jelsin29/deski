@@ -30,7 +30,7 @@ jobs:
       - run: npm run build-backend -- --verify
       - run: uv sync --locked
         working-directory: apps/backend
-      - run: uv run --locked pytest --cov=app --cov-report=term --cov-report=xml:coverage.xml
+      - run: uv run --locked pytest --cov=app --cov=alembic --cov-report=term --cov-report=xml:coverage.xml
         working-directory: apps/backend
       - run: uv run --locked ruff check .
         working-directory: apps/backend

@@ -42,6 +42,9 @@ include = ["app/**/*.py", "pyproject.toml", "README.md"]
 testpaths = ["tests"]
 pythonpath = ["."]
 
+[tool.coverage.run]
+relative_files = true
+
 [tool.ruff]
 target-version = "py312"
 line-length = 88
