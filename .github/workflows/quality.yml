@@ -19,6 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: '3.12'
+      - run: uv python install 3.12
       - run: npm ci --ignore-scripts
       - run: npm run typecheck:api
       - run: npm run typecheck
