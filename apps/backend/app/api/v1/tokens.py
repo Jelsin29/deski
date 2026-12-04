@@ -77,7 +77,7 @@ router.add_api_route(
 
 
 @router.put("/tokens/{provider}/{suffix:path}", include_in_schema=False)
-async def reject_token_trailing_slash(suffix: str) -> JSONResponse:
+async def reject_token_trailing_slash(provider: str, suffix: str) -> JSONResponse:
     # Match single/repeated trailing slashes before Starlette can echo the path
     # in Location. Other methods match partially and return a fixed 405, not 307.
     # No dependencies or body parsing: rejected requests never reach services.
