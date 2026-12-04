@@ -45,8 +45,7 @@ cd apps/backend && uv run --locked pytest && uv run --locked ruff check .
 ```
 
 GitHub Actions her push ve PR için build, test, tip, kapsam ve Ruff kontrollerini
-çalıştırır. Yerel SonarQube taraması için [kalite rehberine](docs/quality.md)
-bakın.
+çalıştırır. Ayrıntılar [kalite rehberinde](docs/quality.md).
 
 ## Proje yapısı
 
