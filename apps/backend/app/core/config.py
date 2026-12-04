@@ -1,7 +1,12 @@
 from __future__ import annotations
-import hashlib, hmac, os, secrets
+
+import hashlib
+import hmac
+import os
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
+
 
 @dataclass(frozen=True)
 class AppConfig:
@@ -29,6 +34,9 @@ class AppConfig:
         )
 
     def hash_secret(self, value: str) -> str:
-        return hmac.new(self.secret_hash_key.encode("utf-8"), value.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.new(
+            self.secret_hash_key.encode("utf-8"), value.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+
 
 config = AppConfig.from_env()
