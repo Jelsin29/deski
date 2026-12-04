@@ -36,4 +36,7 @@ __pycache__/
 .mypy_cache/
 .coverage
 htmlcov/
+coverage.xml
+lcov.info
 *.egg-info/
+.scannerwork/
