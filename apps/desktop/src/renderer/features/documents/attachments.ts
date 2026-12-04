@@ -28,7 +28,7 @@ export type AttachmentResult =
 export function findContentProblem(content: string): AttachmentProblem | null {
   if (content.length > MAX_DOCUMENT_LENGTH) return 'tooLarge';
   // Binary files decode with NUL characters or replacement characters.
-  if (content.includes('\u0000') || content.includes('�')) return 'notText';
+  if (content.includes('\u0000') || content.includes('\uFFFD')) return 'notText';
   if (content.trim().length === 0) return 'empty';
   return null;
 }
