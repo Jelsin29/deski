@@ -22,13 +22,13 @@ Provider credential verification and document indexing are not implemented.
 | `GET /chats` | None | `ChatSummary[]`, newest updated first |
 | `GET /chats/{chat_id}/messages` | Opaque chat ID | `HistoryMessage[]`, oldest created first |
 | `DELETE /chats/{chat_id}` | Opaque chat ID | HTTP **204**, no body |
-| `GET /tokens` | None | `[{"provider":"openai","configured":false},{"provider":"anthropic","configured":false}]` (example metadata) |
+| `GET /tokens` | None | One `provider`/`configured` item each for openai, anthropic, and deepseek; never keys |
 | `POST /documents` | Required `document_name: string`, `content: string` | `document_id: string`, `document_name: string` |
 | `GET /settings` | None | `provider: Provider`, `model: string` |
 | `PATCH /settings` | `provider: Provider` and/or `model: string` | Complete `provider`, `model` pair |
 | `PUT /tokens/{provider}` | Required `api_key: secret string` | `provider: Provider`, `configured: boolean` only |
 
-`Provider` is exactly `openai` or `anthropic` (the provider for Claude). `claude`
+`Provider` is exactly `openai`, `anthropic` (Claude), or `deepseek`. `claude`
 is not an identifier. IDs are opaque strings, not UUIDs. Documents accept text,
 never a filesystem path parameter;
 `document_name` is a label, not a path to open. No files are read by these routes.
@@ -50,7 +50,7 @@ String lengths are inclusive character counts, not byte/upload limits:
 | Token `api_key` (request only) | 1 | 4,096 |
 
 Every string above must contain a non-whitespace character. Values are not
-trimmed or normalized. The live OpenAI token service rejects credentials containing
+trimmed or normalized. The live token service rejects credentials containing
 whitespace or characters outside printable ASCII with a sanitized 422. Non-string
 JSON values are rejected. Request objects
 reject unknown fields. Explicit null is accepted only for optional `chat_id`.
@@ -92,10 +92,10 @@ message supplies the persistent title (first 80 characters, without AI).
 422 `{"detail":"Unknown document ID"}` for unknown IDs. The adapter validates
 ID syntax only; document existence is service-owned. `document_ids` is non-null,
 with no additional count/uniqueness restriction. GET /models is not delivered. `TokenService.status` supplies exactly one metadata item
-per provider; the guarded HTTP adapter emits openai then anthropic, filtering
+per provider; the guarded HTTP adapter emits openai, anthropic, then deepseek, filtering
 undeclared fields and rejecting missing/duplicate/invalid provider results safely.
 
-Both chat routes use the current OpenAI model and in-memory provider credential.
+Both chat routes use the selected provider and model with its in-memory credential.
 The provider receives user and assistant history in order, the new message, and
 content for only the explicitly listed document IDs on that request. Every ID
 is resolved before contacting the provider. Stored attachment bodies are not
@@ -210,12 +210,10 @@ messages and header redaction are unchanged.
 
 `api_key` uses Pydantic `SecretStr`; OpenAPI marks it write-only/password and
 contains no credential examples. Success contains metadata only. An authorized
-`PUT /tokens/openai` replaces the current OpenAI credential in this backend
+`PUT /tokens/{provider}` replaces the selected provider credential in this backend
 instance's memory. `configured` means a credential is present, not that it has
 been verified with the provider. No format/prefix, expiry, or provider-validity
-assumptions are made. Anthropic metadata remains unconfigured and an authorized
-`PUT /tokens/anthropic` with valid input returns 503
-`{"detail":"Token service unavailable"}` without changing any credential.
+assumptions are made. OpenAI, Anthropic, and DeepSeek credentials are independent.
 Credentials are lost on backend restart and are never put in SQLite, a file,
 or the OS keychain. The token routes do not send credentials to providers, return
 them, or log them. Chat uses the configured credential for provider requests.

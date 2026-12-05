@@ -36,7 +36,8 @@ middleware is enabled. Keep the backend on loopback; do not expose it to a netwo
 ## API contracts and teammate integration
 
 All routes use `/api/v1`. Health remains exactly HTTP 200 `{"status":"ok"}`.
-Chat uses the current local model setting and an in-memory OpenAI credential.
+Chat uses the current local model setting and an in-memory credential for the
+selected provider (OpenAI, Anthropic, or DeepSeek).
 Missing storage or provider configuration, unsupported providers, and upstream
 failures before streaming begins return the documented Chat 503.
 
@@ -47,13 +48,13 @@ failures before streaming begins return the documented Chat 503.
 | `GET /chats` | None | Chat summaries, newest updated first |
 | `GET /chats/{chat_id}/messages` | Chat ID | Messages/documents, oldest created first |
 | `DELETE /chats/{chat_id}` | Chat ID | **204**, no body (404 if missing) |
-| `GET /tokens` | None | Metadata for openai and anthropic; never keys |
+| `GET /tokens` | None | Metadata for openai, anthropic, and deepseek; never keys |
 | `POST /documents` | `document_name`, text `content` | `document_id`, `document_name` |
 | `GET /settings` | None | `provider`, `model` |
 | `PATCH /settings` | `provider` and/or `model` | Complete `provider`, `model` |
 | `PUT /tokens/{provider}` | Secret `api_key` | `provider`, `configured` only |
 
-Providers are `openai` and `anthropic` (Claude). Nonblank string bounds are:
+Providers are `openai`, `anthropic` (Claude), and `deepseek`. Nonblank string bounds are:
 message 1–10,000 characters; IDs/model 1–128; document name 1–255; document
 content 1–1,000,000; API key 1–4,096. Strings are preserved, not trimmed. Request
 objects forbid unknown fields; only optional `chat_id` permits explicit null.
@@ -126,7 +127,7 @@ propagates cancellation. A successful turn commits both messages before done;
 a failed generation saves neither message.
 See the complete contracts for producer obligations, bounds, and framing types.
 
-Keys use `SecretStr` at the HTTP boundary. OpenAI keys remain in memory until
+Keys use `SecretStr` at the HTTP boundary. Provider keys remain in memory until
 replacement or restart; they are not echoed, persisted, or verified by `/tokens`.
 The service rejects keys containing whitespace or non-printable-ASCII characters
 rather than recording a key the HTTP adapter cannot send. OpenAPI has no credential
@@ -140,7 +141,9 @@ enabled in the application.
 
 ## Provider adapter
 
-`app.llm.openai.OpenAIChatAdapter.complete(model=..., messages=..., credential=...)`
+OpenAI and DeepSeek use the OpenAI-compatible Chat Completions adapter; DeepSeek
+targets `https://api.deepseek.com/chat/completions`. Claude uses the Anthropic
+Messages adapter. Each adapter's `complete(model=..., messages=..., credential=...)`
 returns text. Use `async with adapter.stream(...) as deltas` and iterate `deltas`
 for incremental text; exit the context even when stopping early. The adapter
 reports upstream failures as `ProviderError` and propagates cancellation.
@@ -194,9 +197,10 @@ and verifies installed health/503 behavior outside the source checkout. Packagin
 uses explicit app discovery and pinned Hatchling; uv now installs the app package
 instead of treating this directory as a non-package project.
 
-`npm run dev` is a developer-only coordinator for this loopback backend and the
-existing desktop build/launch, not backend/Electron integration. The desktop-only
-command remains `npm run dev:desktop`. Read [tooling details](../../docs/development-tooling.md)
+`npm run dev` starts this loopback backend and the desktop together with one
+fresh profile bearer shared privately through their process environments. The
+desktop-only command remains `npm run dev:desktop` and needs a separately
+configured backend and matching `DESKI_PROFILE_TOKEN`. Read [tooling details](../../docs/development-tooling.md)
 for exact commands, lifecycle guarantees, packaging limits, and unverified platforms.
 
 ## Responsibility boundaries
