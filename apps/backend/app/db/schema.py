@@ -1,5 +1,5 @@
 APPLICATION_ID = 0x4445534B  # DESK
-VERSION = 2
+VERSION = 3
 SCHEMA_V1 = (
     """
     CREATE TABLE settings (
@@ -45,4 +45,12 @@ CREATE TABLE documents (
     content TEXT NOT NULL
 )
 """
-SCHEMA = (*SCHEMA_V1, DOCUMENTS_TABLE)
+SCHEMA_V2 = (*SCHEMA_V1, DOCUMENTS_TABLE)
+SETTINGS_TABLE_V3 = """
+CREATE TABLE settings (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    provider TEXT NOT NULL CHECK (provider IN ('openai', 'anthropic', 'deepseek')),
+    model TEXT NOT NULL
+)
+"""
+SCHEMA = (SETTINGS_TABLE_V3, *SCHEMA_V1[1:], DOCUMENTS_TABLE)

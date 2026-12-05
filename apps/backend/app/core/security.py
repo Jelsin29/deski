@@ -4,10 +4,10 @@ import hmac
 from typing import Literal
 
 from app.core.config import config
-from app.services.credentials import OpenAICredentials, is_bearer_credential
+from app.services.credentials import ProviderCredentials, is_bearer_credential
 
-ProviderName = Literal["openai", "anthropic"]
-SUPPORTED_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic")
+ProviderName = Literal["openai", "anthropic", "deepseek"]
+SUPPORTED_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic", "deepseek")
 
 
 def validate_provider(provider: str) -> bool:
@@ -30,7 +30,7 @@ def validate_token_format(provider: str, api_key: str) -> tuple[bool, str | None
 
 
 def verify_active_credential(
-    credentials: OpenAICredentials, candidate_key: str | None = None
+    credentials: ProviderCredentials, candidate_key: str | None = None
 ) -> bool:
     current = credentials.current()
     if not current or not is_bearer_credential(current):

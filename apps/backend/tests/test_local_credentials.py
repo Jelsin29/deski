@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.services.credentials import OpenAICredentials
+from app.services.credentials import ProviderCredentials
 
 PROFILE = "synthetic-profile-token-for-credentials-only"
 AUTH = {"Authorization": f"Bearer {PROFILE}"}
@@ -13,6 +13,7 @@ KEY = "synthetic-provider-key"
 EMPTY = [
     {"provider": "openai", "configured": False},
     {"provider": "anthropic", "configured": False},
+    {"provider": "deepseek", "configured": False},
 ]
 CONFIGURED = {"provider": "openai", "configured": True}
 
@@ -30,7 +31,7 @@ def test_credentials_metadata_and_restart_isolation(tmp_path, caplog):
         assert_response(
             client.put(OPENAI, headers=AUTH, json={"api_key": KEY}), 200, CONFIGURED
         )
-        assert_response(client.get(TOKENS, headers=AUTH), 200, [CONFIGURED, EMPTY[1]])
+        assert_response(client.get(TOKENS, headers=AUTH), 200, [CONFIGURED, *EMPTY[1:]])
 
     with TestClient(create_app(database_path=path, profile_token=PROFILE)) as client:
         assert_response(client.get(TOKENS, headers=AUTH), 200, EMPTY)
@@ -64,7 +65,6 @@ def test_token_write_rejections_preserve_metadata(tmp_path, caplog):
         create_app(database_path=tmp_path / "deski.sqlite3", profile_token=PROFILE)
     ) as client:
         for path, payload, status, detail in (
-            (ANTHROPIC, {"api_key": KEY}, 503, "Token service unavailable"),
             (f"{TOKENS}/claude", {"api_key": KEY}, 422, "Invalid token request"),
             (OPENAI, {"api_key": " "}, 422, "Invalid token request"),
             (OPENAI, {"api_key": f" {KEY} "}, 422, "Token request failed"),
@@ -90,7 +90,7 @@ def test_missing_profile_configuration_preserves_unavailable_contract(tmp_path):
 
 
 def test_current_credential_preserves_exact_value_and_observes_replacement():
-    credentials = OpenAICredentials()
+    credentials = ProviderCredentials()
     assert credentials.current() is None
     credentials.replace(KEY)
     assert credentials.current() == KEY

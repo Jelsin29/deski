@@ -1,5 +1,5 @@
 from asyncio import to_thread
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,7 +20,7 @@ from app.api.v1.contracts import (
     StreamDone,
     StreamStart,
 )
-from app.services.credentials import OpenAICredentials
+from app.services.credentials import ProviderCredentials
 from app.services.documents import Document, LocalDocuments
 from app.services.history import LocalHistory
 from app.services.settings import LocalSettings
@@ -57,6 +57,7 @@ class PreparedTurn:
     documents: list[Document]
     messages: list[dict[str, str]]
     model: str
+    provider: Provider
 
 
 class LocalChat:
@@ -67,15 +68,15 @@ class LocalChat:
         turns: TurnStore,
         settings: LocalSettings,
         documents: LocalDocuments,
-        credentials: OpenAICredentials,
-        provider: ChatProvider,
+        credentials: Mapping[Provider, ProviderCredentials],
+        providers: Mapping[Provider, ChatProvider],
     ) -> None:
         self.history = history
         self.turns = turns
         self.settings = settings
         self.documents = documents
         self.credentials = credentials
-        self.provider = provider
+        self.providers = providers
 
     async def prepare(self, payload: ChatRequest) -> PreparedTurn:
         documents = await self.documents.resolve(payload.document_ids)
@@ -85,8 +86,6 @@ class LocalChat:
             else []
         )
         settings = await self.settings.get()
-        if settings.provider != Provider.openai:
-            raise ChatUnavailable
         messages = [
             {"role": item.role, "content": item.content}
             for item in sorted(history, key=lambda item: item.created_at)
@@ -102,11 +101,16 @@ class LocalChat:
             )
         messages.append({"role": "user", "content": content})
         return PreparedTurn(
-            payload.chat_id or uuid4().hex, payload, documents, messages, settings.model
+            payload.chat_id or uuid4().hex,
+            payload,
+            documents,
+            messages,
+            settings.model,
+            settings.provider,
         )
 
-    def credential(self) -> str:
-        value = self.credentials.current()
+    def credential(self, provider: Provider) -> str:
+        value = self.credentials[provider].current()
         if value is None:
             raise ChatUnavailable
         return value
@@ -152,8 +156,10 @@ class LocalChat:
 
     async def send(self, payload: ChatRequest) -> ChatResponse:
         turn = await self.prepare(payload)
-        content = await self.provider.complete(
-            model=turn.model, messages=turn.messages, credential=self.credential()
+        content = await self.providers[turn.provider].complete(
+            model=turn.model,
+            messages=turn.messages,
+            credential=self.credential(turn.provider),
         )
         return await self.finish(turn, content)
 
@@ -165,8 +171,10 @@ class LocalChat:
         self, turn: PreparedTurn
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         reply = ""
-        async with self.provider.stream(
-            model=turn.model, messages=turn.messages, credential=self.credential()
+        async with self.providers[turn.provider].stream(
+            model=turn.model,
+            messages=turn.messages,
+            credential=self.credential(turn.provider),
         ) as deltas:
             yield StreamStart(data={"chat_id": turn.chat_id})
             async for delta in deltas:

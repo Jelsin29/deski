@@ -253,10 +253,10 @@ export interface components {
         };
         /**
          * Provider
-         * @description Provider identifiers: openai, or anthropic for Claude.
+         * @description Supported chat provider identifiers.
          * @enum {string}
          */
-        Provider: "openai" | "anthropic";
+        Provider: "openai" | "anthropic" | "deepseek";
         /** SettingsPatch */
         SettingsPatch: {
             /** Model */

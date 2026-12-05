@@ -14,6 +14,7 @@ def test_collection_guard_preserves_canonical_get_and_provider_put():
             return [
                 {"provider": "openai", "configured": state["configured"]},
                 {"provider": "anthropic", "configured": False},
+                {"provider": "deepseek", "configured": False},
             ]
 
         async def configure(self, provider, payload):
@@ -32,6 +33,7 @@ def test_collection_guard_preserves_canonical_get_and_provider_put():
         assert response.json() == [
             {"provider": "openai", "configured": False},
             {"provider": "anthropic", "configured": False},
+            {"provider": "deepseek", "configured": False},
         ]
         assert "location" not in response.headers
         assert calls == ["dependency", "status"]

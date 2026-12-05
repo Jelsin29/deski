@@ -14,6 +14,7 @@ def test_token_status_secret_boundary(caplog):
     metadata = [
         {"provider": "anthropic", "configured": True, "api_key": secret},
         {"provider": "openai", "configured": False},
+        {"provider": "deepseek", "configured": False},
     ]
 
     class Tokens:
@@ -32,6 +33,7 @@ def test_token_status_secret_boundary(caplog):
                 [
                     {"provider": "openai", "configured": False},
                     {"provider": "anthropic", "configured": True},
+                    {"provider": "deepseek", "configured": False},
                 ],
             ),
             (

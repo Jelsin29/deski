@@ -9,7 +9,7 @@ from app.core.security import (
     validate_token_format,
     verify_active_credential,
 )
-from app.services.credentials import OpenAICredentials
+from app.services.credentials import ProviderCredentials
 
 
 def test_config_reads_environment_and_hashes_without_echoing_secret(
@@ -33,9 +33,11 @@ def test_config_reads_environment_and_hashes_without_echoing_secret(
 def test_provider_validation_and_active_credential_comparison():
     assert validate_provider("openai")
     assert validate_provider("anthropic")
+    assert validate_provider("deepseek")
     assert not validate_provider("unknown")
     assert validate_token_format("openai", "sk-test-key") == (True, None)
     assert validate_token_format("anthropic", "sk-ant-test-key") == (True, None)
+    assert validate_token_format("deepseek", "synthetic-key") == (True, None)
     for provider, key in (
         ("unknown", "sk-test-key"),
         ("openai", ""),
@@ -45,7 +47,7 @@ def test_provider_validation_and_active_credential_comparison():
     ):
         assert validate_token_format(provider, key)[0] is False
 
-    credentials = OpenAICredentials()
+    credentials = ProviderCredentials()
     assert not verify_active_credential(credentials)
     credentials.replace("sk-test-key")
     assert verify_active_credential(credentials)

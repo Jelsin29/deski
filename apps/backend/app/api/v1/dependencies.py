@@ -22,7 +22,7 @@ from app.api.v1.contracts import (
 from app.llm.openai import ProviderError
 from app.services import StorageUnavailable
 from app.services.chat import ChatUnavailable, LocalChat
-from app.services.credentials import OpenAICredentials, is_bearer_credential
+from app.services.credentials import ProviderCredentials, is_bearer_credential
 from app.services.documents import LocalDocuments, UnknownDocument
 from app.services.history import ChatNotFound
 
@@ -152,27 +152,22 @@ def get_settings_service(request: Request) -> SettingsService:
 
 
 class LocalTokenHTTPService:
-    def __init__(self, credentials: OpenAICredentials) -> None:
+    def __init__(self, credentials: dict[Provider, ProviderCredentials]) -> None:
         self._credentials = credentials
 
     async def status(self) -> list[TokenResponse]:
         return [
-            TokenResponse(
-                provider=Provider.openai,
-                configured=self._credentials.current() is not None,
-            ),
-            TokenResponse(provider=Provider.anthropic, configured=False),
+            TokenResponse(provider=provider, configured=store.current() is not None)
+            for provider, store in self._credentials.items()
         ]
 
     async def configure(
         self, provider: Provider, payload: TokenRequest
     ) -> TokenResponse:
-        if provider != Provider.openai:
-            raise HTTPException(503, "Token service unavailable")
         credential = payload.api_key.get_secret_value()
         if not is_bearer_credential(credential):
             raise HTTPException(422, "Token request failed")
-        self._credentials.replace(credential)
+        self._credentials[provider].replace(credential)
         return TokenResponse(provider=provider, configured=True)
 
 

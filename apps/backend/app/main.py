@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from httpx import AsyncBaseTransport
 from starlette.exceptions import HTTPException
 
-from app.api.v1.contracts import ErrorResponse
+from app.api.v1.contracts import ErrorResponse, Provider
 from app.api.v1.dependencies import LocalDocumentHTTPService, LocalTokenHTTPService
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
@@ -17,10 +17,11 @@ from app.db.documents import DocumentStore
 from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
 from app.db.sqlite import Database, profile_database_path
+from app.llm.anthropic import AnthropicChatAdapter
 from app.llm.openai import OpenAIChatAdapter
 from app.services import StorageUnavailable
 from app.services.chat import LocalChat
-from app.services.credentials import OpenAICredentials
+from app.services.credentials import ProviderCredentials
 from app.services.documents import LocalDocuments
 from app.services.history import LocalHistory
 from app.services.settings import LocalSettings
@@ -32,7 +33,15 @@ def create_app(
     profile_token: str | None = None,
     provider_transport: AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    provider = OpenAIChatAdapter(transport=provider_transport)
+    providers = {
+        Provider.openai: OpenAIChatAdapter(transport=provider_transport),
+        Provider.anthropic: AnthropicChatAdapter(transport=provider_transport),
+        Provider.deepseek: OpenAIChatAdapter(
+            endpoint="https://api.deepseek.com/chat/completions",
+            transport=provider_transport,
+        ),
+    }
+    credentials = {provider: ProviderCredentials() for provider in Provider}
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -54,7 +63,7 @@ def create_app(
             settings=settings,
             documents=documents,
             credentials=credentials,
-            provider=provider,
+            providers=providers,
         )
         application.state.document_lookup = documents
         application.state.document_service = LocalDocumentHTTPService(documents)
@@ -85,8 +94,7 @@ def create_app(
         if profile_token and fullmatch(r"[A-Za-z0-9_-]{43,}", profile_token)
         else None
     )
-    credentials = OpenAICredentials()
-    application.state.openai_credentials = credentials
+    application.state.provider_credentials = credentials
     application.state.token_service = LocalTokenHTTPService(credentials)
     application.include_router(api_router, prefix="/api/v1")
     return application

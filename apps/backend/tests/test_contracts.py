@@ -32,6 +32,7 @@ def test_openapi_contracts():
     assert schema["components"]["schemas"]["Provider"]["enum"] == [
         "openai",
         "anthropic",
+        "deepseek",
     ]
     response = schema["components"]["schemas"]["TokenResponse"]
     assert set(response["properties"]) == {"provider", "configured"}

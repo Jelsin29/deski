@@ -122,10 +122,11 @@ class HistoryMessage(HistoryTimestamp):
 
 
 class Provider(StrEnum):
-    """Provider identifiers: openai, or anthropic for Claude."""
+    """Supported chat provider identifiers."""
 
     openai = "openai"
     anthropic = "anthropic"
+    deepseek = "deepseek"
 
 
 class SettingsResponse(BaseModel):

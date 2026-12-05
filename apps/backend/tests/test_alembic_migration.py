@@ -47,3 +47,30 @@ def test_initial_migration_creates_and_removes_schema():
 
         migration["downgrade"](conn)
         assert conn.execute(table_query).fetchall() == []
+
+
+def test_deepseek_migration_preserves_existing_settings():
+    backend = Path(__file__).resolve().parents[1]
+    initial = runpy.run_path(
+        str(backend / "alembic/versions/0001_initial_deski_schema.py")
+    )
+    deepseek = runpy.run_path(
+        str(backend / "alembic/versions/0002_deepseek_provider.py")
+    )
+    with sqlite3.connect(":memory:") as conn:
+        initial["upgrade"](conn)
+        conn.execute("UPDATE settings SET provider = 'anthropic', model = 'legacy'")
+        deepseek["upgrade"](conn)
+        assert conn.execute("SELECT provider, model FROM settings").fetchone() == (
+            "anthropic",
+            "legacy",
+        )
+        conn.execute(
+            "UPDATE settings SET provider = 'deepseek', model = 'deepseek-flash'"
+        )
+        conn.execute("UPDATE settings SET provider = 'openai', model = 'gpt-5'")
+        deepseek["downgrade"](conn)
+        assert conn.execute("SELECT provider, model FROM settings").fetchone() == (
+            "openai",
+            "gpt-5",
+        )

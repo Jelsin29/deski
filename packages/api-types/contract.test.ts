@@ -10,7 +10,7 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends
 // enforces minProperties=1; structural TS alone cannot enforce that JSON rule.
 export type OptionalProvider = Assert<IsOptional<Patch, 'provider'>>;
 export type OptionalModel = Assert<IsOptional<Patch, 'model'>>;
-export type ProviderContract = Assert<Equal<Patch['provider'], 'openai' | 'anthropic' | undefined>>;
+export type ProviderContract = Assert<Equal<Patch['provider'], 'openai' | 'anthropic' | 'deepseek' | undefined>>;
 export type ModelContract = Assert<Equal<Patch['model'], string | undefined>>;
 type JsonError<T extends { content: { 'application/json': unknown } }> =
   T['content']['application/json'];

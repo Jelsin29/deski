@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.api.v1.contracts import HistoryMessage
 from app.db import sqlite
 from app.db.history import append_message, create_chat
+from app.db.schema import APPLICATION_ID, SCHEMA_V2, VERSION
 from app.db.sqlite import Database, profile_database_path
 from app.main import create_app
 from app.services.history import ChatNotFound, HistoryRepository, LocalHistory
@@ -96,6 +97,36 @@ def test_settings_patch_preserves_omitted_fields(local_client):
         )
         response = local_client.get(path)
         assert (response.status_code, response.json()) == (200, expected)
+
+
+def test_v2_profile_upgrades_without_losing_settings(database_path):
+    database_path.parent.mkdir(mode=0o700)
+    database_path.touch(mode=0o600)
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        for statement in SCHEMA_V2:
+            connection.execute(statement)
+        connection.execute(
+            "UPDATE settings SET provider = 'anthropic', model = 'legacy'"
+        )
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        connection.execute("PRAGMA user_version = 2")
+
+    Database(database_path).initialize()
+
+    with profile_client(database_path) as client:
+        assert client.get("/api/v1/settings").json() == {
+            "provider": "anthropic",
+            "model": "legacy",
+        }
+        response = client.patch(
+            "/api/v1/settings", json={"provider": "deepseek", "model": "deepseek-flash"}
+        )
+        assert (response.status_code, response.json()) == (
+            200,
+            {"provider": "deepseek", "model": "deepseek-flash"},
+        )
+    with closing(sqlite3.connect(database_path)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (VERSION,)
 
 
 def test_history_lists_and_deletes_persisted_chats(local_client, database_path):

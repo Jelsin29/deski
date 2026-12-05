@@ -38,6 +38,109 @@ def configure(client):
     )
 
 
+@pytest.mark.parametrize(
+    ("provider_name", "endpoint", "response_body", "expected_header"),
+    [
+        (
+            "deepseek",
+            "https://api.deepseek.com/chat/completions",
+            {"choices": [{"message": {"content": "DeepSeek reply"}}]},
+            "authorization",
+        ),
+        (
+            "anthropic",
+            "https://api.anthropic.com/v1/messages",
+            {"content": [{"type": "text", "text": "Claude reply"}]},
+            "x-api-key",
+        ),
+    ],
+)
+def test_selected_provider_uses_its_endpoint_and_credential(
+    tmp_path, provider_name, endpoint, response_body, expected_header
+):
+    calls = []
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(200, json=response_body)
+
+    app = create_app(
+        database_path=tmp_path / "deski.sqlite3",
+        profile_token=TOKEN,
+        provider_transport=httpx.MockTransport(upstream),
+    )
+    with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
+        assert (
+            client.patch(
+                "/api/v1/settings",
+                json={"provider": provider_name, "model": "selected-model"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.put(
+                f"/api/v1/tokens/{provider_name}", json={"api_key": PROVIDER_KEY}
+            ).status_code
+            == 200
+        )
+        response = client.post("/api/v1/chat", json={"message": "hello"})
+        assert response.status_code == 200
+        assert response.json()["message"] in ("DeepSeek reply", "Claude reply")
+        chats = client.get("/api/v1/chats").json()
+        assert chats[0]["chat_id"] == response.json()["chat_id"]
+    assert len(calls) == 1
+    assert str(calls[0].url) == endpoint
+    assert calls[0].headers[expected_header].endswith(PROVIDER_KEY)
+    assert json.loads(calls[0].content)["model"] == "selected-model"
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "event"),
+    [
+        (
+            "deepseek",
+            'data: {"choices":[{"delta":{"content":"DeepSeek stream"}}]}\n\n'
+            "data: [DONE]\n\n",
+        ),
+        (
+            "anthropic",
+            'data: {"type":"content_block_delta",'
+            '"delta":{"type":"text_delta","text":"Claude stream"}}\n\n'
+            'data: {"type":"message_stop"}\n\n',
+        ),
+    ],
+)
+def test_selected_provider_streams_and_persists_reply(tmp_path, provider_name, event):
+    requests = []
+
+    def upstream(request):
+        requests.append(request)
+        return httpx.Response(
+            200, text=event, headers={"content-type": "text/event-stream"}
+        )
+
+    app = create_app(
+        database_path=tmp_path / "deski.sqlite3",
+        profile_token=TOKEN,
+        provider_transport=httpx.MockTransport(upstream),
+    )
+    with TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}) as client:
+        client.patch(
+            "/api/v1/settings",
+            json={"provider": provider_name, "model": "selected-model"},
+        ).raise_for_status()
+        client.put(
+            f"/api/v1/tokens/{provider_name}", json={"api_key": PROVIDER_KEY}
+        ).raise_for_status()
+        response = client.post("/api/v1/chat/stream", json={"message": "hello"})
+        assert response.status_code == 200
+        assert "event: delta" in response.text
+        assert "event: done" in response.text
+        assert client.get("/api/v1/chats").json()
+    assert len(requests) == 1
+    assert json.loads(requests[0].content)["stream"] is True
+
+
 def completion(text):
     return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
 

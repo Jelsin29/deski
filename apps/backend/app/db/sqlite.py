@@ -6,7 +6,14 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from app.db.schema import APPLICATION_ID, DOCUMENTS_TABLE, SCHEMA, SCHEMA_V1, VERSION
+from app.db.schema import (
+    APPLICATION_ID,
+    DOCUMENTS_TABLE,
+    SCHEMA,
+    SCHEMA_V1,
+    SETTINGS_TABLE_V3,
+    VERSION,
+)
 from app.services import StorageUnavailable
 
 
@@ -60,6 +67,10 @@ class Database:
                     return
                 if identity == (APPLICATION_ID, 1):
                     self._migrate_v1(connection)
+                    self._migrate_v2(connection)
+                    return
+                if identity == (APPLICATION_ID, 2):
+                    self._migrate_v2(connection)
                     return
                 if (
                     identity != (0, 0)
@@ -98,6 +109,16 @@ class Database:
         ):
             raise StorageUnavailable
         connection.execute(DOCUMENTS_TABLE)
+        connection.execute("PRAGMA user_version = 2")
+
+    @staticmethod
+    def _migrate_v2(connection: sqlite3.Connection) -> None:
+        connection.execute("ALTER TABLE settings RENAME TO settings_v2")
+        connection.execute(SETTINGS_TABLE_V3)
+        connection.execute(
+            "INSERT INTO settings SELECT singleton, provider, model FROM settings_v2"
+        )
+        connection.execute("DROP TABLE settings_v2")
         connection.execute(f"PRAGMA user_version = {VERSION}")
 
     @staticmethod
