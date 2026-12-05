@@ -19,7 +19,7 @@ export const LIMITS = {
   apiKey: 4_096,
 } as const;
 
-const PROVIDERS: readonly Provider[] = ['openai', 'anthropic'];
+const PROVIDERS: readonly Provider[] = ['openai', 'anthropic', 'deepseek'];
 
 type UnknownRecord = Record<string, unknown>;
 

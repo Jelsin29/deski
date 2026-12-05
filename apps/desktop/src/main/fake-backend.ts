@@ -31,7 +31,7 @@ export function composeDemoReply(message: string, documentNames: readonly string
     '**Demo yanıtı:** Bu metin, arayüzü denemek için sahte API tarafından akış (stream) olarak üretildi.',
     `Mesajınız: “${quoted}”`,
     documents,
-    'Gerçek backend bağlandığında yanıtlar seçtiğiniz sağlayıcıdan gelecek:\n- Anthropic (Claude modelleri)\n- OpenAI (GPT modelleri)',
+    'Gerçek backend bağlandığında yanıtlar seçtiğiniz sağlayıcıdan gelecek:\n- Anthropic (Claude modelleri)\n- OpenAI (GPT modelleri)\n- DeepSeek',
   ].join('\n\n');
 }
 
@@ -84,7 +84,7 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
       configuredTokens.add(provider);
       return ok({ provider, configured: true });
     },
-    getTokenStatus: async () => ok((['anthropic', 'openai'] as const).map((provider) => ({
+    getTokenStatus: async () => ok((['anthropic', 'openai', 'deepseek'] as const).map((provider) => ({
       provider, configured: configuredTokens.has(provider),
     }))),
     listChats: async () => ok([]),

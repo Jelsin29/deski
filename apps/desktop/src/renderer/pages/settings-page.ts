@@ -74,17 +74,11 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       on: { change: () => selectProvider(option.id) },
     }),
   );
-  const modelOptions = h('datalist', { attrs: { id: 'model-options' } });
-  const modelInput = h('input', {
+  const modelInput = h('select', {
     className: 'text-input',
     attrs: {
       id: 'model-input',
-      type: 'text',
-      list: 'model-options',
       required: true,
-      maxlength: '128',
-      autocomplete: 'off',
-      spellcheck: 'false',
     },
   });
   const providerSave = primaryButton(tr.settings.provider.save);
@@ -108,7 +102,6 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     h('div', { className: 'field' }, [
       h('label', { className: 'field__label', text: tr.settings.provider.model, attrs: { for: 'model-input' } }),
       modelInput,
-      modelOptions,
       h('span', { className: 'field__hint', text: tr.settings.provider.modelHint }),
     ]),
     h('div', { className: 'form-actions' }, [providerSave, providerStatus]),
@@ -158,11 +151,13 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     ]),
   ]);
 
-  function selectProvider(id: Provider, model = modelInput.value): void {
+  function selectProvider(id: Provider, model?: string): void {
     provider = id;
     providerInputs.forEach((input) => { input.checked = input.value === id; });
-    modelInput.value = modelForProvider(id, model);
-    modelOptions.replaceChildren(...providerOption(id).models.map((name) => h('option', { attrs: { value: name } })));
+    const available = providerOption(id).models;
+    const models = model && !available.includes(model) ? [model, ...available] : available;
+    modelInput.replaceChildren(...models.map((name) => h('option', { text: name, attrs: { value: name } })));
+    modelInput.value = model ?? modelForProvider(id, '');
     tokenDescription.textContent = tr.settings.token.description(providerOption(id).name);
     tokenConfigured.textContent = tokenStates[id] ? tr.settings.token.configured : tr.settings.token.missing;
   }
@@ -190,7 +185,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       if (result.ok) {
         tokenInput.value = '';
         tokenStates[selectedProvider] = result.data.configured;
-        selectProvider(provider);
+        selectProvider(provider, modelInput.value);
       }
       const providerName = providerOption(selectedProvider).name;
       tokenStatus.replaceChildren(

@@ -3,7 +3,7 @@ import type { Provider } from '../../../shared/deski-api.js';
 export interface ProviderOption {
   id: Provider;
   name: string;
-  /** Suggested models; users may still type any model name. */
+  /** Models offered in the settings select. */
   models: readonly string[];
 }
 
@@ -17,6 +17,11 @@ export const PROVIDERS: readonly ProviderOption[] = [
     id: 'openai',
     name: 'OpenAI',
     models: ['gpt-5', 'gpt-5-mini'],
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
   },
 ];
 

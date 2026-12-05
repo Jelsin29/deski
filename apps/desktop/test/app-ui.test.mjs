@@ -86,12 +86,14 @@ test('settings page saves provider and token, changes theme, and returns to chat
   assert.equal(document.querySelector('.settings-page').hidden, false);
   assert.match(document.querySelector('.status-badge').textContent, /Demo/);
   const model = document.querySelector('#model-input');
-  model.value = 'gpt-test';
+  assert.equal(model.tagName, 'SELECT');
+  assert.deepEqual([...model.options].map((option) => option.value), ['gpt-4o', 'gpt-5', 'gpt-5-mini']);
+  model.value = 'gpt-5-mini';
   document.querySelector('.settings-section__body').dispatchEvent(
     new window.Event('submit', { bubbles: true, cancelable: true }),
   );
   await flush();
-  assert.deepEqual(calls.settings, [{ provider: 'openai', model: 'gpt-test' }]);
+  assert.deepEqual(calls.settings, [{ provider: 'openai', model: 'gpt-5-mini' }]);
   assert.match(document.querySelector('.form-status').textContent, /kaydedildi/);
 
   const token = document.querySelector('#token-input');
@@ -100,6 +102,13 @@ test('settings page saves provider and token, changes theme, and returns to chat
   await flush();
   assert.deepEqual(calls.tokens, [{ provider: 'openai', apiKey: 'test-key' }]);
   assert.equal(token.value, '');
+
+  document.querySelector('input[name="provider"][value="anthropic"]').click();
+  assert.deepEqual([...model.options].map((option) => option.value),
+    ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']);
+  document.querySelector('input[name="provider"][value="deepseek"]').click();
+  assert.deepEqual([...model.options].map((option) => option.value),
+    ['deepseek-flash', 'deepseek-v4-pro']);
 
   document.querySelector('input[name="theme"][value="dark"]').click();
   assert.equal(document.documentElement.dataset.theme, 'dark');
