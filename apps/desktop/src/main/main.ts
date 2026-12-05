@@ -57,7 +57,7 @@ app.whenReady().then(async () => {
   registerIpcHandlers(
     BACKEND_MODE === 'fake'
       ? createFakeBackendClient()
-      : createBackendClient(process.env.DESKI_BACKEND_URL),
+      : createBackendClient(process.env.DESKI_BACKEND_URL, fetch, process.env.DESKI_PROFILE_TOKEN),
   );
   app.dock?.setIcon(ICON_PATH);
   await createWindow();

@@ -39,13 +39,20 @@ export interface BackendClient {
 export function createBackendClient(
   baseUrl: string = DEFAULT_BACKEND_URL,
   fetchImpl: typeof fetch = fetch,
+  profileToken?: string,
 ): BackendClient {
+  const authorization: Record<string, string> = profileToken
+    ? { Authorization: `Bearer ${profileToken}` }
+    : {};
   async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<ApiResult<T>> {
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}/api/v1${path}`, {
         method,
-        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        headers: {
+          ...(path === '/health' ? {} : authorization),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
@@ -70,7 +77,7 @@ export function createBackendClient(
     try {
       response = await fetchImpl(`${baseUrl}/api/v1/chat/stream`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        headers: { ...authorization, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify(chat),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { constants } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -95,9 +96,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const npm = process.env.npm_execpath;
   if (!npm) reportError(new Error('Start development with npm run dev (npm_execpath is required).'));
   else {
+    const profileToken = randomBytes(32).toString('base64url');
     process.exitCode = await runDevelopment([
-      { name: 'backend', command: 'uv', args: ['run', '--locked', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000'], cwd: backend, env: uvEnv },
-      { name: 'desktop', command: process.execPath, args: [npm, 'run', 'dev:desktop'], cwd: root },
+      { name: 'backend', command: 'uv', args: ['run', '--locked', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000'], cwd: backend, env: { ...uvEnv, DESKI_PROFILE_TOKEN: profileToken } },
+      { name: 'desktop', command: process.execPath, args: [npm, 'run', 'dev:desktop'], cwd: root, env: { ...process.env, DESKI_PROFILE_TOKEN: profileToken } },
     ]);
   }
 }

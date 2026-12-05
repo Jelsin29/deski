@@ -26,9 +26,11 @@ real launch remains unchanged.
 
 ## Development process ownership
 
-This coordinator is **not backend/Electron integration**. Neither app discovers,
-connects to, or owns the other at runtime. No readiness guarantee is added. Use
-backend-only commands in its README or `dev:desktop` when only one app is needed.
+The coordinator generates a fresh profile bearer for each launch and passes it
+privately to both processes. The desktop uses it for protected loopback requests;
+the backend does not issue tokens or own the desktop process. No readiness
+guarantee is added. Use backend-only commands in its README or `dev:desktop`
+when only one app is needed; those commands need a matching profile bearer.
 Do not start a second backend on the same port.
 
 Commands use argument arrays and `shell:false`; the desktop is invoked via npm's

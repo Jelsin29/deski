@@ -23,6 +23,28 @@ test('sends chat requests as JSON to the versioned API', async () => {
   assert.equal(calls[0].init.body, JSON.stringify({ message: 'Selam', chat_id: null }));
 });
 
+test('sends the local profile bearer to protected API routes', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, headers: init.headers });
+    if (url.endsWith('/chat/stream')) {
+      return new Response('event: start\ndata: {"chat_id":"c1"}\n\nevent: done\ndata: {"message_id":"m1"}\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }
+    return Response.json(url.endsWith('/health') ? { status: 'ok' } : []);
+  };
+  const client = createBackendClient('http://backend.test', fetchImpl, 'local-profile-token');
+
+  await client.health();
+  await client.getSettings();
+  await client.streamMessage({ message: 'Selam' }, () => {});
+
+  assert.equal(calls[0].headers.Authorization, undefined);
+  assert.equal(calls[1].headers.Authorization, 'Bearer local-profile-token');
+  assert.equal(calls[2].headers.Authorization, 'Bearer local-profile-token');
+});
+
 test('saves tokens under the provider path with the backend field name', async () => {
   const { calls, fetchImpl } = fakeFetch(200, { provider: 'openai', configured: true });
   const client = createBackendClient('http://backend.test', fetchImpl);
