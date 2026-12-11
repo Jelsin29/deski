@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'vitest';
 import { registerIpcHandlers } from '../src/main/ipc.ts';
 
@@ -26,9 +27,14 @@ const backend = {
   getChatMessages: record('getChatMessages'),
   deleteChat: record('deleteChat'),
 };
-registerIpcHandlers(backend, { handle: (channel, handler) => handlers.set(channel, handler) });
+// The exact URL the bundled renderer document gets; the test derives it the
+// same way startup.ts does from the location of src/renderer/index.html.
+const rendererUrl = pathToFileURL(fileURLToPath(new URL('../src/renderer/index.html', import.meta.url))).href;
+registerIpcHandlers(backend, { handle: (channel, handler) => handlers.set(channel, handler) }, rendererUrl);
 
-const trusted = { senderFrame: { url: 'file:///app/index.html' } };
+// The frame metadata Electron provides for the trusted caller: the renderer
+// document itself, sitting at the top of its frame tree (no parent).
+const trusted = { senderFrame: { url: rendererUrl, parent: null } };
 const invoke = (channel, input, event = trusted) => handlers.get(channel)(event, input);
 const INVALID = { ok: false, error: { kind: 'invalid', status: null, detail: 'Invalid request' } };
 
@@ -42,6 +48,17 @@ test('registers one handler per IPC channel', () => {
 test('rejects calls from untrusted senders without touching the backend', async () => {
   calls.length = 0;
   for (const event of [{}, { senderFrame: { url: 'https://evil.test/' } }, { senderFrame: null }]) {
+    await assert.rejects(invoke('settings:get', undefined, event), /Rejected IPC call on settings:get/);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('binds the bridge to the exact renderer document and its top-level frame', async () => {
+  calls.length = 0;
+  // A different file:// page, and a child frame carrying the renderer URL.
+  const foreignDocument = { senderFrame: { url: 'file:///tmp/other.html', parent: null } };
+  const childFrame = { senderFrame: { url: trusted.senderFrame.url, parent: { url: 'about:blank' } } };
+  for (const event of [foreignDocument, childFrame]) {
     await assert.rejects(invoke('settings:get', undefined, event), /Rejected IPC call on settings:get/);
   }
   assert.deepEqual(calls, []);
