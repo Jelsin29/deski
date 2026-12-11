@@ -133,6 +133,33 @@ test('opens a locked-down window on macOS in live mode and denies permissions', 
   assert.equal(state.permissionCheckHandler(), false);
 });
 
+test.each(['http://localhost:8001', 'https://[::1]:8001'])('accepts the configured loopback backend %s', async (url) => {
+  const requested = [];
+  const state = await boot({ env: { DESKI_BACKEND_URL: url }, fetchImpl: async (target) => {
+    requested.push(target);
+    return Response.json({ status: 'ok' });
+  } });
+
+  assert.deepEqual(await ipcHandlers.get('backend:health')(trusted), { ok: true, data: { status: 'ok' } });
+  assert.deepEqual(requested, [`${url}/api/v1/health`]);
+  assert.deepEqual(state.exitCodes, []);
+});
+
+test.each([
+  'not a URL', 'https://backend.example.test', 'ftp://localhost',
+  'http://name@localhost', 'http://localhost?unexpected=1', 'http://localhost#unexpected',
+])('rejects an invalid backend URL without opening a window or logging it: %s', async (url) => {
+  const state = await boot({ env: { DESKI_BACKEND_URL: url }, fetchImpl: async () => {
+    assert.fail('must reject the configuration before contacting the backend');
+  } });
+
+  assert.deepEqual(state.exitCodes, [1]);
+  assert.equal(ipcHandlers.size, 0);
+  assert.equal(windows.length, 0);
+  assert.equal(state.errors.length, 1);
+  assert.equal(state.errors[0][1].message, 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.');
+});
+
 test('uses a light background and the default title bar outside macOS', async () => {
   const state = await boot({ platform: 'linux' });
   const [window] = windows;
