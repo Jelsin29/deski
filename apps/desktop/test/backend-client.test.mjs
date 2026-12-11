@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { createBackendClient, toApiError } from '../src/main/backend-client.ts';
 
 function fakeFetch(status, body) {
@@ -262,4 +262,105 @@ test('treats a non-JSON success body as an empty payload and keeps the error sta
   const failed = await createBackendClient('http://backend.test', bad).health();
   assert.equal(failed.ok, false);
   assert.equal(failed.error.status, 500);
+});
+
+// The stream deadline is inactivity-based: the wait restarts on every received
+// byte, so a progressing stream may outlive the legacy whole-stream deadline.
+const enc = new TextEncoder();
+const SSE = { headers: { 'Content-Type': 'text/event-stream' } };
+const TIMEOUT_FAILURE = { ok: false, error: { kind: 'failed', status: null, detail: 'stream-idle-timeout' } };
+
+// Sends the start frame and then goes silent until its fetch signal aborts,
+// the way a real fetch breaks the response body when a deadline fires.
+const stallingBody = (signal) => new ReadableStream({
+  start(controller) {
+    controller.enqueue(enc.encode('event: start\ndata: {"chat_id":"c1"}\n\n'));
+  },
+  pull() {
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('This operation was aborted')), { once: true });
+    });
+  },
+});
+
+test('keeps a stream alive while it keeps producing deltas beyond the legacy deadline', async () => {
+  vi.useFakeTimers();
+  // The legacy deadline was AbortSignal.timeout, a native timer fake timers
+  // cannot reach; patching it onto the fake clock makes the rule observable
+  // and guards against reintroducing a whole-stream deadline.
+  const realSignalTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  };
+  try {
+    const result = await stream(async (_url, init) => new Response(new ReadableStream({
+      async start(controller) {
+        const script = [
+          [0, 'event: start\ndata: {"chat_id":"c1"}\n\n'],
+          [60_000, 'event: delta\ndata: {"text":"bir "}\n\n'],
+          [60_000, 'event: delta\ndata: {"text":"iki "}\n\n'],
+          [60_000, 'event: delta\ndata: {"text":"üç "}\n\n'],
+          [60_000, 'event: done\ndata: {"message_id":"m1"}\n\n'],
+        ];
+        for (const [waitMs, chunk] of script) {
+          if (waitMs > 0) await vi.advanceTimersByTimeAsync(waitMs);
+          if (init.signal.aborted) {
+            controller.error(new Error('This operation was aborted'));
+            return;
+          }
+          controller.enqueue(enc.encode(chunk));
+        }
+        controller.close();
+      },
+    }), SSE));
+    assert.deepEqual(result, { ok: true, data: { chat_id: 'c1', message_id: 'm1', message: 'bir iki üç ' } });
+  } finally {
+    AbortSignal.timeout = realSignalTimeout;
+    vi.useRealTimers();
+  }
+});
+
+test('cuts a stream that stops sending data and reports it as a timeout', async () => {
+  vi.useFakeTimers();
+  try {
+    const promise = stream(async (_url, init) => new Response(stallingBody(init.signal), SSE));
+    await vi.advanceTimersByTimeAsync(120_000);
+    assert.deepEqual(await promise, TIMEOUT_FAILURE);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('cuts a stream whose connection never opens and reports it as a timeout', async () => {
+  vi.useFakeTimers();
+  try {
+    const promise = stream((_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(new Error('This operation was aborted')), { once: true });
+    }));
+    await vi.advanceTimersByTimeAsync(120_000);
+    assert.deepEqual(await promise, TIMEOUT_FAILURE);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// The old whole-call deadline also bounded the error-body read after the
+// headers arrived. A backend that sends a non-2xx status but withholds the
+// body must still be cut, keeping the classification by status.
+test('cuts a stalled HTTP error response body and keeps the status classification', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const [status, expected] of [
+      [503, { ok: false, error: { kind: 'unavailable', status: 503, detail: null } }],
+      [500, { ok: false, error: { kind: 'failed', status: 500, detail: null } }],
+    ]) {
+      const promise = stream((_url, init) => new Response(stallingBody(init.signal), { status }));
+      await vi.advanceTimersByTimeAsync(120_000);
+      assert.deepEqual(await promise, expected, `status ${status}`);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });

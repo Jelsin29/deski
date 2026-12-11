@@ -16,8 +16,15 @@ import type {
 
 export const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8000';
 
-// Model replies can be slow; a hung backend must still release the UI.
+// Model replies can be slow; a hung backend must still release the UI. For
+// SSE replies this bounds the time to the first byte and, because the wait
+// restarts on every received byte, the silence between two chunks — never the
+// whole stream, which may legitimately run long while it keeps progressing.
 const REQUEST_TIMEOUT_MS = 120_000;
+
+// The renderer maps this detail marker to an actionable message (see
+// src/renderer/api/error-message.ts). It is our own string, never backend data.
+const STREAM_TIMEOUT_DETAIL = 'stream-idle-timeout';
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -73,29 +80,43 @@ export function createBackendClient(
     chat: ChatRequest,
     onDelta: (delta: string) => void,
   ): Promise<ApiResult<ChatResponse>> {
+    // Unlike the plain request above, the stream owns its deadline so the wait
+    // can restart on progress instead of ending the whole reply.
+    const controller = new AbortController();
+    let timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let response: Response;
     try {
       response = await fetchImpl(`${baseUrl}/api/v1/chat/stream`, {
         method: 'POST',
         headers: { ...authorization, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify(chat),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: controller.signal,
       });
     } catch {
-      return { ok: false, error: { kind: 'offline', status: null, detail: null } };
+      clearTimeout(timer);
+      // A deadline we armed ourselves is a timeout; any other fetch error
+      // means the backend could not be reached at all.
+      return controller.signal.aborted
+        ? streamTimeout()
+        : { ok: false, error: { kind: 'offline', status: null, detail: null } };
     }
-
     if (!response.ok) {
+      // The error-body read stays under the deadline armed before the fetch
+      // (the old whole-call signal also bounded it): headers without a body
+      // must not hang the UI. An aborted read leaves `null`, so the error
+      // keeps its classification by status with an empty detail.
       const payload: unknown = await response.json().catch(() => null);
+      clearTimeout(timer);
       return { ok: false, error: toApiError(response.status, payload) };
     }
+    clearTimeout(timer);
     if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
       return streamFailure();
     }
 
     const reader = response.body.getReader();
     try {
-      return await readReply(reader, onDelta);
+      return await readReply(reader, onDelta, controller);
     } finally {
       void reader.cancel().catch(() => {});
       reader.releaseLock();
@@ -122,14 +143,22 @@ export function createBackendClient(
 async function readReply(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onDelta: (delta: string) => void,
+  controller: AbortController,
 ): Promise<ApiResult<ChatResponse>> {
   const decoder = new TextDecoder();
   let buffer = '';
   let chatId: string | null = null;
   let message = '';
+  let timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     while (true) {
       const { done, value } = await reader.read();
+      if (!done) {
+        // Any received byte is progress: restart the idle clock instead of
+        // counting against the whole stream.
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      }
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       let boundary = buffer.indexOf('\n\n');
       while (boundary !== -1) {
@@ -161,12 +190,22 @@ async function readReply(
       if (done) return streamFailure();
     }
   } catch {
-    return { ok: false, error: { kind: 'offline', status: null, detail: null } };
+    return controller.signal.aborted
+      ? streamTimeout()
+      : { ok: false, error: { kind: 'offline', status: null, detail: null } };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 function streamFailure(detail: string | null = null): ApiResult<never> {
   return { ok: false, error: { kind: 'failed', status: null, detail } };
+}
+
+// A deadline we armed fired: the stream went silent. The detail is our own
+// marker (see src/renderer/api/error-message.ts), never backend data.
+function streamTimeout(): ApiResult<never> {
+  return { ok: false, error: { kind: 'failed', status: null, detail: STREAM_TIMEOUT_DETAIL } };
 }
 
 export function toApiError(status: number, payload: unknown): ApiError {

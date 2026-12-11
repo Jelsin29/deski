@@ -65,12 +65,21 @@ Data flows one way: the renderer calls `window.deski`, the preload forwards the
 call over IPC, the main process validates the payload and calls the backend.
 Every call resolves to an `ApiResult` (`ok` or a typed error) instead of throwing,
 because exceptions lose their details across IPC. Streamed replies arrive as
-`chat:chunk` events tagged with a stream id.
+`chat:chunk` events tagged with a stream id. The streaming client bounds the
+time to the first byte and, restarting on every received chunk, the silence
+between chunks at 120 s each, so a progressing reply may run as long as the
+backend keeps sending data while a silent connection is cut and reported as a
+timeout rather than as an unreachable backend.
 
 The UI keeps local history in `localStorage` and loads backend chat summaries
-when available. Selecting a remote chat loads its messages; deleting it calls
-the backend before removing it locally. If history is offline or returns 503,
-local chats remain usable. Files
+when available. Selecting a remote chat loads its messages. Deleting a
+remote-backed chat requires backend confirmation: only a success or a 404
+(already gone) removes it locally; while the backend is unreachable or not
+ready the chat stays and the user sees why. If history is offline or returns
+503, local chats remain usable and the backend list is retried when the window
+regains focus until the first successful sync. A reload never merges while a
+reply is streaming, and chats deleted in the same session are not
+reintroduced by a later sync. Files
 are read as text in the renderer and sent to `POST /documents` as content (at
 most 1,000,000 characters), because the backend contract never accepts
 filesystem paths. Their returned document IDs are included in the chat request.

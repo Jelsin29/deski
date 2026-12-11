@@ -77,6 +77,7 @@ export const tr = {
   },
   errors: {
     offline: "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun.",
+    streamTimeout: 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.',
     unavailable: 'Bu servis henüz hazır değil.',
     invalid: 'İstek geçersiz.',
     failed: 'Beklenmeyen bir hata oluştu.',
