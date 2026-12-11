@@ -78,3 +78,11 @@ def test_logging_redacts_key_in_message_and_arguments():
         logger.setLevel(original[0])
         logger.propagate = original[1]
         logger.handlers = original[2]
+
+
+def test_logging_filter_keeps_non_string_messages_untouched():
+    message = {"key": "sk-abcdefgh123"}
+    record = logging.LogRecord("deski", logging.INFO, __file__, 1, message, (), None)
+
+    assert SensitiveDataFilter().filter(record)
+    assert record.msg is message

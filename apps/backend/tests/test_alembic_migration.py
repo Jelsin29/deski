@@ -1,5 +1,7 @@
+import importlib
 import runpy
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 from app.db.schema import APPLICATION_ID, VERSION
@@ -74,3 +76,19 @@ def test_deepseek_migration_preserves_existing_settings():
             "openai",
             "gpt-5",
         )
+
+
+def test_running_the_schema_script_applies_it_to_the_configured_database(
+    tmp_path, monkeypatch
+):
+    app_config = importlib.import_module("app.core.config")
+    database = tmp_path / "script.sqlite3"
+    monkeypatch.setattr(
+        app_config, "config", replace(app_config.config, db_path=str(database))
+    )
+    backend = Path(__file__).resolve().parents[1]
+
+    runpy.run_path(str(backend / "alembic/env.py"), run_name="__main__")
+
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (VERSION,)
