@@ -1,0 +1,335 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { flush, mountApp, send } from './support/mount-app.mjs';
+
+const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const storedChats = (...chats) => ({ 'deski.chats.v1': JSON.stringify(chats) });
+const chat = (id, overrides = {}) => ({
+  id, remoteId: null, title: `Sohbet ${id}`, createdAt: hoursAgo(2), updatedAt: hoursAgo(1), messages: [], ...overrides,
+});
+const titles = (window) => [...window.document.querySelectorAll('.chat-item__title')].map((node) => node.textContent);
+const messages = (window) => window.document.querySelector('.message-list').textContent;
+const failure = (kind, status = null, detail = null) => ({ ok: false, error: { kind, status, detail } });
+
+test('a failed reply is shown as an error message, kept in history and not tied to a remote chat', async () => {
+  const { window } = mountApp({ streamMessage: async () => failure('unavailable', 503, 'Chat service unavailable') });
+
+  await send(window, 'Merhaba');
+
+  const error = window.document.querySelector('.message__body--error');
+  assert.equal(error.textContent, 'Bu servis henüz hazır değil. (503) Chat service unavailable');
+  assert.ok(error.querySelector('svg'));
+  const saved = JSON.parse(window.localStorage.getItem('deski.chats.v1'));
+  assert.equal(saved[0].remoteId, null);
+  assert.equal(saved[0].messages[1].failed, true);
+});
+
+test('a successful reply links the local chat to its remote id and answers follow-ups in that chat', async () => {
+  const { window, calls } = mountApp();
+
+  await send(window, 'Bir');
+  await send(window, 'İki');
+
+  assert.equal(calls.messages[0].chat_id, null);
+  assert.equal(calls.messages[1].chat_id, 'remote-1');
+  assert.equal(window.document.querySelectorAll('.chat-item').length, 1);
+});
+
+test('a reply for a chat deleted while waiting is dropped without error', async () => {
+  let finish;
+  const { window } = mountApp({ streamMessage: () => new Promise((resolve) => { finish = resolve; }) });
+  await send(window, 'Merhaba');
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+  assert.equal(window.document.querySelectorAll('.chat-item').length, 0);
+
+  finish({ ok: true, data: { chat_id: 'r1', message_id: 'm1', message: 'Geç yanıt' } });
+  await flush();
+
+  assert.equal(window.document.querySelectorAll('.chat-item').length, 0);
+  assert.doesNotMatch(messages(window), /Geç yanıt/);
+});
+
+test('streamed text is shown only while its chat is open in the chat view', async () => {
+  let deltas;
+  let finish;
+  const { window } = mountApp({
+    streamMessage: (_request, onDelta) => {
+      deltas = onDelta;
+      return new Promise((resolve) => { finish = resolve; });
+    },
+  });
+  await send(window, 'Merhaba');
+  deltas('Birinci ');
+  assert.match(messages(window), /Birinci/);
+
+  window.document.querySelector('.nav-button').click();
+  deltas('gizli ');
+  window.document.querySelector('.settings-page .page-header button').click();
+  assert.match(messages(window), /Birinci gizli/);
+
+  window.document.querySelector('.sidebar__new-chat').click();
+  deltas('başka ');
+  assert.doesNotMatch(messages(window), /başka/);
+
+  window.document.querySelector('.chat-item__title').click();
+  assert.match(messages(window), /Birinci gizli başka/);
+  finish({ ok: true, data: { chat_id: 'r1', message_id: 'm1', message: 'Birinci gizli başka' } });
+  await flush();
+});
+
+test('the sidebar toggle collapses and expands the sidebar', () => {
+  const { window } = mountApp();
+  const toggle = window.document.querySelector('button[aria-label="Kenar çubuğunu aç/kapat"]');
+
+  toggle.click();
+  assert.equal(window.document.querySelector('.app').classList.contains('is-sidebar-collapsed'), true);
+  toggle.click();
+  assert.equal(window.document.querySelector('.app').classList.contains('is-sidebar-collapsed'), false);
+});
+
+test('follows the operating system theme while the preference is system', () => {
+  const { window, systemTheme } = mountApp();
+  const { documentElement } = window.document;
+  assert.equal(documentElement.dataset.theme, 'light');
+  assert.equal(documentElement.dataset.platform, 'darwin');
+
+  systemTheme.set(true);
+  assert.equal(documentElement.dataset.theme, 'dark');
+  systemTheme.set(false);
+  assert.equal(documentElement.dataset.theme, 'light');
+});
+
+test('an explicit theme choice wins over the operating system and is remembered', () => {
+  const { window, systemTheme } = mountApp();
+  window.document.querySelector('input[name="theme"][value="dark"]').click();
+  assert.equal(window.localStorage.getItem('deski.theme'), 'dark');
+
+  systemTheme.set(false);
+
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+});
+
+test('deleting asks for confirmation and keeps the chat when declined', async () => {
+  const asked = [];
+  const { window, calls } = mountApp({}, {
+    storage: storedChats(chat('a')),
+    confirm: (message) => { asked.push(message); return false; },
+  });
+
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(asked, ['“Sohbet a” sohbeti silinsin mi?']);
+  assert.deepEqual(titles(window), ['Sohbet a']);
+  assert.deepEqual(calls.deleted, []);
+});
+
+test('deleting a local chat removes it and returns to the empty chat when it was open', async () => {
+  const { window, calls } = mountApp({}, { storage: storedChats(chat('a'), chat('b', { updatedAt: hoursAgo(3) })) });
+  window.document.querySelectorAll('.chat-item__title')[0].click();
+  await flush();
+
+  window.document.querySelector('.chat-item.is-active .chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(titles(window), ['Sohbet b']);
+  assert.ok(window.document.querySelector('.empty-state'));
+  assert.deepEqual(calls.deleted, []);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('deski.chats.v1')).map(({ id }) => id), ['b']);
+});
+
+test('deleting another chat keeps the open chat open', async () => {
+  const open = chat('a', { messages: [{ id: 'm', role: 'user', content: 'Açık sohbet', createdAt: hoursAgo(1), attachments: [] }] });
+  const { window } = mountApp({}, { storage: storedChats(open, chat('b', { updatedAt: hoursAgo(3) })) });
+  window.document.querySelectorAll('.chat-item__title')[0].click();
+  await flush();
+
+  window.document.querySelectorAll('.chat-item__delete')[1].click();
+  await flush();
+
+  assert.deepEqual(titles(window), ['Sohbet a']);
+  assert.match(messages(window), /Açık sohbet/);
+});
+
+test('deleting a synced chat deletes it on the backend too', async () => {
+  const { window, calls } = mountApp({ backendMode: 'live' }, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+  await flush();
+
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(calls.deleted, ['remote-a']);
+  assert.deepEqual(titles(window), []);
+});
+
+test('a chat the backend cannot delete right now is removed locally when it is offline or unavailable', async () => {
+  for (const kind of ['offline', 'unavailable']) {
+    const { window } = mountApp(
+      { backendMode: 'live', deleteChat: async () => failure(kind) },
+      { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+    );
+    await flush();
+
+    window.document.querySelector('.chat-item__delete').click();
+    await flush();
+
+    assert.deepEqual(titles(window), [], kind);
+  }
+});
+
+test('a backend rejection of the delete keeps the chat and tells the user', async () => {
+  const { window, calls } = mountApp(
+    { backendMode: 'live', deleteChat: async () => failure('failed', 500, 'Boom') },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(calls.alerts, ['Beklenmeyen bir hata oluştu. (500) Boom']);
+  assert.deepEqual(titles(window), ['Sohbet a']);
+});
+
+test('a chat synced in demo mode is deleted locally without calling the backend', async () => {
+  const { window, calls } = mountApp({}, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(calls.deleted, []);
+  assert.deepEqual(titles(window), []);
+});
+
+test('a stale delete click for a chat that is already gone does nothing', async () => {
+  const { window, calls } = mountApp({}, { storage: storedChats(chat('a')) });
+  const stale = window.document.querySelector('.chat-item__delete');
+  stale.click();
+  await flush();
+  assert.deepEqual(titles(window), []);
+
+  stale.click();
+  await flush();
+
+  assert.deepEqual(calls.deleted, []);
+  assert.deepEqual(calls.alerts, []);
+});
+
+test('live mode adds the backend chats to the local history', async () => {
+  const { window } = mountApp(
+    {
+      backendMode: 'live',
+      listChats: async () => ({ ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] }),
+    },
+    { storage: storedChats(chat('a')) },
+  );
+  await flush();
+
+  assert.deepEqual(titles(window), ['Sunucudan', 'Sohbet a']);
+});
+
+test('live mode keeps the local history when the backend chat list fails', async () => {
+  const { window } = mountApp({ backendMode: 'live', listChats: async () => failure('offline') }, { storage: storedChats(chat('a')) });
+  await flush();
+
+  assert.deepEqual(titles(window), ['Sohbet a']);
+});
+
+test('demo mode never asks the backend for chats', async () => {
+  const { window } = mountApp({ listChats: async () => assert.fail('must not be called') }, { storage: storedChats(chat('a')) });
+  await flush();
+
+  assert.deepEqual(titles(window), ['Sohbet a']);
+});
+
+test('opening a synced chat loads its messages from the backend', async () => {
+  const { window } = mountApp({ backendMode: 'live' }, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+  await flush();
+
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.match(messages(window), /Merhaba/);
+  assert.match(messages(window), /Yanıt/);
+});
+
+test('opening a synced chat keeps the local messages when loading fails', async () => {
+  const local = chat('a', {
+    remoteId: 'remote-a',
+    messages: [{ id: 'm', role: 'user', content: 'Yerel mesaj', createdAt: hoursAgo(1), attachments: [] }],
+  });
+  const { window } = mountApp(
+    { backendMode: 'live', getChatMessages: async () => failure('offline') },
+    { storage: storedChats(local) },
+  );
+  await flush();
+
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.match(messages(window), /Yerel mesaj/);
+});
+
+test('loaded messages are ignored when the chat was deleted meanwhile', async () => {
+  let release;
+  const { window } = mountApp(
+    { backendMode: 'live', getChatMessages: () => new Promise((resolve) => { release = resolve; }) },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+  assert.deepEqual(titles(window), []);
+
+  release({ ok: true, data: [] });
+  await flush();
+
+  assert.deepEqual(titles(window), []);
+});
+
+test('does not reload messages over a chat that is waiting for its reply', async () => {
+  let loads = 0;
+  const { window } = mountApp(
+    {
+      backendMode: 'live',
+      getChatMessages: async () => { loads += 1; return { ok: true, data: [] }; },
+      streamMessage: () => new Promise(() => {}),
+    },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+  assert.equal(loads, 1);
+  await send(window, 'Selam');
+
+  window.document.querySelector('.sidebar__new-chat').click();
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.equal(loads, 1);
+});
+
+test('messages that arrive while the reply of that chat is pending are not applied', async () => {
+  let release;
+  let loads = 0;
+  const { window } = mountApp(
+    {
+      backendMode: 'live',
+      getChatMessages: () => { loads += 1; return new Promise((resolve) => { release = resolve; }); },
+      streamMessage: () => new Promise(() => {}),
+    },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  await send(window, 'Selam');
+  assert.equal(loads, 1);
+
+  release({ ok: true, data: [] });
+  await flush();
+
+  assert.match(messages(window), /Selam/);
+});

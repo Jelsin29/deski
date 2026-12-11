@@ -56,3 +56,52 @@ test('keeps settings in memory and reports tokens as configured', async () => {
     data: { provider: 'openai', configured: true },
   });
 });
+
+test('splits empty text into no chunks', () => {
+  assert.deepEqual(splitIntoChunks(''), []);
+});
+
+test('quotes long messages truncated to 120 characters and keeps short ones whole', async () => {
+  const client = createFakeBackendClient({ wordDelayMs: 0 });
+
+  const long = await client.sendMessage({ message: 'a'.repeat(121), chat_id: null });
+  const exact = await client.sendMessage({ message: 'b'.repeat(120), chat_id: null });
+
+  assert.match(long.data.message, new RegExp(`“${'a'.repeat(119)}…”`));
+  assert.match(exact.data.message, new RegExp(`“${'b'.repeat(120)}”`));
+});
+
+test('ignores unknown document ids and says no documents were added', async () => {
+  const client = createFakeBackendClient({ wordDelayMs: 0 });
+
+  const reply = await client.sendMessage({ message: 'Selam', chat_id: null, document_ids: ['missing'] });
+
+  assert.match(reply.data.message, /henüz belge eklenmedi/);
+});
+
+test('waits between streamed chunks when a delay is configured', async () => {
+  const client = createFakeBackendClient({ wordDelayMs: 1 });
+  let streamed = '';
+
+  const reply = await client.streamMessage({ message: 'Selam', chat_id: null }, (delta) => { streamed += delta; });
+
+  assert.equal(streamed, reply.data.message);
+});
+
+test('streams with the default pacing options and reports token status per provider', async () => {
+  const client = createFakeBackendClient();
+  await client.saveToken({ provider: 'openai', apiKey: 'k' });
+
+  assert.deepEqual(await client.getTokenStatus(), {
+    ok: true,
+    data: [
+      { provider: 'anthropic', configured: false },
+      { provider: 'openai', configured: true },
+      { provider: 'deepseek', configured: false },
+    ],
+  });
+  assert.deepEqual(await client.listChats(), { ok: true, data: [] });
+  assert.deepEqual(await client.getChatMessages('c1'), { ok: true, data: [] });
+  assert.deepEqual(await client.deleteChat('c1'), { ok: true, data: undefined });
+  assert.deepEqual(await client.health(), { ok: true, data: { status: 'ok' } });
+});

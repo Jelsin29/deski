@@ -27,3 +27,19 @@ test('formats file sizes for people', () => {
   assert.equal(formatFileSize(1536), '1.5 KB');
   assert.equal(formatFileSize(3 * 1024 * 1024), '3.0 MB');
 });
+
+test('skips reading files too large to fit in a document', async () => {
+  const huge = { name: 'dump.txt', size: MAX_DOCUMENT_LENGTH * 4 + 1, text: async () => assert.fail('must not read') };
+
+  assert.deepEqual(await readAttachment(huge, 'a1'), { ok: false, name: 'dump.txt', problem: 'tooLarge' });
+});
+
+test('reports files whose content cannot be read', async () => {
+  const unreadable = { name: 'locked.txt', size: 10, text: async () => { throw new Error('denied'); } };
+
+  assert.deepEqual(await readAttachment(unreadable, 'a1'), { ok: false, name: 'locked.txt', problem: 'unreadable' });
+});
+
+test('accepts content that is a valid document', () => {
+  assert.equal(findContentProblem('Merhaba'), null);
+});

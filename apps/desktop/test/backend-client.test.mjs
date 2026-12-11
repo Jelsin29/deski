@@ -157,3 +157,75 @@ test('classifies error statuses and ignores non-string validation details', () =
   assert.deepEqual(toApiError(422, { detail: [{ msg: 'bad' }] }), { kind: 'invalid', status: 422, detail: null });
   assert.deepEqual(toApiError(500, null), { kind: 'failed', status: 500, detail: null });
 });
+
+const FAILED = { ok: false, error: { kind: 'failed', status: null, detail: null } };
+const OFFLINE = { ok: false, error: { kind: 'offline', status: null, detail: null } };
+const sseResponse = (body) => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+const stream = (fetchImpl) => createBackendClient('http://backend.test', fetchImpl).streamMessage({ message: 'Selam' }, () => {});
+
+test('reports an unreachable streaming endpoint as offline', async () => {
+  const result = await stream(async () => {
+    throw new TypeError('fetch failed');
+  });
+
+  assert.deepEqual(result, OFFLINE);
+});
+
+test('treats a successful response that is not an event stream as a failure', async () => {
+  assert.deepEqual(await stream(async () => Response.json({ chat_id: 'c1' })), FAILED);
+  assert.deepEqual(await stream(async () => new Response(null, { headers: { 'Content-Type': 'text/event-stream' } })), FAILED);
+  assert.deepEqual(await stream(async () => new Response('x', { status: 200, headers: {} })), FAILED);
+});
+
+test('falls back to an empty detail when a streaming error body is not JSON', async () => {
+  const result = await stream(async () => new Response('boom', { status: 500 }));
+
+  assert.deepEqual(result, { ok: false, error: { kind: 'failed', status: 500, detail: null } });
+});
+
+for (const [name, body] of [
+  ['a frame without an event line', 'data: {"chat_id":"c1"}\n\n'],
+  ['a frame without a data line', 'event: start\n\n'],
+  ['data that is not JSON', 'event: start\ndata: {oops\n\n'],
+  ['data that is not an object', 'event: start\ndata: 5\n\n'],
+  ['null data', 'event: start\ndata: null\n\n'],
+  ['an unknown event', 'event: ping\ndata: {}\n\n'],
+  ['a start without a chat id', 'event: start\ndata: {}\n\n'],
+  ['a start with a non-string chat id', 'event: start\ndata: {"chat_id":1}\n\n'],
+  ['a second start', 'event: start\ndata: {"chat_id":"c1"}\n\nevent: start\ndata: {"chat_id":"c2"}\n\n'],
+  ['a delta before start', 'event: delta\ndata: {"text":"x"}\n\n'],
+  ['a delta without text', 'event: start\ndata: {"chat_id":"c1"}\n\nevent: delta\ndata: {}\n\n'],
+  ['a done before start', 'event: done\ndata: {"message_id":"m1"}\n\n'],
+  ['a done without a message id', 'event: start\ndata: {"chat_id":"c1"}\n\nevent: done\ndata: {}\n\n'],
+  ['an error without a string detail', 'event: error\ndata: {"detail":5}\n\n'],
+]) {
+  test(`rejects a malformed stream: ${name}`, async () => {
+    assert.deepEqual(await stream(async () => sseResponse(body)), FAILED);
+  });
+}
+
+test('reports a stream that breaks while reading as offline', async () => {
+  const broken = new ReadableStream({
+    pull() {
+      throw new Error('connection reset');
+    },
+  });
+
+  assert.deepEqual(await stream(async () => sseResponse(broken)), OFFLINE);
+});
+
+test('returns the reply even when cancelling the finished stream fails', async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: start\ndata: {"chat_id":"c1"}\n\nevent: done\ndata: {"message_id":"m1"}\n\n'));
+    },
+    cancel() {
+      throw new Error('cancel refused');
+    },
+  });
+
+  assert.deepEqual(await stream(async () => sseResponse(body)), {
+    ok: true,
+    data: { chat_id: 'c1', message_id: 'm1', message: '' },
+  });
+});

@@ -36,3 +36,7 @@ test('keeps fenced code literal, including unclosed fences', () => {
   );
   assert.equal(renderMarkdown('```\nyarım'), '<pre><code>yarım</code></pre>');
 });
+
+test('does not open a code block for a fence marker without a line break', () => {
+  assert.equal(renderMarkdown('Önce ```ts'), '<p>Önce <code></code><code>ts</code></p>');
+});

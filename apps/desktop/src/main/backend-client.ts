@@ -94,45 +94,8 @@ export function createBackendClient(
     }
 
     const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let chatId: string | null = null;
-    let message = '';
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-          const frame = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          const [eventLine, dataLine] = frame.split('\n');
-          if (!eventLine?.startsWith('event: ') || !dataLine?.startsWith('data: ')) return streamFailure();
-          let data: unknown;
-          try {
-            data = JSON.parse(dataLine.slice(6));
-          } catch {
-            return streamFailure();
-          }
-          if (typeof data !== 'object' || data === null) return streamFailure();
-          if (eventLine === 'event: start' && chatId === null && 'chat_id' in data && typeof data.chat_id === 'string') {
-            chatId = data.chat_id;
-          } else if (eventLine === 'event: delta' && chatId !== null && 'text' in data && typeof data.text === 'string') {
-            message += data.text;
-            onDelta(data.text);
-          } else if (eventLine === 'event: done' && chatId !== null && 'message_id' in data && typeof data.message_id === 'string') {
-            return { ok: true, data: { chat_id: chatId, message_id: data.message_id, message } };
-          } else if (eventLine === 'event: error' && 'detail' in data && typeof data.detail === 'string') {
-            return streamFailure(data.detail);
-          } else {
-            return streamFailure();
-          }
-          boundary = buffer.indexOf('\n\n');
-        }
-        if (done) return streamFailure();
-      }
-    } catch {
-      return { ok: false, error: { kind: 'offline', status: null, detail: null } };
+      return await readReply(reader, onDelta);
     } finally {
       void reader.cancel().catch(() => {});
       reader.releaseLock();
@@ -153,6 +116,53 @@ export function createBackendClient(
     getChatMessages: (chatId) => request('GET', `/chats/${encodeURIComponent(chatId)}/messages`),
     deleteChat: (chatId) => request('DELETE', `/chats/${encodeURIComponent(chatId)}`),
   };
+}
+
+// Consumes the SSE frames of one reply. Any read error means the connection broke.
+async function readReply(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  onDelta: (delta: string) => void,
+): Promise<ApiResult<ChatResponse>> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let chatId: string | null = null;
+  let message = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const [eventLine, dataLine] = frame.split('\n');
+        if (!eventLine?.startsWith('event: ') || !dataLine?.startsWith('data: ')) return streamFailure();
+        let data: unknown;
+        try {
+          data = JSON.parse(dataLine.slice(6));
+        } catch {
+          return streamFailure();
+        }
+        if (typeof data !== 'object' || data === null) return streamFailure();
+        if (eventLine === 'event: start' && chatId === null && 'chat_id' in data && typeof data.chat_id === 'string') {
+          chatId = data.chat_id;
+        } else if (eventLine === 'event: delta' && chatId !== null && 'text' in data && typeof data.text === 'string') {
+          message += data.text;
+          onDelta(data.text);
+        } else if (eventLine === 'event: done' && chatId !== null && 'message_id' in data && typeof data.message_id === 'string') {
+          return { ok: true, data: { chat_id: chatId, message_id: data.message_id, message } };
+        } else if (eventLine === 'event: error' && 'detail' in data && typeof data.detail === 'string') {
+          return streamFailure(data.detail);
+        } else {
+          return streamFailure();
+        }
+        boundary = buffer.indexOf('\n\n');
+      }
+      if (done) return streamFailure();
+    }
+  } catch {
+    return { ok: false, error: { kind: 'offline', status: null, detail: null } };
+  }
 }
 
 function streamFailure(detail: string | null = null): ApiResult<never> {

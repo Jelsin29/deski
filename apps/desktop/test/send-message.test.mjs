@@ -50,3 +50,9 @@ test('turns bridge errors into readable Turkish messages', () => {
     'Bu servis henüz hazır değil. (503) Chat service unavailable',
   );
 });
+
+test('reports every error kind without status or detail as the plain base message', () => {
+  assert.equal(errorMessage({ kind: 'failed', status: null, detail: null }), 'Beklenmeyen bir hata oluştu.');
+  assert.equal(errorMessage({ kind: 'invalid', status: 422, detail: null }), 'İstek geçersiz. (422)');
+  assert.equal(errorMessage({ kind: 'failed', status: null, detail: 'Boom' }), 'Beklenmeyen bir hata oluştu. Boom');
+});

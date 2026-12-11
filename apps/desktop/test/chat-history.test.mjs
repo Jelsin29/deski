@@ -63,3 +63,28 @@ test('groups chats by recency, newest first, without empty groups', () => {
     ['older', ['older']],
   ]);
 });
+
+test('puts chats from the last week in their own group between yesterday and older', () => {
+  const now = new Date(2026, 10, 10, 15, 0);
+  const chats = [
+    chatAt('older', new Date(2026, 10, 2, 10, 0).toISOString()),
+    chatAt('last-week', new Date(2026, 10, 5, 10, 0).toISOString()),
+    chatAt('yesterday', new Date(2026, 10, 9, 10, 0).toISOString()),
+  ];
+
+  const groups = groupByRecency(chats, now).map(({ group, chats: grouped }) => [group, grouped.map(({ id }) => id)]);
+
+  assert.deepEqual(groups, [
+    ['yesterday', ['yesterday']],
+    ['previous7Days', ['last-week']],
+    ['older', ['older']],
+  ]);
+});
+
+test('has no groups without chats', () => {
+  assert.deepEqual(groupByRecency([], new Date(2026, 10, 10)), []);
+});
+
+test('derives an empty title from blank text', () => {
+  assert.equal(deriveTitle('  \n '), '');
+});

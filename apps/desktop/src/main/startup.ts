@@ -1,0 +1,91 @@
+import type * as Electron from 'electron';
+import { fileURLToPath } from 'node:url';
+import type { BackendMode } from '../shared/deski-api.js';
+import { createBackendClient } from './backend-client.ts';
+import { createFakeBackendClient } from './fake-backend.ts';
+import { registerIpcHandlers } from './ipc.ts';
+
+/** The Electron members the main process uses, injected so tests can supply fakes. */
+export type ElectronMain = Pick<
+  typeof Electron,
+  'app' | 'BrowserWindow' | 'nativeTheme' | 'session' | 'ipcMain'
+>;
+
+/** Process-level inputs, injected for the same reason. */
+export interface HostEnvironment {
+  argv: readonly string[];
+  platform: NodeJS.Platform;
+  env: Readonly<Record<string, string | undefined>>;
+  fetch: typeof fetch;
+}
+
+const resolve = (relativePath: string): string =>
+  fileURLToPath(new URL(relativePath, import.meta.url));
+
+const RENDERER_PATH = resolve('../renderer/index.html');
+const PRELOAD_PATH = resolve('../preload/index.cjs');
+const ICON_PATH = resolve('../../assets/icon.png');
+
+export function startDeski(electron: ElectronMain, host: HostEnvironment): void {
+  const { app, BrowserWindow, nativeTheme, session, ipcMain } = electron;
+  // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
+  const backendMode: BackendMode = host.argv.includes('--fake-api') ? 'fake' : 'live';
+
+  async function createWindow(): Promise<void> {
+    const window = new BrowserWindow({
+      width: 1120,
+      height: 760,
+      minWidth: 720,
+      minHeight: 520,
+      title: 'Deski',
+      icon: ICON_PATH,
+      show: false,
+      // Matches the theme background so no white flash appears before paint.
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#17171a' : '#ffffff',
+      titleBarStyle: host.platform === 'darwin' ? 'hiddenInset' : 'default',
+      webPreferences: {
+        preload: PRELOAD_PATH,
+        additionalArguments: [`--deski-backend-mode=${backendMode}`],
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webviewTag: false,
+      },
+    });
+
+    window.once('ready-to-show', () => window.show());
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (event) => event.preventDefault());
+    window.webContents.on('will-redirect', (event) => event.preventDefault());
+    await window.loadFile(RENDERER_PATH);
+  }
+
+  function failStartup(error: unknown): void {
+    console.error('Unable to open Deski:', error);
+    app.exit(1);
+  }
+
+  app.whenReady().then(async () => {
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
+      callback(false);
+    });
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    registerIpcHandlers(
+      backendMode === 'fake'
+        ? createFakeBackendClient()
+        : createBackendClient(host.env.DESKI_BACKEND_URL, host.fetch, host.env.DESKI_PROFILE_TOKEN),
+      ipcMain,
+    );
+    app.dock?.setIcon(ICON_PATH);
+    await createWindow();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        void createWindow().catch(failStartup);
+      }
+    });
+  }).catch(failStartup);
+
+  app.on('window-all-closed', () => {
+    if (host.platform !== 'darwin') app.quit();
+  });
+}

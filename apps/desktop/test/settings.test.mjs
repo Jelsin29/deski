@@ -24,3 +24,7 @@ test('resolves the system preference to a concrete theme', () => {
   assert.equal(resolveTheme('system', false), 'light');
   assert.equal(resolveTheme('light', true), 'light');
 });
+
+test('rejects unknown providers instead of guessing a model', () => {
+  assert.throws(() => modelForProvider('gemini', ''), /Unknown provider: gemini/);
+});

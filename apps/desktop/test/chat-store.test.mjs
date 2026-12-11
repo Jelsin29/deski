@@ -24,3 +24,22 @@ test('skips entries that are not chats', () => {
   const storage = memoryStorage({ 'deski.chats.v1': JSON.stringify([chat, { id: 3 }, null]) });
   assert.deepEqual(createChatStore(storage).load(), [chat]);
 });
+
+test('treats stored data that is not a list as empty', () => {
+  assert.deepEqual(createChatStore(memoryStorage({ 'deski.chats.v1': '{"id":"c1"}' })).load(), []);
+});
+
+test('logs and keeps running when saving fails', (t) => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const failure = new Error('quota exceeded');
+  const store = createChatStore({
+    getItem: () => null,
+    setItem: () => {
+      throw failure;
+    },
+  });
+
+  assert.doesNotThrow(() => store.save([chat]));
+
+  assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [['Unable to save chat history:', failure]]);
+});

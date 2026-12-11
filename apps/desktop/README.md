@@ -45,7 +45,8 @@ ones. Without the flag the fake API is never used.
 src/
 ├── shared/deski-api.d.ts   IPC contract types shared by every process
 ├── main/                   privileged Electron process
-│   ├── main.ts             window lifecycle and security restrictions
+│   ├── main.ts             composition root: hands Electron and process globals to startup.ts
+│   ├── startup.ts          window lifecycle and security restrictions (Electron injected)
 │   ├── ipc.ts              IPC handlers (trusted sender check + validation)
 │   ├── ipc-validation.ts   payload validation mirroring the backend bounds
 │   ├── backend-client.ts   typed HTTP client for /api/v1
@@ -97,8 +98,19 @@ with `textContent`. API keys are sent to the backend once and never stored by th
 
 ## Tests and verification limits
 
-`npm test` runs Node.js built-in tests for the pure modules: backend client, IPC
-validation, fake API, chat history and storage, Markdown, attachments, message
-sending and settings. DOM components are not unit-tested; they were checked by
-launching the app on macOS against the fake API in light and dark themes.
-Windows and Linux were not verified, and no installer or signing is configured.
+`npm test` runs the Node.js built-in tests: main process (startup, IPC handlers
+and validation, backend client, fake API), the preload bridge, and the renderer
+(pure modules plus the whole UI under jsdom). Electron is not available to the
+tests: `startup.ts` and `ipc.ts` receive their Electron members as arguments,
+and `main.ts` and the preload script run against a faked `electron` module
+(`--experimental-test-module-mocks`).
+
+`npm run test:coverage` is the quality gate. It fails unless every runtime
+source file in `src/` (`.ts` and `.cts`, not `.d.ts`) has 100% line and 100%
+branch coverage, and `scripts/check-coverage-inventory.mjs` fails it when a
+source file is missing from the report (Node only reports files that a test
+loaded). New code needs tests that assert behavior; do not add coverage ignore
+comments.
+
+The UI was also checked by launching the app on macOS against the fake API in
+light and dark themes. Windows and Linux were not verified, and no installer or signing is configured.
