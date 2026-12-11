@@ -1,7 +1,6 @@
 import type { Chat } from './chat-history.ts';
 
-// The backend has no chat history endpoint yet, so history is kept locally.
-// Swap this store for an API-backed one once that endpoint exists.
+// Keep drafts and local history available when backend history cannot be loaded.
 const STORAGE_KEY = 'deski.chats.v1';
 
 export interface ChatStore {

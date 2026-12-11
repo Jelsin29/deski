@@ -104,8 +104,10 @@ non-token routing are unchanged.
 History dates are timezone-aware and normalized to UTC ISO8601 by the adapter,
 which also guarantees ordering. Empty titles are allowed (max 80 characters).
 Services own title generation/persistence, unknown-document 422 validation before
-mutation, missing-chat 404, and deletion of messages/associations without removing
-documents/files. `POST /documents` stores the submitted text and label as-is and
+mutation, and missing-chat 404. A successful chat deletion removes its messages
+and deletes stored attachment text only when no other chat references it.
+Unattached uploads and original files are not removed. `POST /documents` stores
+the submitted text and label as-is and
 returns only the label and a new opaque ID. There is no HTTP retrieval endpoint
 or indexing. Chat sends document content only for IDs explicitly attached to
 that request.

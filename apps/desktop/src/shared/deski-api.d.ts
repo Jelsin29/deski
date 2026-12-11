@@ -41,7 +41,7 @@ export interface TokenUpdate {
 /**
  * Why a backend call failed, in terms the UI can act on:
  * - offline: the backend could not be reached at all
- * - unavailable: the backend answered 503 (service not wired yet)
+ * - unavailable: the backend answered 503 (the operation is unavailable)
  * - invalid: the request was rejected by validation
  * - failed: any other error response
  */
