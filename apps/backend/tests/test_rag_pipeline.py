@@ -52,8 +52,11 @@ class FakeStore:
         self.calls.append(("query", limit, tuple(document_ids or ())))
         return list(self._hits)
 
-    async def delete_document(self, document_id):
-        self.calls.append(("delete", document_id))
+    async def delete_document(self, document_id, *, from_position=None):
+        if from_position is None:
+            self.calls.append(("delete", document_id))
+        else:
+            self.calls.append(("prune", document_id, from_position))
 
 
 def document(text="bir|iki|uc"):
@@ -80,14 +83,29 @@ def test_index_chunks_embeds_and_stores():
     ]
 
 
-def test_index_removes_previous_chunks_before_writing_new_ones():
+def test_index_writes_replacement_before_pruning_obsolete_tail():
     store = FakeStore()
     pipeline = RagPipeline(FakeEmbedder(), store, PipeChunker())
-
     asyncio.run(pipeline.index(document()))
+    store.calls.clear()
 
-    # A shrinking document would otherwise keep its orphaned tail chunks.
-    assert store.calls == [("delete", "d_7"), ("upsert", 3)]
+    asyncio.run(pipeline.index(document("replacement")))
+
+    assert store.calls == [("upsert", 1), ("prune", "d_7", 1)]
+
+
+def test_index_does_not_delete_any_chunks_when_the_store_rejects_the_write():
+    class FailingStore(FakeStore):
+        async def upsert(self, chunks, vectors):
+            raise RuntimeError("write failed")
+
+    store = FailingStore()
+    pipeline = RagPipeline(FakeEmbedder(), store, PipeChunker())
+
+    with pytest.raises(RuntimeError, match="^write failed$"):
+        asyncio.run(pipeline.index(document()))
+
+    assert store.calls == []
 
 
 def test_index_without_usable_chunks_still_clears_the_document():

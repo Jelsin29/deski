@@ -44,9 +44,8 @@ class RagPipeline:
     async def index(self, document: LoadedDocument) -> IndexedDocument:
         """Replace a document's chunks in the store.
 
-        Prepare the replacement before deleting old chunks so a failed embedding
-        leaves the existing index intact. Remove the old chunks as a group to
-        avoid leaving a stale tail when the replacement has fewer chunks.
+        Upsert the replacement before pruning any obsolete tail. A failed
+        embedding or upsert must not trigger deletion of the existing index.
         """
         chunks = self._chunker.split(document)
         if not chunks:
@@ -57,8 +56,10 @@ class RagPipeline:
         if len(vectors) != len(chunks):
             raise ValueError("Embedder returned a different number of vectors")
 
-        await self._store.delete_document(document.document_id)
         await self._store.upsert(chunks, vectors)
+        await self._store.delete_document(
+            document.document_id, from_position=len(chunks)
+        )
         return IndexedDocument(document.document_id, len(chunks))
 
     async def index_text(

@@ -134,6 +134,19 @@ def chunks(count=2):
     ]
 
 
+def test_pruning_matches_only_the_obsolete_tail_of_the_document(chroma):
+    store = ChromaVectorStore(directory="unused")
+
+    asyncio.run(store.delete_document("d_7", from_position=2))
+
+    assert chroma.collection.calls == [
+        (
+            "delete",
+            {"where": {"$and": [{"document_id": "d_7"}, {"position": {"$gte": 2}}]}},
+        )
+    ]
+
+
 def test_the_collection_is_opened_once_with_cosine_space(chroma):
     store = ChromaVectorStore(directory="/tmp/index", collection_name="koleksiyon")
 
