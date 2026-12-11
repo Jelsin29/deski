@@ -104,6 +104,23 @@ def test_index_without_usable_chunks_still_clears_the_document():
     assert store.calls == [("delete", "d_7")]
 
 
+def test_index_leaves_existing_vectors_intact_when_embedding_fails():
+    class FailingEmbedder(FakeEmbedder):
+        async def embed_documents(self, texts):
+            raise RuntimeError("embedding unavailable")
+
+    store = FakeStore()
+    original = RagPipeline(FakeEmbedder(), store, PipeChunker())
+    asyncio.run(original.index(document()))
+    store.calls.clear()
+    replacement = RagPipeline(FailingEmbedder(), store, PipeChunker())
+
+    with pytest.raises(RuntimeError, match="^embedding unavailable$"):
+        asyncio.run(replacement.index(document("new text")))
+
+    assert store.calls == []
+
+
 def test_index_rejects_an_embedder_that_returns_the_wrong_count():
     embedder = FakeEmbedder(vectors=[[1.0, 0.0, 0.0]])
     store = FakeStore()
