@@ -32,7 +32,8 @@ test('warns and keeps the defaults when the saved settings cannot be loaded', as
     window.document.querySelector('.settings-section__body .form-status .notice--warning').textContent,
     'Bu servis henüz hazır değil. (503) Settings service unavailable',
   );
-  assert.equal(window.document.querySelector('input[name="provider"][value="anthropic"]').checked, true);
+  assert.equal(window.document.querySelector('input[name="provider"][value="openai"]').checked, true);
+  assert.equal(window.document.querySelector('#model-input').value, 'gpt-5');
 });
 
 test('shows the reason in place of the key hint when token status cannot be loaded', async () => {

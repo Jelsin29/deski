@@ -3,7 +3,7 @@ import type { Provider } from '../../../shared/deski-api.js';
 export interface ProviderOption {
   id: Provider;
   name: string;
-  /** Models offered in the settings select. */
+  /** UI suggestions; saved custom models are not restricted to this list. */
   models: readonly string[];
 }
 
@@ -25,7 +25,7 @@ export const PROVIDERS: readonly ProviderOption[] = [
   },
 ];
 
-export const DEFAULT_PROVIDER: Provider = 'anthropic';
+export const DEFAULT_PROVIDER: Provider = 'openai';
 
 export function providerOption(id: Provider): ProviderOption {
   const option = PROVIDERS.find((provider) => provider.id === id);
