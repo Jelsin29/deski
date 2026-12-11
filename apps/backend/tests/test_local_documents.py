@@ -35,54 +35,180 @@ def post(client, payload=PAYLOAD, headers=AUTH):
     return client.post(PATH, json=payload, headers=headers)
 
 
-def test_document_persists_and_survives_chat_deletion(path):
+def test_deleting_the_last_chat_reference_removes_the_document_text(path):
     with client_for(path) as client:
-        first = post(client)
-        second = post(client, {**PAYLOAD, "content": "Other"})
-        assert first.status_code == second.status_code == 200
-        documents = [first.json(), second.json()]
-        ids = [body["document_id"] for body in documents]
-        assert len(set(ids)) == 2
-        for body, document_id in zip(documents, ids, strict=True):
-            assert 1 <= len(document_id) <= 128 and document_id.strip()
-            assert body == {
-                "document_id": document_id,
-                "document_name": PAYLOAD["document_name"],
-            }
+        uploads = [
+            post(
+                client, {"document_name": "shared.txt", "content": "Straße shared body"}
+            ),
+            post(client, {"document_name": "solo.txt", "content": "Straße solo body"}),
+            post(
+                client,
+                {"document_name": "unattached.txt", "content": "unattached body"},
+            ),
+        ]
+        assert all(upload.status_code == 200 for upload in uploads)
+        shared_id = uploads[0].json()["document_id"]
+        solo_id = uploads[1].json()["document_id"]
+        unattached_id = uploads[2].json()["document_id"]
+        assert len({shared_id, solo_id, unattached_id}) == 3
+        assert all(
+            set(upload.json()) == {"document_id", "document_name"} for upload in uploads
+        )
+        with Database(path).transaction(write=True) as connection:
+            create_chat(
+                connection,
+                "first",
+                HistoryMessage(
+                    message_id="first",
+                    role="user",
+                    content="question",
+                    created_at="2026-11-10T09:00:00Z",
+                    documents=[
+                        {"document_id": shared_id, "document_name": "shared.txt"},
+                        {"document_id": solo_id, "document_name": "solo.txt"},
+                    ],
+                ),
+            )
+            create_chat(
+                connection,
+                "second",
+                HistoryMessage(
+                    message_id="second",
+                    role="user",
+                    content="follow-up",
+                    created_at="2026-11-10T09:05:00Z",
+                    documents=[
+                        {"document_id": shared_id, "document_name": "shared.txt"}
+                    ],
+                ),
+            )
+        lookup = client.app.state.document_lookup
+
+        # Deleting one of two chats keeps a document another chat still uses.
+        response = client.delete("/api/v1/chats/first", headers=AUTH)
+        assert (response.status_code, response.content) == (204, b"")
+        kept = run(lookup.resolve([shared_id]))[0]
+        assert (kept.document_name, kept.content) == (
+            "shared.txt",
+            "Straße shared body",
+        )
+        assert run(lookup.search([shared_id], "STRASSE shared")) == [kept]
+        # The solo upload had its last stored chat reference deleted with the chat.
+        with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
+            run(lookup.resolve([solo_id]))
+        # An upload never attached to a chat is untouched by chat deletion.
+        orphan = run(lookup.resolve([unattached_id]))[0]
+        assert (orphan.document_name, orphan.content) == (
+            "unattached.txt",
+            "unattached body",
+        )
+        assert run(lookup.resolve([unattached_id, shared_id, unattached_id])) == [
+            orphan,
+            kept,
+            orphan,
+        ]
+        with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
+            run(lookup.resolve([unattached_id, "' OR 1=1 --"]))
+        response = client.get("/api/v1/chats/first/messages", headers=AUTH)
+        assert (response.status_code, response.content) == (
+            404,
+            b'{"detail":"Chat not found"}',
+        )
+        response = client.get("/api/v1/chats/second/messages", headers=AUTH)
+        assert (response.status_code, response.json()) == (
+            200,
+            [
+                HistoryMessage(
+                    message_id="second",
+                    role="user",
+                    content="follow-up",
+                    created_at="2026-11-10T09:05:00Z",
+                    documents=[
+                        {"document_id": shared_id, "document_name": "shared.txt"}
+                    ],
+                ).model_dump(mode="json")
+            ],
+        )
+
+        # Deleting the final chat removes the last reference and the text with it.
+        response = client.delete("/api/v1/chats/second", headers=AUTH)
+        assert (response.status_code, response.content) == (204, b"")
+        with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
+            run(lookup.resolve([shared_id]))
+        # A 404 on an already deleted chat must not delete anything else.
+        response = client.delete("/api/v1/chats/second", headers=AUTH)
+        assert (response.status_code, response.content) == (
+            404,
+            b'{"detail":"Chat not found"}',
+        )
+        assert run(lookup.resolve([unattached_id])) == [orphan]
+
+
+def test_failed_chat_deletion_rolls_back_document_text_removal(path):
+    with client_for(path) as client:
+        saved = post(client, {"document_name": "notes.txt", "content": "rollback body"})
+        assert saved.status_code == 200
+        document_id = saved.json()["document_id"]
         message = HistoryMessage(
             message_id="first",
             role="user",
             content="question",
             created_at="2026-11-10T09:00:00Z",
-            documents=documents,
+            documents=[{"document_id": document_id, "document_name": "notes.txt"}],
         )
         with Database(path).transaction(write=True) as connection:
             create_chat(connection, "chat", message)
-        response = client.delete("/api/v1/chats/chat", headers=AUTH)
-        assert (response.status_code, response.content) == (204, b"")
-    with client_for(path) as client:
+            connection.execute("""
+                CREATE TRIGGER reject_document_removal AFTER DELETE ON message_documents
+                BEGIN SELECT RAISE(FAIL, 'private storage diagnostic'); END
+                """)
         lookup = client.app.state.document_lookup
-        requested = [ids[1], ids[0], ids[1]]
-        records = run(lookup.resolve(requested))
-        assert [record.document_id for record in records] == requested
-        assert [record.content for record in records] == [
-            "Other",
-            PAYLOAD["content"],
-            "Other",
-        ]
-        assert all(
-            record.document_name == PAYLOAD["document_name"] for record in records
+        response = client.delete("/api/v1/chats/chat", headers=AUTH)
+        assert (response.status_code, response.content) == (
+            503,
+            b'{"detail":"History service unavailable"}',
         )
-        assert run(lookup.search([ids[1]], "STRASSE")) == []
-        assert run(lookup.search(requested, "STRASSE %_")) == [records[1]]
-        assert run(lookup.search([], "Other")) == []
-        with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
-            run(lookup.resolve([ids[0], "' OR 1=1 --"]))
+        # The rolled-back deletion restores chat, message, and document text.
+        assert run(lookup.resolve([document_id]))[0].content == "rollback body"
         response = client.get("/api/v1/chats/chat/messages", headers=AUTH)
+        assert (response.status_code, response.json()) == (
+            200,
+            [message.model_dump(mode="json")],
+        )
+        # Normal last-reference deletion after the trigger is gone is covered by
+        # the first test; a follow-up write here would race the aborted
+        # statement's lock release, which no product code path ever needs.
+
+
+def test_deleting_a_legacy_chat_keeps_its_unstored_attachment_snapshot_rule(path):
+    path.parent.mkdir(mode=0o700)
+    path.touch(mode=0o600)
+    message = HistoryMessage(
+        message_id="first",
+        role="user",
+        content="legacy",
+        created_at="2026-11-10T09:00:00Z",
+        documents=[{"document_id": "legacy-id", "document_name": "original"}],
+    )
+    with closing(sqlite3.connect(path)) as connection, connection:
+        for statement in SCHEMA_V1:
+            connection.execute(statement)
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        connection.execute("PRAGMA user_version = 1")
+        create_chat(connection, "legacy", message)
+    with client_for(path) as client:
+        response = client.delete("/api/v1/chats/legacy", headers=AUTH)
+        assert (response.status_code, response.content) == (204, b"")
+        # Legacy references without stored text are neither converted nor restored.
+        with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
+            run(client.app.state.document_lookup.resolve(["legacy-id"]))
+        response = client.get("/api/v1/chats/legacy/messages", headers=AUTH)
         assert (response.status_code, response.content) == (
             404,
             b'{"detail":"Chat not found"}',
         )
+        assert client.get("/api/v1/chats", headers=AUTH).json() == []
 
 
 def test_duplicate_document_id_preserves_original_record(path):
