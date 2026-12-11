@@ -1,4 +1,4 @@
-import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 import type {
   ApiResult,
   ChatChunkEvent,
@@ -31,19 +31,19 @@ function isTrustedSender(event: IpcMainInvokeEvent): boolean {
   return url !== undefined && url.startsWith('file://');
 }
 
-function handle<C extends IpcChannel>(
-  channel: C,
-  parse: (input: unknown) => Request<C> | null,
-  run: (request: Request<C>, event: IpcMainInvokeEvent) => Promise<Response<C>>,
-): void {
-  ipcMain.handle(channel, async (event, input: unknown) => {
-    if (!isTrustedSender(event)) throw new Error(`Rejected IPC call on ${channel}`);
-    const request = parse(input);
-    return request === null ? INVALID_REQUEST : run(request, event);
-  });
-}
+export function registerIpcHandlers(backend: BackendClient, ipcMain: Pick<IpcMain, 'handle'>): void {
+  function handle<C extends IpcChannel>(
+    channel: C,
+    parse: (input: unknown) => Request<C> | null,
+    run: (request: Request<C>, event: IpcMainInvokeEvent) => Promise<Response<C>>,
+  ): void {
+    ipcMain.handle(channel, async (event, input: unknown) => {
+      if (!isTrustedSender(event)) throw new Error(`Rejected IPC call on ${channel}`);
+      const request = parse(input);
+      return request === null ? INVALID_REQUEST : run(request, event);
+    });
+  }
 
-export function registerIpcHandlers(backend: BackendClient): void {
   handle('backend:health', noPayload, () => backend.health());
   handle('chat:stream', parseChatStreamRequest, ({ streamId, chat }, event) =>
     backend.streamMessage(chat, (delta) => {

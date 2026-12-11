@@ -1,4 +1,6 @@
 import asyncio
+import sys
+import types
 
 import pytest
 
@@ -133,3 +135,32 @@ def test_a_failing_encode_is_reported_as_unavailable():
 
     with pytest.raises(EmbeddingUnavailable):
         asyncio.run(embedder.embed_documents(["govde"]))
+
+
+def test_an_already_loaded_model_is_reused_by_later_calls():
+    embedder = StubEmbedder()
+
+    asyncio.run(embedder.embed_documents(["bir"]))
+    asyncio.run(embedder.embed_documents(["iki"]))
+
+    assert embedder.loads == 1
+
+
+def test_the_default_loader_builds_a_sentence_transformer(monkeypatch):
+    created = []
+
+    class FakeSentenceTransformer(FakeModel):
+        def __init__(self, name):
+            super().__init__(dimensions=7)
+            created.append(name)
+
+    module = types.ModuleType("sentence_transformers")
+    module.SentenceTransformer = FakeSentenceTransformer
+    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
+    embedder = Qwen3Embedder(model_name="model-x")
+
+    vectors = asyncio.run(embedder.embed_documents(["govde"]))
+
+    assert created == ["model-x"]
+    assert embedder.dimensions == 7
+    assert vectors == [[1.0, 0.0, 0.0, 0.0]]

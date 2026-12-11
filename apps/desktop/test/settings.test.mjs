@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { modelForProvider } from '../src/renderer/features/settings/providers.ts';
 import { loadThemePreference, resolveTheme, saveThemePreference } from '../src/renderer/features/settings/theme.ts';
 
@@ -23,4 +23,8 @@ test('resolves the system preference to a concrete theme', () => {
   assert.equal(resolveTheme('system', true), 'dark');
   assert.equal(resolveTheme('system', false), 'light');
   assert.equal(resolveTheme('light', true), 'light');
+});
+
+test('rejects unknown providers instead of guessing a model', () => {
+  assert.throws(() => modelForProvider('gemini', ''), /Unknown provider: gemini/);
 });

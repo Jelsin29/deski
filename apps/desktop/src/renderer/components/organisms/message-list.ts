@@ -39,8 +39,11 @@ export function createMessageList(): MessageListView {
     const messages = chat?.messages ?? [];
     const isEmpty = messages.length === 0 && streamingText === null;
 
-    streaming = streamingText === null ? null : streamingMessage();
-    streaming?.setText(streamingText ?? '');
+    streaming = null;
+    if (streamingText !== null) {
+      streaming = streamingMessage();
+      streaming.setText(streamingText);
+    }
 
     element.classList.toggle('is-empty', isEmpty);
     content.replaceChildren(

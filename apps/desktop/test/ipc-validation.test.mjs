@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import {
   LIMITS,
+  parseChatId,
   parseChatRequest,
   parseChatStreamRequest,
   parseDocumentRequest,
@@ -54,4 +55,27 @@ test('validates token updates by provider and key', () => {
   assert.deepEqual(parseTokenUpdate({ provider: 'openai', apiKey: 'k' }), { provider: 'openai', apiKey: 'k' });
   assert.equal(parseTokenUpdate({ provider: 'gemini', apiKey: 'k' }), null);
   assert.equal(parseTokenUpdate({ provider: 'openai', apiKey: ' ' }), null);
+});
+
+test('rejects non-record payloads, including arrays and null', () => {
+  for (const input of [null, [], 'text', 7, undefined]) {
+    assert.equal(parseDocumentRequest(input), null);
+    assert.equal(parseSettingsPatch(input), null);
+    assert.equal(parseTokenUpdate(input), null);
+  }
+});
+
+test('rejects documents with a blank, oversized or missing name or content', () => {
+  assert.equal(parseDocumentRequest({ content: 'metin' }), null);
+  assert.equal(parseDocumentRequest({ document_name: 'x'.repeat(LIMITS.documentName + 1), content: 'metin' }), null);
+  assert.equal(parseDocumentRequest({ document_name: 'a.txt' }), null);
+  assert.equal(parseDocumentRequest({ document_name: 'a.txt', content: ' ' }), null);
+  assert.equal(parseDocumentRequest({ document_name: 'a.txt', content: 'x'.repeat(LIMITS.documentContent + 1) }), null);
+});
+
+test('parses chat ids within bounds only', () => {
+  assert.equal(parseChatId('c1'), 'c1');
+  assert.equal(parseChatId(' '), null);
+  assert.equal(parseChatId(5), null);
+  assert.equal(parseChatId('x'.repeat(LIMITS.id + 1)), null);
 });

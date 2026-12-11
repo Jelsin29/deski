@@ -41,7 +41,8 @@ const TITLE_MAX_LENGTH = 48;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function deriveTitle(text: string): string {
-  const firstLine = text.trim().split('\n')[0] ?? '';
+  // split always yields at least one element.
+  const firstLine = text.trim().split('\n')[0]!;
   const singleSpaced = firstLine.replace(/\s+/g, ' ').trim();
   return singleSpaced.length > TITLE_MAX_LENGTH
     ? `${singleSpaced.slice(0, TITLE_MAX_LENGTH - 1).trimEnd()}…`
@@ -119,12 +120,12 @@ function recencyOf(updatedAt: string, startOfToday: number): RecencyGroup {
 export function groupByRecency(chats: readonly Chat[], now: Date): ChatGroup[] {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const order: RecencyGroup[] = ['today', 'yesterday', 'previous7Days', 'older'];
-  const groups = new Map<RecencyGroup, Chat[]>(order.map((group) => [group, []]));
+  const groups: Record<RecencyGroup, Chat[]> = { today: [], yesterday: [], previous7Days: [], older: [] };
 
   for (const chat of sortByRecent(chats)) {
-    groups.get(recencyOf(chat.updatedAt, startOfToday))?.push(chat);
+    groups[recencyOf(chat.updatedAt, startOfToday)].push(chat);
   }
   return order
-    .map((group) => ({ group, chats: groups.get(group) ?? [] }))
+    .map((group) => ({ group, chats: groups[group] }))
     .filter(({ chats: grouped }) => grouped.length > 0);
 }

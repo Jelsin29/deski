@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import {
   appendMessage,
   createChat,
@@ -62,4 +62,38 @@ test('groups chats by recency, newest first, without empty groups', () => {
     ['yesterday', ['yesterday']],
     ['older', ['older']],
   ]);
+});
+
+test('puts chats from the last week in their own group between yesterday and older', () => {
+  const now = new Date(2026, 10, 10, 15, 0);
+  const chats = [
+    chatAt('older', new Date(2026, 10, 2, 10, 0).toISOString()),
+    chatAt('last-week', new Date(2026, 10, 5, 10, 0).toISOString()),
+    chatAt('yesterday', new Date(2026, 10, 9, 10, 0).toISOString()),
+  ];
+
+  const groups = groupByRecency(chats, now).map(({ group, chats: grouped }) => [group, grouped.map(({ id }) => id)]);
+
+  assert.deepEqual(groups, [
+    ['yesterday', ['yesterday']],
+    ['previous7Days', ['last-week']],
+    ['older', ['older']],
+  ]);
+});
+
+test('has no groups without chats', () => {
+  assert.deepEqual(groupByRecency([], new Date(2026, 10, 10)), []);
+});
+
+test('derives an empty title from blank text', () => {
+  assert.equal(deriveTitle('  \n '), '');
+});
+
+test('keeps a local chat timestamp that is newer than the backend summary', () => {
+  const local = withRemoteId(chatAt('local', '2026-11-12T10:00:00Z'), 'remote');
+  const [merged] = mergeRemoteChats([local], [
+    { chat_id: 'remote', title: 'Stale', updated_at: '2026-11-10T10:00:00Z' },
+  ]);
+  assert.equal(merged.title, 'Stale');
+  assert.equal(merged.updatedAt, local.updatedAt);
 });

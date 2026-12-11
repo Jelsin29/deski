@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { createBackendClient, toApiError } from '../src/main/backend-client.ts';
 
 function fakeFetch(status, body) {
@@ -156,4 +156,110 @@ test('reports network failures as offline', async () => {
 test('classifies error statuses and ignores non-string validation details', () => {
   assert.deepEqual(toApiError(422, { detail: [{ msg: 'bad' }] }), { kind: 'invalid', status: 422, detail: null });
   assert.deepEqual(toApiError(500, null), { kind: 'failed', status: 500, detail: null });
+});
+
+const FAILED = { ok: false, error: { kind: 'failed', status: null, detail: null } };
+const OFFLINE = { ok: false, error: { kind: 'offline', status: null, detail: null } };
+const sseResponse = (body) => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+const stream = (fetchImpl) => createBackendClient('http://backend.test', fetchImpl).streamMessage({ message: 'Selam' }, () => {});
+
+test('reports an unreachable streaming endpoint as offline', async () => {
+  const result = await stream(async () => {
+    throw new TypeError('fetch failed');
+  });
+
+  assert.deepEqual(result, OFFLINE);
+});
+
+test('treats a successful response that is not an event stream as a failure', async () => {
+  assert.deepEqual(await stream(async () => Response.json({ chat_id: 'c1' })), FAILED);
+  assert.deepEqual(await stream(async () => new Response(null, { headers: { 'Content-Type': 'text/event-stream' } })), FAILED);
+  assert.deepEqual(await stream(async () => new Response('x', { status: 200, headers: {} })), FAILED);
+});
+
+test('falls back to an empty detail when a streaming error body is not JSON', async () => {
+  const result = await stream(async () => new Response('boom', { status: 500 }));
+
+  assert.deepEqual(result, { ok: false, error: { kind: 'failed', status: 500, detail: null } });
+});
+
+for (const [name, body] of [
+  ['a frame without an event line', 'data: {"chat_id":"c1"}\n\n'],
+  ['a frame without a data line', 'event: start\n\n'],
+  ['data that is not JSON', 'event: start\ndata: {oops\n\n'],
+  ['data that is not an object', 'event: start\ndata: 5\n\n'],
+  ['null data', 'event: start\ndata: null\n\n'],
+  ['an unknown event', 'event: ping\ndata: {}\n\n'],
+  ['a start without a chat id', 'event: start\ndata: {}\n\n'],
+  ['a start with a non-string chat id', 'event: start\ndata: {"chat_id":1}\n\n'],
+  ['a second start', 'event: start\ndata: {"chat_id":"c1"}\n\nevent: start\ndata: {"chat_id":"c2"}\n\n'],
+  ['a delta before start', 'event: delta\ndata: {"text":"x"}\n\n'],
+  ['a delta without text', 'event: start\ndata: {"chat_id":"c1"}\n\nevent: delta\ndata: {}\n\n'],
+  ['a done before start', 'event: done\ndata: {"message_id":"m1"}\n\n'],
+  ['a done without a message id', 'event: start\ndata: {"chat_id":"c1"}\n\nevent: done\ndata: {}\n\n'],
+  ['an error without a string detail', 'event: error\ndata: {"detail":5}\n\n'],
+]) {
+  test(`rejects a malformed stream: ${name}`, async () => {
+    assert.deepEqual(await stream(async () => sseResponse(body)), FAILED);
+  });
+}
+
+test('reports a stream that breaks while reading as offline', async () => {
+  const broken = new ReadableStream({
+    pull() {
+      throw new Error('connection reset');
+    },
+  });
+
+  assert.deepEqual(await stream(async () => sseResponse(broken)), OFFLINE);
+});
+
+test('returns the reply even when cancelling the finished stream fails', async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: start\ndata: {"chat_id":"c1"}\n\nevent: done\ndata: {"message_id":"m1"}\n\n'));
+    },
+    cancel() {
+      throw new Error('cancel refused');
+    },
+  });
+
+  assert.deepEqual(await stream(async () => sseResponse(body)), {
+    ok: true,
+    data: { chat_id: 'c1', message_id: 'm1', message: '' },
+  });
+});
+
+test('uploads documents with POST and patches settings with PATCH', async () => {
+  const { calls, fetchImpl } = fakeFetch(200, { ok: true });
+  const client = createBackendClient('http://backend.test', fetchImpl);
+
+  await client.uploadDocument({ name: 'a.txt', content: 'hi' });
+  await client.updateSettings({ model: 'x' });
+
+  assert.equal(calls[0].url, 'http://backend.test/api/v1/documents');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, JSON.stringify({ name: 'a.txt', content: 'hi' }));
+  assert.equal(calls[1].url, 'http://backend.test/api/v1/settings');
+  assert.equal(calls[1].init.method, 'PATCH');
+  assert.equal(calls[1].init.body, JSON.stringify({ model: 'x' }));
+});
+
+test('reads settings with GET', async () => {
+  const { calls, fetchImpl } = fakeFetch(200, { model: 'x' });
+  const result = await createBackendClient('http://backend.test', fetchImpl).getSettings();
+
+  assert.deepEqual(result, { ok: true, data: { model: 'x' } });
+  assert.equal(calls[0].url, 'http://backend.test/api/v1/settings');
+  assert.equal(calls[0].init.method, 'GET');
+});
+
+test('treats a non-JSON success body as an empty payload and keeps the error status', async () => {
+  const html = async () => new Response('<html>', { status: 200 });
+  assert.deepEqual(await createBackendClient('http://backend.test', html).health(), { ok: true, data: null });
+
+  const bad = async () => new Response('oops', { status: 500 });
+  const failed = await createBackendClient('http://backend.test', bad).health();
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error.status, 500);
 });

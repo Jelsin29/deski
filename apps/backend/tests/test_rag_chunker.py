@@ -47,3 +47,17 @@ def test_recursive_chunker_rejects_impossible_windows(chunk_size, chunk_overlap)
     # whether or not the optional retrieval extras are installed.
     with pytest.raises(ValueError):
         RecursiveTextChunker(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+
+def test_recursive_chunker_splits_long_text_into_ordered_bounded_chunks():
+    text = "\n\n".join(f"paragraf {n} " + "kelime " * 10 for n in range(6))
+    document = load_document("d_9", "uzun.md", text)
+
+    chunks = RecursiveTextChunker(chunk_size=80, chunk_overlap=10).split(document)
+
+    assert len(chunks) > 1
+    assert [chunk.position for chunk in chunks] == list(range(len(chunks)))
+    assert all(len(chunk.text) <= 80 for chunk in chunks)
+    assert {chunk.document_id for chunk in chunks} == {"d_9"}
+    assert "paragraf 0" in chunks[0].text
+    assert "paragraf 5" in " ".join(chunk.text for chunk in chunks)
