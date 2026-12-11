@@ -270,11 +270,11 @@ const enc = new TextEncoder();
 const SSE = { headers: { 'Content-Type': 'text/event-stream' } };
 const TIMEOUT_FAILURE = { ok: false, error: { kind: 'failed', status: null, detail: 'stream-idle-timeout' } };
 
-// Sends the start frame and then goes silent until its fetch signal aborts,
+// Sends `first` (if any) and then goes silent until its fetch signal aborts,
 // the way a real fetch breaks the response body when a deadline fires.
-const stallingBody = (signal) => new ReadableStream({
+const stallingBody = (signal, first) => new ReadableStream({
   start(controller) {
-    controller.enqueue(enc.encode('event: start\ndata: {"chat_id":"c1"}\n\n'));
+    if (first) controller.enqueue(enc.encode(first));
   },
   pull() {
     return new Promise((_resolve, reject) => {
@@ -325,7 +325,8 @@ test('keeps a stream alive while it keeps producing deltas beyond the legacy dea
 test('cuts a stream that stops sending data and reports it as a timeout', async () => {
   vi.useFakeTimers();
   try {
-    const promise = stream(async (_url, init) => new Response(stallingBody(init.signal), SSE));
+    const promise = stream((_url, init) =>
+      new Response(stallingBody(init.signal, 'event: start\ndata: {"chat_id":"c1"}\n\n'), SSE));
     await vi.advanceTimersByTimeAsync(120_000);
     assert.deepEqual(await promise, TIMEOUT_FAILURE);
   } finally {
@@ -346,6 +347,62 @@ test('cuts a stream whose connection never opens and reports it as a timeout', a
   }
 });
 
+// 2xx headers alone must not grant a second full wait: the deadline armed
+// before the fetch keeps running until the first body byte, and only real
+// progress after that restarts it.
+test('cuts delayed headers plus a stalled body at one deadline from the request start', async () => {
+  vi.useFakeTimers();
+  try {
+    const outcome = { settled: false };
+    const promise = stream((_url, init) => new Promise((resolve, reject) => {
+      const reveal = setTimeout(() => resolve(new Response(stallingBody(init.signal), SSE)), 119_999);
+      init.signal.addEventListener('abort', () => {
+        clearTimeout(reveal);
+        reject(new Error('This operation was aborted'));
+      }, { once: true });
+    })).then(
+      (value) => { outcome.settled = true; return value; },
+      (error) => { outcome.settled = true; throw error; },
+    );
+
+    await vi.advanceTimersByTimeAsync(119_999);
+    assert.equal(outcome.settled, false, 'headers alone must not restart the deadline');
+
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(outcome.settled, true, 'one deadline must cover delayed headers and the silent body');
+    assert.deepEqual(await promise, TIMEOUT_FAILURE);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('keeps the same deadline over delayed headers and the first byte, then restarts on progress', async () => {
+  vi.useFakeTimers();
+  try {
+    const promise = stream(async (_url, init) => {
+      await vi.advanceTimersByTimeAsync(60_000); // slow headers, still inside the window
+      return new Response(new ReadableStream({
+        async start(controller) {
+          await vi.advanceTimersByTimeAsync(59_000); // first byte just before the deadline
+          if (init.signal.aborted) {
+            controller.error(new Error('This operation was aborted'));
+            return;
+          }
+          controller.enqueue(enc.encode('event: start\ndata: {"chat_id":"c1"}\n\n'));
+          await vi.advanceTimersByTimeAsync(60_000); // silence longer than the window after progress
+          controller.enqueue(enc.encode('event: delta\ndata: {"text":"merhaba"}\n\n'));
+          controller.enqueue(enc.encode('event: done\ndata: {"message_id":"m1"}\n\n'));
+          controller.close();
+        },
+      }), SSE);
+    });
+
+    assert.deepEqual(await promise, { ok: true, data: { chat_id: 'c1', message_id: 'm1', message: 'merhaba' } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // The old whole-call deadline also bounded the error-body read after the
 // headers arrived. A backend that sends a non-2xx status but withholds the
 // body must still be cut, keeping the classification by status.
@@ -356,8 +413,19 @@ test('cuts a stalled HTTP error response body and keeps the status classificatio
       [503, { ok: false, error: { kind: 'unavailable', status: 503, detail: null } }],
       [500, { ok: false, error: { kind: 'failed', status: 500, detail: null } }],
     ]) {
-      const promise = stream((_url, init) => new Response(stallingBody(init.signal), { status }));
-      await vi.advanceTimersByTimeAsync(120_000);
+      const outcome = { settled: false };
+      const promise = stream((_url, init) =>
+        new Response(stallingBody(init.signal), { status })).then(
+        (value) => { outcome.settled = true; return value; },
+        (error) => { outcome.settled = true; throw error; },
+      );
+
+      // A real stall: the body never produces bytes, so nothing but the
+      // deadline armed before the fetch can end the wait.
+      await vi.advanceTimersByTimeAsync(119_999);
+      assert.equal(outcome.settled, false, `status ${status}: the error body must stay pending under the deadline`);
+
+      await vi.advanceTimersByTimeAsync(1);
       assert.deepEqual(await promise, expected, `status ${status}`);
     }
   } finally {

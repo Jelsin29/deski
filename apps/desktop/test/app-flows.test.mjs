@@ -353,6 +353,77 @@ test('a focus-triggered reload does not merge while a reply is streaming', async
   assert.deepEqual(titles(window), ['Sohbet a']);
 });
 
+test('a focus retry while a chat list read is outstanding does not start a second read', async () => {
+  let attempts = 0;
+  let release;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: () => {
+      attempts += 1;
+      return new Promise((resolve) => { release = resolve; });
+    },
+  }, { storage: storedChats(chat('a')) });
+  await flush();
+  assert.equal(attempts, 1);
+
+  window.dispatchEvent(new window.Event('focus'));
+  await flush();
+  assert.equal(attempts, 1, 'focus must coalesce with the outstanding read');
+
+  release({ ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] });
+  await flush();
+  assert.equal(attempts, 1);
+  assert.deepEqual(titles(window), ['Sunucudan', 'Sohbet a']);
+});
+
+test('a sync that completed while a reply was streaming resumes once the turn settles', async () => {
+  let attempts = 0;
+  let release;
+  let finish;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: () => {
+      attempts += 1;
+      return attempts === 1
+        ? new Promise((resolve) => { release = resolve; })
+        : { ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] };
+    },
+    streamMessage: () => new Promise((resolve) => { finish = resolve; }),
+  }, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  await send(window, 'Selam');
+  assert.equal(attempts, 1);
+
+  release({ ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] });
+  await flush();
+  // Applying the list while the reply streams could duplicate its chat, so
+  // the completed sync must stay discarded until the turn settles.
+  assert.equal(attempts, 1);
+  assert.deepEqual(titles(window), ['Sohbet a']);
+
+  finish({ ok: true, data: { chat_id: 'remote-a', message_id: 'm1', message: 'Yanıt' } });
+  await flush();
+  assert.equal(attempts, 2, 'the initial sync must resume after the turn settles');
+  assert.deepEqual(titles(window), ['Sohbet a', 'Sunucudan']);
+});
+
+test('a settled live-mode turn does not restart a sync that already succeeded', async () => {
+  let attempts = 0;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: () => {
+      attempts += 1;
+      return { ok: true, data: [] };
+    },
+  }, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+  await flush();
+  assert.equal(attempts, 1);
+
+  await send(window, 'Selam');
+  assert.equal(attempts, 1, 'a settled turn must not restart a completed sync');
+});
+
 test('a chat deleted this session is not reintroduced by a later focus sync', async () => {
   let attempts = 0;
   const { window } = mountApp({

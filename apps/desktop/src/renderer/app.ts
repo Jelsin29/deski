@@ -37,6 +37,9 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   // True once backend chat summaries were loaded successfully; the focus
   // retries below stop after that.
   let remoteSynced = false;
+  // True while one chat-list read is outstanding: the focus retry coalesces
+  // with it instead of starting a concurrent read.
+  let remoteSyncInFlight = false;
   // Remote chats deleted in this session: a stale later sync must not
   // reintroduce them.
   const deletedRemoteIds = new Set<string>();
@@ -120,15 +123,21 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   }
 
   async function loadRemoteChats(): Promise<void> {
-    const result = await api.listChats();
-    // A stale list merged while a reply is streaming could duplicate the
-    // in-flight chat: the backend assigns its remote id during the stream.
-    if (!result.ok || pendingChatId !== null) return;
-    remoteSynced = true;
-    const summaries = result.data.filter(({ chat_id }) => !deletedRemoteIds.has(chat_id));
-    chats = mergeRemoteChats(chats, summaries);
-    chatStore.save(chats);
-    render();
+    if (remoteSyncInFlight) return;
+    remoteSyncInFlight = true;
+    try {
+      const result = await api.listChats();
+      // A stale list merged while a reply is streaming could duplicate the
+      // in-flight chat: the backend assigns its remote id during the stream.
+      if (!result.ok || pendingChatId !== null) return;
+      remoteSynced = true;
+      const summaries = result.data.filter(({ chat_id }) => !deletedRemoteIds.has(chat_id));
+      chats = mergeRemoteChats(chats, summaries);
+      chatStore.save(chats);
+      render();
+    } finally {
+      remoteSyncInFlight = false;
+    }
   }
 
   async function loadRemoteMessages(chat: Chat, remoteId: string): Promise<void> {
@@ -211,5 +220,8 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
       saveChat(result.ok ? withRemoteId(answered, result.data.chat_id) : answered);
     }
     render();
+    // A sync that completed while this turn was in flight was discarded;
+    // resume the initial load once the turn settles.
+    if (api.backendMode === 'live' && !remoteSynced) void loadRemoteChats();
   }
 }
