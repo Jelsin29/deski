@@ -4,11 +4,24 @@ import json
 import httpx
 import pytest
 
-from app.llm.common import _sse_lines
-from app.llm.openai import OpenAIChatAdapter, ProviderError
+from app.llm import common
+from app.llm.common import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+    _sse_lines,
+)
+from app.llm.openai import OpenAIChatAdapter
 
 MESSAGES = [{"role": "user", "content": "Hello"}]
 CALL = {"model": "fixture-model", "messages": MESSAGES, "credential": "fixture-key"}
+
+
+def test_error_categories_are_provider_error_subclasses():
+    for category in (ProviderAuthError, ProviderRateLimitError, ProviderTimeoutError):
+        assert issubclass(category, ProviderError)
+        assert category().args == ("Provider request failed",)
 
 
 def test_completion_posts_explicit_call_data():
@@ -43,6 +56,118 @@ def test_completion_posts_explicit_call_data():
 def test_rejects_unsafe_operator_endpoint(url):
     with pytest.raises(ValueError, match="^Invalid provider endpoint$"):
         OpenAIChatAdapter(endpoint=url)
+
+
+def test_client_uses_intentional_finite_transport_timeouts(monkeypatch):
+    seen = {}
+    original = httpx.AsyncClient.__init__
+
+    def remember(self, *args, **kwargs):
+        seen.update(kwargs)
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", remember)
+
+    def respond(_):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi"}}]})
+
+    adapter = OpenAIChatAdapter(transport=httpx.MockTransport(respond))
+
+    assert asyncio.run(adapter.complete(**CALL)) == "Hi"
+    timeouts = seen["timeout"]
+    assert (timeouts.connect, timeouts.read, timeouts.write, timeouts.pool) == (
+        10.0,
+        60.0,
+        30.0,
+        10.0,
+    )
+
+
+def test_completion_fails_safely_at_operation_budget(monkeypatch):
+    monkeypatch.setattr(common, "OPERATION_BUDGET_SECONDS", 0.05, raising=False)
+
+    async def respond(_):
+        await asyncio.sleep(0.1)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi"}}]})
+
+    adapter = OpenAIChatAdapter(transport=httpx.MockTransport(respond))
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(adapter.complete(**CALL))
+
+    assert error.value.__context__ is None
+
+
+@pytest.mark.parametrize(
+    ("upstream", "category"),
+    [
+        (lambda _: httpx.Response(401, text="secret"), ProviderAuthError),
+        (lambda _: httpx.Response(403, text="secret"), ProviderAuthError),
+        (lambda _: httpx.Response(429, text="secret"), ProviderRateLimitError),
+        (
+            lambda _: (_ for _ in ()).throw(httpx.ConnectTimeout("secret")),
+            ProviderTimeoutError,
+        ),
+        (
+            lambda _: (_ for _ in ()).throw(httpx.ReadTimeout("secret")),
+            ProviderTimeoutError,
+        ),
+        (lambda _: httpx.Response(500, text="secret"), ProviderError),
+        (lambda _: httpx.Response(502, text="secret"), ProviderError),
+    ],
+)
+def test_completion_maps_failures_to_bounded_categories(upstream, category):
+    adapter = OpenAIChatAdapter(transport=httpx.MockTransport(upstream))
+
+    with pytest.raises(category, match="^Provider request failed$") as error:
+        asyncio.run(adapter.complete(**CALL))
+
+    assert error.value.__context__ is None
+    assert "secret" not in str(error.value)
+
+
+def test_stream_maps_upstream_status_to_bounded_category():
+    def respond(_):
+        return httpx.Response(429, text="secret", headers={"Location": "x"})
+
+    adapter = OpenAIChatAdapter(transport=httpx.MockTransport(respond))
+
+    async def collect():
+        async with adapter.stream(**CALL) as deltas:
+            return [text async for text in deltas]
+
+    with pytest.raises(ProviderRateLimitError, match="^Provider request failed$"):
+        asyncio.run(collect())
+
+
+def test_stream_stall_maps_to_timeout_category(monkeypatch):
+    monkeypatch.setattr(common, "READ_TIMEOUT_SECONDS", 0.05, raising=False)
+    body = FixtureStream([DELTA], wait=True)
+
+    async def collect():
+        async with streaming_adapter(body).stream(**CALL) as deltas:
+            return [text async for text in deltas]
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(asyncio.wait_for(collect(), 1))
+
+    assert error.value.__context__ is None
+    assert body.closed
+
+
+def test_stream_fails_safely_at_operation_budget(monkeypatch):
+    monkeypatch.setattr(common, "OPERATION_BUDGET_SECONDS", 0, raising=False)
+    body = FixtureStream([DELTA], wait=True)
+
+    async def collect():
+        async with streaming_adapter(body).stream(**CALL) as deltas:
+            return [text async for text in deltas]
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(asyncio.wait_for(collect(), 1))
+
+    assert error.value.__context__ is None
+    assert body.closed
 
 
 @pytest.mark.parametrize("result", [302, 429, 200, None])

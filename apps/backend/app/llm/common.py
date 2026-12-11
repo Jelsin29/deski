@@ -1,5 +1,6 @@
 """Shared transport and SSE handling for outbound chat adapters."""
 
+import asyncio
 import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import (
@@ -8,9 +9,24 @@ from contextlib import (
     aclosing,
     asynccontextmanager,
 )
+from time import monotonic
 from urllib.parse import urlsplit
 
 import httpx
+
+# Intentional budgets for interactive chat: httpx's defaults (5s per read)
+# expire legitimate completions, so every outbound call gets a finite connect,
+# per-read inactivity and overall operation budget. Failures stay generic and
+# requests are never retried automatically (a retry would re-spend provider
+# credit on an operation the caller may not want repeated).
+CONNECT_TIMEOUT_SECONDS = 10.0
+READ_TIMEOUT_SECONDS = 60.0
+WRITE_TIMEOUT_SECONDS = 30.0
+POOL_TIMEOUT_SECONDS = 10.0
+OPERATION_BUDGET_SECONDS = 300.0
+
+# Bounded failure categories: fixed details without upstream bodies or
+# credentials. Everything outside these categories stays generic.
 
 
 class ProviderError(RuntimeError):
@@ -18,6 +34,90 @@ class ProviderError(RuntimeError):
 
     def __init__(self) -> None:
         super().__init__("Provider request failed")
+
+
+class ProviderAuthError(ProviderError):
+    """The provider rejected the credential (upstream 401 or 403)."""
+
+
+class ProviderRateLimitError(ProviderError):
+    """The provider rate-limited the request (upstream 429)."""
+
+
+class ProviderTimeoutError(ProviderError):
+    """The provider did not respond within the intentional budgets."""
+
+
+def classify_status(status_code: int) -> ProviderError:
+    """Map an upstream HTTP status to its bounded failure category."""
+
+    if status_code in (401, 403):
+        return ProviderAuthError()
+    if status_code == 429:
+        return ProviderRateLimitError()
+    return ProviderError()
+
+
+def classify_exception(error: BaseException) -> ProviderError:
+    """Map a transport exception to its bounded failure category."""
+
+    if isinstance(error, httpx.TimeoutException):
+        return ProviderTimeoutError()
+    return ProviderError()
+
+
+def transport_timeouts() -> httpx.Timeout:
+    """Explicit connect, per-read inactivity, write and pool budgets."""
+
+    return httpx.Timeout(
+        connect=CONNECT_TIMEOUT_SECONDS,
+        read=READ_TIMEOUT_SECONDS,
+        write=WRITE_TIMEOUT_SECONDS,
+        pool=POOL_TIMEOUT_SECONDS,
+    )
+
+
+@asynccontextmanager
+async def operation_budget() -> AsyncIterator[None]:
+    """Bound a whole provider operation; expiry fails without provider detail."""
+
+    async with asyncio.timeout(OPERATION_BUDGET_SECONDS):
+        yield
+
+
+class BoundedDeltas:
+    """Enforce inactivity and overall budgets on a delta stream.
+
+    Deliberately transport-independent so the same bounded policy holds for any
+    transport, including test doubles that ignore httpx timeouts: a pause longer
+    than the read budget, or a stream longer than the operation budget, fails
+    safely as ProviderError instead of waiting forever.
+    """
+
+    def __init__(
+        self, stream: AsyncIterator[str], *, idle: float, budget: float
+    ) -> None:
+        self._stream = stream
+        self._idle = idle
+        self._budget = budget
+        self._deadline: float | None = None
+
+    def __aiter__(self) -> "BoundedDeltas":
+        return self
+
+    async def __anext__(self) -> str:
+        if self._deadline is None:
+            self._deadline = monotonic() + self._budget
+        remaining = self._deadline - monotonic()
+        if remaining <= 0:
+            raise ProviderError()
+        try:
+            async with asyncio.timeout(min(self._idle, remaining)):
+                return await self._stream.__anext__()
+        except TimeoutError:
+            # Raise outside the handler so the failure stays context-free.
+            pass
+        raise ProviderError()
 
 
 def endpoint(value: str) -> httpx.URL:
@@ -78,17 +178,23 @@ async def request_response(
     async with AsyncExitStack() as stack:
         client = await stack.enter_async_context(
             httpx.AsyncClient(
-                transport=transport, trust_env=False, follow_redirects=False
+                transport=transport,
+                trust_env=False,
+                follow_redirects=False,
+                timeout=transport_timeouts(),
             )
         )
         try:
             response = await stack.enter_async_context(
                 client.stream("POST", endpoint, headers=headers, json=body)
             )
-        except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
             response = None
-        if response is None or not response.is_success:
-            raise ProviderError()
+            failure = classify_exception(error)
+        if response is None:
+            raise failure
+        if not response.is_success:
+            raise classify_status(response.status_code)
         yield response
 
 
@@ -102,4 +208,8 @@ async def stream_response(
         if media_type.strip().lower() != "text/event-stream":
             raise ProviderError()
         async with aclosing(deltas(response)) as stream:
-            yield stream
+            yield BoundedDeltas(
+                stream,
+                idle=READ_TIMEOUT_SECONDS,
+                budget=OPERATION_BUDGET_SECONDS,
+            )

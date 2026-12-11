@@ -233,7 +233,7 @@ def test_chat_then_stream_persist_ordered_turns_and_send_only_selected_documents
 def test_chat_rejections_do_not_contact_provider_or_write(chat_client, path):
     client, calls, _ = chat_client
     assert (response := client.post(path, json={"message": "hello"})).status_code == 503
-    assert response.content == b'{"detail":"Chat service unavailable"}'
+    assert response.content == b'{"detail":"Provider credential not configured"}'
     configure(client)
     document = upload(client, "selected", "selected content")
     for headers, body, status, detail in [
@@ -265,7 +265,7 @@ def test_chat_rejections_do_not_contact_provider_or_write(chat_client, path):
     response = client.post(path, json={"message": "hello"})
     assert (response.status_code, response.content) == (
         503,
-        b'{"detail":"Chat service unavailable"}',
+        b'{"detail":"Provider credential not configured"}',
     )
     assert calls == []
     assert client.get("/api/v1/chats").json() == []
@@ -279,16 +279,19 @@ def test_upstream_rejection_is_safe_and_leaves_no_chat(chat_client, path):
     response = client.post(path, json={"message": "question"})
     assert (response.status_code, response.content) == (
         503,
-        b'{"detail":"Chat service unavailable"}',
+        b'{"detail":"Provider credential rejected"}',
     )
     assert len(calls) == 1
+    assert "private provider diagnostic" not in response.text
     assert client.get("/api/v1/chats").json() == []
 
 
-def test_oversized_completion_is_unavailable_and_does_not_save(chat_client):
+def test_completion_beyond_assistant_bound_is_unavailable_and_does_not_save(
+    chat_client,
+):
     client, calls, replies = chat_client
     configure(client)
-    replies.append(lambda: completion("x" * 10_001))
+    replies.append(lambda: completion("x" * 100_001))
 
     response = client.post("/api/v1/chat", json={"message": "question"})
 
@@ -297,6 +300,99 @@ def test_oversized_completion_is_unavailable_and_does_not_save(chat_client):
         b'{"detail":"Chat service unavailable"}',
     )
     assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []
+
+
+def test_completion_at_assistant_bound_is_persisted(chat_client):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(lambda: completion("x" * 100_000))
+
+    response = client.post("/api/v1/chat", json={"message": "question"})
+
+    assert response.status_code == 200
+    assert response.json()["message"] == "x" * 100_000
+    assert len(calls) == 1
+    chat_id = response.json()["chat_id"]
+    history = client.get(f"/api/v1/chats/{chat_id}/messages").json()
+    assert [item["content"] for item in history] == ["question", "x" * 100_000]
+
+
+@pytest.mark.parametrize("reply", ["", "   "])
+def test_blank_completion_fails_without_persisting(chat_client, reply):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(lambda: completion(reply))
+
+    response = client.post("/api/v1/chat", json={"message": "question"})
+
+    assert (response.status_code, response.content) == (
+        503,
+        b'{"detail":"Chat service unavailable"}',
+    )
+    assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []
+
+
+def test_empty_stream_reply_fails_without_persisting(chat_client):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(lambda: stream("data: [DONE]\n\n"))
+
+    response = client.post("/api/v1/chat/stream", json={"message": "question"})
+
+    assert response.status_code == 200
+    assert response.text.startswith("event: start\ndata: ")
+    assert response.text.endswith(
+        'event: error\ndata: {"detail":"Chat stream failed"}\n\n'
+    )
+    assert len(calls) == 1
+    assert client.get("/api/v1/chats").json() == []
+
+
+@pytest.mark.parametrize("path", ["/api/v1/chat", "/api/v1/chat/stream"])
+@pytest.mark.parametrize(
+    ("upstream", "detail"),
+    [
+        (
+            lambda: httpx.Response(401, text="private provider diagnostic"),
+            "Provider credential rejected",
+        ),
+        (
+            lambda: httpx.Response(403, text="private provider diagnostic"),
+            "Provider credential rejected",
+        ),
+        (
+            lambda: httpx.Response(429, text="private provider diagnostic"),
+            "Provider rate limited",
+        ),
+        (
+            lambda: httpx.Response(500, text="private provider diagnostic"),
+            "Chat service unavailable",
+        ),
+        (
+            lambda: (_ for _ in ()).throw(
+                httpx.ConnectTimeout("private provider diagnostic")
+            ),
+            "Provider timed out",
+        ),
+    ],
+)
+def test_provider_failure_categories_are_actionable_and_safe(
+    chat_client, path, upstream, detail
+):
+    client, calls, replies = chat_client
+    configure(client)
+    replies.append(upstream)
+
+    response = client.post(path, json={"message": "question"})
+
+    assert (response.status_code, response.content) == (
+        503,
+        json.dumps({"detail": detail}, separators=(",", ":")).encode(),
+    )
+    assert len(calls) == 1
+    assert "private provider diagnostic" not in response.text
     assert client.get("/api/v1/chats").json() == []
 
 
@@ -331,10 +427,10 @@ def test_stream_truncation_has_error_and_keeps_existing_history(chat_client):
     assert client.get("/api/v1/chats").json() == chats
 
 
-def test_stream_rejects_delta_over_total_limit_without_saving(chat_client):
+def test_stream_rejects_replies_beyond_assistant_bound_without_saving(chat_client):
     client, calls, replies = chat_client
     configure(client)
-    at_limit = "x" * 10_000
+    at_limit = "x" * 100_000
 
     def event(text):
         return "data: " + json.dumps({"choices": [{"delta": {"content": text}}]})

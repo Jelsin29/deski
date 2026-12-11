@@ -42,6 +42,22 @@ def test_openapi_contracts():
     ] == ("#/components/schemas/ErrorResponse")
     chat_response = schema["components"]["schemas"]["ChatResponse"]
     assert {"chat_id", "message_id", "message"} <= set(chat_response["required"])
+    reply = chat_response["properties"]["message"]
+    assert reply["maxLength"] == 100000
+    assert reply["minLength"] == 1
+    assert reply["pattern"] == r"\S"
+    history_content = schema["components"]["schemas"]["HistoryMessage"]["properties"][
+        "content"
+    ]
+    assert history_content["maxLength"] == 100000
+    assert history_content["minLength"] == 1
+    assert history_content["pattern"] == r"\S"
+    delta_text = schema["components"]["schemas"]["StreamDeltaData"]["properties"][
+        "text"
+    ]
+    assert delta_text["maxLength"] == 100000
+    # Empty SSE delta frames stay allowed on the wire.
+    assert "minLength" not in delta_text
     chat_summary = schema["components"]["schemas"]["ChatSummary"]
     assert {"chat_id", "title", "created_at", "updated_at"} <= set(
         chat_summary["required"]

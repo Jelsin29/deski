@@ -18,6 +18,15 @@ from pydantic import (
 NonblankMessage = Annotated[
     str, StringConstraints(min_length=1, max_length=10000, pattern=r"\S")
 ]
+# User input keeps the published 1–10,000 cap; assistant replies keep the same
+# nonblank validation at a larger ceiling so normal provider output is accepted
+# consistently across completion, streaming and history instead of failing
+# validation.
+MAX_ASSISTANT_CHARS = 100_000
+AssistantMessage = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=MAX_ASSISTANT_CHARS, pattern=r"\S"),
+]
 OpaqueId = Annotated[
     str, StringConstraints(min_length=1, max_length=128, pattern=r"\S")
 ]
@@ -45,7 +54,7 @@ class ChatRequest(RequestModel):
 class ChatResponse(BaseModel):
     chat_id: OpaqueId
     message_id: OpaqueId
-    message: NonblankMessage
+    message: AssistantMessage
 
 
 class StreamStartData(RequestModel):
@@ -53,7 +62,7 @@ class StreamStartData(RequestModel):
 
 
 class StreamDeltaData(RequestModel):
-    text: str = Field(strict=True, max_length=10000)
+    text: str = Field(strict=True, max_length=MAX_ASSISTANT_CHARS)
 
 
 class StreamDoneData(RequestModel):
@@ -116,7 +125,7 @@ class ChatSummary(HistoryTimestamp):
 class HistoryMessage(HistoryTimestamp):
     message_id: OpaqueId
     role: Literal["user", "assistant"]
-    content: NonblankMessage
+    content: AssistantMessage
     created_at: AwareDatetime
     documents: list[DocumentResponse]
 

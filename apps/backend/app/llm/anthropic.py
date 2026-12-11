@@ -9,6 +9,7 @@ import httpx
 from app.llm.common import (
     ProviderError,
     data_events,
+    operation_budget,
     request_response,
     stream_response,
 )
@@ -133,15 +134,23 @@ class AnthropicChatAdapter:
     async def complete(
         self, *, model: str, messages: Sequence[Mapping[str, str]], credential: str
     ) -> str:
-        async with self._response(
-            model=model, messages=messages, credential=credential, stream=False
-        ) as response:
-            try:
-                await response.aread()
-                return _extract_text_blocks(response.json())
-            except (httpx.HTTPError, ValueError, RecursionError):
-                pass
-            raise ProviderError()
+        try:
+            async with (
+                operation_budget(),
+                self._response(
+                    model=model, messages=messages, credential=credential, stream=False
+                ) as response,
+            ):
+                try:
+                    await response.aread()
+                    return _extract_text_blocks(response.json())
+                except (httpx.HTTPError, ValueError, RecursionError):
+                    pass
+                raise ProviderError()
+        except TimeoutError:
+            # Raise outside the handler so the failure stays context-free.
+            pass
+        raise ProviderError()
 
     @asynccontextmanager
     async def stream(

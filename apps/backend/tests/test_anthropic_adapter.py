@@ -4,8 +4,14 @@ import json
 import httpx
 import pytest
 
+from app.llm import common
 from app.llm.anthropic import AnthropicChatAdapter
-from app.llm.common import ProviderError
+from app.llm.common import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+)
 
 CALL = {
     "model": "claude-fixture",
@@ -99,6 +105,81 @@ def test_rejects_invalid_credentials_and_upstream_failures(failure):
         asyncio.run(adapter.complete(**{**CALL, "credential": credential}))
     assert error.value.__context__ is None
     assert len(requests) == (0 if failure == "invalid-key" else 1)
+
+
+class StalledStream(httpx.AsyncByteStream):
+    def __init__(self, tail):
+        self.tail = tail
+        self.closed = False
+
+    async def __aiter__(self):
+        yield self.tail
+        await asyncio.Future()
+
+    async def aclose(self):
+        self.closed = True
+
+
+def test_completion_fails_safely_at_operation_budget(monkeypatch):
+    monkeypatch.setattr(common, "OPERATION_BUDGET_SECONDS", 0.05, raising=False)
+
+    async def respond(_):
+        await asyncio.sleep(0.1)
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "Hi"}]})
+
+    adapter = AnthropicChatAdapter(transport=httpx.MockTransport(respond))
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(adapter.complete(**CALL))
+
+    assert error.value.__context__ is None
+
+
+def test_stream_fails_safely_when_reads_stall(monkeypatch):
+    monkeypatch.setattr(common, "READ_TIMEOUT_SECONDS", 0.05, raising=False)
+    body = StalledStream(
+        b'data: {"type":"content_block_delta",'
+        b'"delta":{"type":"text_delta","text":"Hi"}}\r\n\r\n'
+    )
+
+    def respond(_):
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=body
+        )
+
+    adapter = AnthropicChatAdapter(transport=httpx.MockTransport(respond))
+
+    async def collect():
+        async with adapter.stream(**CALL) as deltas:
+            return [text async for text in deltas]
+
+    with pytest.raises(ProviderError, match="^Provider request failed$") as error:
+        asyncio.run(asyncio.wait_for(collect(), 1))
+
+    assert error.value.__context__ is None
+    assert body.closed
+
+
+@pytest.mark.parametrize(
+    ("upstream", "category"),
+    [
+        (lambda _: httpx.Response(401, text="secret"), ProviderAuthError),
+        (lambda _: httpx.Response(429, text="secret"), ProviderRateLimitError),
+        (
+            lambda _: (_ for _ in ()).throw(httpx.ReadTimeout("secret")),
+            ProviderTimeoutError,
+        ),
+        (lambda _: httpx.Response(500, text="secret"), ProviderError),
+    ],
+)
+def test_completion_maps_failures_to_bounded_categories(upstream, category):
+    adapter = AnthropicChatAdapter(transport=httpx.MockTransport(upstream))
+
+    with pytest.raises(category, match="^Provider request failed$") as error:
+        asyncio.run(adapter.complete(**CALL))
+
+    assert error.value.__context__ is None
+    assert "secret" not in str(error.value)
 
 
 def run_complete(payload, call=CALL):

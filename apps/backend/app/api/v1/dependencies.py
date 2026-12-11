@@ -19,9 +19,14 @@ from app.api.v1.contracts import (
     TokenRequest,
     TokenResponse,
 )
-from app.llm.openai import ProviderError
+from app.llm.common import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+)
 from app.services import StorageUnavailable
-from app.services.chat import ChatUnavailable, LocalChat
+from app.services.chat import ChatUnavailable, CredentialUnavailable, LocalChat
 from app.services.credentials import ProviderCredentials, is_bearer_credential
 from app.services.documents import LocalDocuments, UnknownDocument
 from app.services.history import ChatNotFound
@@ -90,6 +95,15 @@ def chat_http_errors():
         raise HTTPException(404, "Chat not found") from None
     except UnknownDocument:
         raise HTTPException(422, "Unknown document ID") from None
+    except CredentialUnavailable:
+        # Missing credentials are safe and actionable; upstream failures are not.
+        raise HTTPException(503, "Provider credential not configured") from None
+    except ProviderAuthError:
+        raise HTTPException(503, "Provider credential rejected") from None
+    except ProviderRateLimitError:
+        raise HTTPException(503, "Provider rate limited") from None
+    except ProviderTimeoutError:
+        raise HTTPException(503, "Provider timed out") from None
     except (ChatUnavailable, ProviderError, StorageUnavailable):
         raise HTTPException(503, "Chat service unavailable") from None
 
