@@ -1,3 +1,4 @@
+import logging
 import os
 import sqlite3
 import stat
@@ -19,6 +20,20 @@ from app.main import create_app
 from app.services.history import ChatNotFound, HistoryRepository, LocalHistory
 
 PROFILE_TOKEN = "synthetic-profile-token-for-local-tests-only"
+STARTUP_DIAGNOSIS = (
+    "Profile database initialization failed; check that the profile data "
+    "directory is owned by the current user and permits owner-only access, "
+    "and that no unexpected file occupies the database location."
+)
+
+
+class RecordingHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
 
 
 @pytest.fixture
@@ -241,16 +256,28 @@ def test_settings_survive_restart(database_path):
 
 def test_storage_failure_keeps_health_and_errors_safe(database_path):
     database_path.mkdir(parents=True)
-    with profile_client(database_path) as client:
-        response = client.get("/api/v1/health")
-        assert (response.status_code, response.json()) == (200, {"status": "ok"})
-        for path, service in [("chats", "History"), ("settings", "Settings")]:
-            response = client.get(f"/api/v1/{path}")
-            assert (response.status_code, response.json()) == (
-                503,
-                {"detail": f"{service} service unavailable"},
-            )
-        assert not list(database_path.iterdir())
+    startup_logger = logging.getLogger("deski.main")
+    recorder = RecordingHandler()
+    startup_logger.addHandler(recorder)
+    try:
+        with profile_client(database_path) as client:
+            response = client.get("/api/v1/health")
+            assert (response.status_code, response.json()) == (200, {"status": "ok"})
+            for path, service in [("chats", "History"), ("settings", "Settings")]:
+                response = client.get(f"/api/v1/{path}")
+                assert (response.status_code, response.json()) == (
+                    503,
+                    {"detail": f"{service} service unavailable"},
+                )
+            assert not list(database_path.iterdir())
+    finally:
+        startup_logger.removeHandler(recorder)
+
+    assert recorder.messages == [STARTUP_DIAGNOSIS]
+    # The diagnosis must stay safe: no profile path, file name, or bearer.
+    assert str(database_path) not in recorder.messages[0]
+    assert database_path.name not in recorder.messages[0]
+    assert PROFILE_TOKEN not in recorder.messages[0]
 
 
 @pytest.mark.parametrize(

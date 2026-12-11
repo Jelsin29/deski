@@ -122,7 +122,8 @@ neither has been exercised at runtime.
 These references inform boundaries, not a product clone or extra implementation
 scope. Runtime and platform limitations are summarized in the [root README](../README.md).
 
-## Core utilities and Alembic migrations (PR #12)
+## Core utilities and schema migrations (PR #12)
 
 - **`apps/backend/app/core/`**: Provides environment-driven settings (`AppConfig`), HMAC-SHA256 secret hashing, provider/token format validation (`validate_token_format`), and centralized logging (`get_logger`) with automatic API key redaction (`sk-REDACTED`).
-- **`apps/backend/alembic/`**: Documents and versions the SQLite schema (`settings`, `chats`, `messages`, `message_documents`, `documents`) in alignment with `app/db/schema.py` without introducing extra runtime dependencies.
+- **`apps/backend/app/db/sqlite.py`**: The single migration authority. `Database.initialize` creates the profile database owner-only (`0o700` directory, `0o600` file), applies the schema with identity markers (`application_id`, `user_version`), and upgrades v1/v2 profiles in place, rejecting unknown or unsafe databases instead of overwriting them. Startup failures log one safe diagnosis that names the ownership and permission checks to review, without echoing the database path, tokens, or provider text; `/health` stays a liveness check and storage operations keep returning the documented 503.
+- **`apps/backend/alembic/env.py`**: A thin bootstrap entrypoint that delegates to `Database.initialize` (runtime profile path by default, optional `db_file` argument for tooling and tests). The former `alembic.ini` and hand-written revision scripts were removed: no Alembic dependency or CLI exists, so they were an unmaintained second schema source that used ordinary umask permissions, targeted `config.db_path` instead of the runtime profile path, and was not idempotent.
