@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { createBackendClient, toApiError } from '../src/main/backend-client.ts';
 
 function fakeFetch(status, body) {
@@ -228,4 +228,38 @@ test('returns the reply even when cancelling the finished stream fails', async (
     ok: true,
     data: { chat_id: 'c1', message_id: 'm1', message: '' },
   });
+});
+
+test('uploads documents with POST and patches settings with PATCH', async () => {
+  const { calls, fetchImpl } = fakeFetch(200, { ok: true });
+  const client = createBackendClient('http://backend.test', fetchImpl);
+
+  await client.uploadDocument({ name: 'a.txt', content: 'hi' });
+  await client.updateSettings({ model: 'x' });
+
+  assert.equal(calls[0].url, 'http://backend.test/api/v1/documents');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.body, JSON.stringify({ name: 'a.txt', content: 'hi' }));
+  assert.equal(calls[1].url, 'http://backend.test/api/v1/settings');
+  assert.equal(calls[1].init.method, 'PATCH');
+  assert.equal(calls[1].init.body, JSON.stringify({ model: 'x' }));
+});
+
+test('reads settings with GET', async () => {
+  const { calls, fetchImpl } = fakeFetch(200, { model: 'x' });
+  const result = await createBackendClient('http://backend.test', fetchImpl).getSettings();
+
+  assert.deepEqual(result, { ok: true, data: { model: 'x' } });
+  assert.equal(calls[0].url, 'http://backend.test/api/v1/settings');
+  assert.equal(calls[0].init.method, 'GET');
+});
+
+test('treats a non-JSON success body as an empty payload and keeps the error status', async () => {
+  const html = async () => new Response('<html>', { status: 200 });
+  assert.deepEqual(await createBackendClient('http://backend.test', html).health(), { ok: true, data: null });
+
+  const bad = async () => new Response('oops', { status: 500 });
+  const failed = await createBackendClient('http://backend.test', bad).health();
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error.status, 500);
 });

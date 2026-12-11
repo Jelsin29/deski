@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { renderMarkdown } from '../src/renderer/features/chat/markdown.ts';
 
 test('escapes HTML so replies can never inject markup', () => {
@@ -39,4 +39,11 @@ test('keeps fenced code literal, including unclosed fences', () => {
 
 test('does not open a code block for a fence marker without a line break', () => {
   assert.equal(renderMarkdown('Önce ```ts'), '<p>Önce <code></code><code>ts</code></p>');
+});
+
+test('treats tab-separated headings as headings and over-deep or bare hashes as text', () => {
+  assert.equal(renderMarkdown('#\tBaşlık'), '<h3>Başlık</h3>');
+  assert.equal(renderMarkdown('#### Derin'), '<p>#### Derin</p>');
+  assert.equal(renderMarkdown('#Bitişik'), '<p>#Bitişik</p>');
+  assert.equal(renderMarkdown('düz'), '<p>düz</p>');
 });

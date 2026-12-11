@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import {
   appendMessage,
   createChat,
@@ -87,4 +87,13 @@ test('has no groups without chats', () => {
 
 test('derives an empty title from blank text', () => {
   assert.equal(deriveTitle('  \n '), '');
+});
+
+test('keeps a local chat timestamp that is newer than the backend summary', () => {
+  const local = withRemoteId(chatAt('local', '2026-11-12T10:00:00Z'), 'remote');
+  const [merged] = mergeRemoteChats([local], [
+    { chat_id: 'remote', title: 'Stale', updated_at: '2026-11-10T10:00:00Z' },
+  ]);
+  assert.equal(merged.title, 'Stale');
+  assert.equal(merged.updatedAt, local.updatedAt);
 });

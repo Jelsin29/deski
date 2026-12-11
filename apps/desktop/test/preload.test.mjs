@@ -1,58 +1,45 @@
 import assert from 'node:assert/strict';
-import test, { mock } from 'node:test';
-import { readFileSync } from 'node:fs';
-import Module from 'node:module';
-import { dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import { test, vi } from 'vitest';
 
-const invokes = [];
-const listeners = new Map();
-let exposed;
-let invokeResult = { ok: true, data: 'r' };
-mock.module('electron', {
-  namedExports: {
-    contextBridge: { exposeInMainWorld: (name, api) => (exposed = { name, api }) },
-    ipcRenderer: {
-      invoke: async (channel, request) => {
-        invokes.push([channel, request]);
-        if (invokeResult instanceof Error) throw invokeResult;
-        return invokeResult;
-      },
-      on: (channel, listener) => listeners.set(channel, listener),
-      removeListener: (channel, listener) => {
-        if (listeners.get(channel) === listener) listeners.delete(channel);
-      },
+const bridge = vi.hoisted(() => ({
+  invokes: [],
+  listeners: new Map(),
+  exposed: undefined,
+  invokeResult: { ok: true, data: 'r' },
+}));
+const { invokes, listeners } = bridge;
+
+vi.mock('electron', () => ({
+  contextBridge: { exposeInMainWorld: (name, api) => (bridge.exposed = { name, api }) },
+  ipcRenderer: {
+    invoke: async (channel, request) => {
+      bridge.invokes.push([channel, request]);
+      if (bridge.invokeResult instanceof Error) throw bridge.invokeResult;
+      return bridge.invokeResult;
+    },
+    on: (channel, listener) => bridge.listeners.set(channel, listener),
+    removeListener: (channel, listener) => {
+      if (bridge.listeners.get(channel) === listener) bridge.listeners.delete(channel);
     },
   },
-});
+}));
 
-// Node strips types from .cts but does not turn its ES imports into require()
-// calls the way tsc does for the real build, so compile it the same way tsc
-// would and evaluate it as CommonJS. The inline source map attributes coverage
-// to the original file.
-const preloadPath = fileURLToPath(new URL('../src/preload/index.cts', import.meta.url));
-const { outputText: code } = ts.transpileModule(readFileSync(preloadPath, 'utf8'), {
-  fileName: preloadPath,
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, inlineSourceMap: true, inlineSources: true },
-});
-
-const load = (argv) => {
+// The preload reads process.argv once at load time, so each scenario loads a
+// fresh copy of the module under the argv it needs.
+const load = async (argv) => {
   const original = process.argv;
   process.argv = argv;
   try {
-    const preload = new Module(preloadPath);
-    preload.filename = preloadPath;
-    preload.paths = Module._nodeModulePaths(dirname(preloadPath));
-    preload._compile(code, preloadPath);
+    vi.resetModules();
+    await import('../src/preload/index.cts');
   } finally {
     process.argv = original;
   }
-  return exposed;
+  return bridge.exposed;
 };
 
-test('exposes only named operations as window.deski, in live mode by default', () => {
-  const { name, api } = load(['electron']);
+test('exposes only named operations as window.deski, in live mode by default', async () => {
+  const { name, api } = await load(['electron']);
 
   assert.equal(name, 'deski');
   assert.equal(api.platform, process.platform);
@@ -63,12 +50,12 @@ test('exposes only named operations as window.deski, in live mode by default', (
   ]);
 });
 
-test('reports fake mode when main passes the flag', () => {
-  assert.equal(load(['electron', '--deski-backend-mode=fake']).api.backendMode, 'fake');
+test('reports fake mode when main passes the flag', async () => {
+  assert.equal((await load(['electron', '--deski-backend-mode=fake'])).api.backendMode, 'fake');
 });
 
 test('maps each operation to its IPC channel and payload', async () => {
-  const { api } = load(['electron']);
+  const { api } = await load(['electron']);
   invokes.length = 0;
   const calls = [
     [() => api.checkHealth(), 'backend:health', undefined],
@@ -89,7 +76,7 @@ test('maps each operation to its IPC channel and payload', async () => {
 });
 
 test('streams only chunks of its own stream id and unsubscribes afterwards', async () => {
-  const { api } = load(['electron']);
+  const { api } = await load(['electron']);
   invokes.length = 0;
   const deltas = [];
   const pending = api.streamMessage({ message: 'hi' }, (delta) => deltas.push(delta));
@@ -108,12 +95,12 @@ test('streams only chunks of its own stream id and unsubscribes afterwards', asy
 });
 
 test('unsubscribes even when the stream call rejects', async () => {
-  const { api } = load(['electron']);
-  invokeResult = new Error('ipc down');
+  const { api } = await load(['electron']);
+  bridge.invokeResult = new Error('ipc down');
   try {
     await assert.rejects(api.streamMessage({ message: 'hi' }, () => {}), /ipc down/);
     assert.equal(listeners.has('chat:chunk'), false);
   } finally {
-    invokeResult = { ok: true, data: 'r' };
+    bridge.invokeResult = { ok: true, data: 'r' };
   }
 });

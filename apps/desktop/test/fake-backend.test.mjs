@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { createFakeBackendClient, splitIntoChunks } from '../src/main/fake-backend.ts';
 
 test('splits text into word chunks that join back exactly', () => {

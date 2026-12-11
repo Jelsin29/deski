@@ -98,19 +98,20 @@ with `textContent`. API keys are sent to the backend once and never stored by th
 
 ## Tests and verification limits
 
-`npm test` runs the Node.js built-in tests: main process (startup, IPC handlers
-and validation, backend client, fake API), the preload bridge, and the renderer
+`npm test` runs the [Vitest](https://vitest.dev) suite in `test/`
+(configured in `vitest.config.mjs`): main process (startup, IPC handlers and
+validation, backend client, fake API), the preload bridge, and the renderer
 (pure modules plus the whole UI under jsdom). Electron is not available to the
 tests: `startup.ts` and `ipc.ts` receive their Electron members as arguments,
 and `main.ts` and the preload script run against a faked `electron` module
-(`--experimental-test-module-mocks`).
+(`vi.mock`).
 
 `npm run test:coverage` is the quality gate. It fails unless every runtime
 source file in `src/` (`.ts` and `.cts`, not `.d.ts`) has 100% line and 100%
-branch coverage, and `scripts/check-coverage-inventory.mjs` fails it when a
-source file is missing from the report (Node only reports files that a test
-loaded). New code needs tests that assert behavior; do not add coverage ignore
-comments.
+branch coverage. `coverage.include` lists all of `src/`, so a file no test
+loads is reported as uncovered instead of disappearing from the report. The
+HTML and lcov reports are written to `coverage/`. New code needs tests that
+assert behavior; do not add coverage ignore comments.
 
 The UI was also checked by launching the app on macOS against the fake API in
 light and dark themes. Windows and Linux were not verified, and no installer or signing is configured.

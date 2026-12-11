@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { errorMessage } from '../src/renderer/api/error-message.ts';
 import { sendMessage } from '../src/renderer/features/chat/send-message.ts';
 

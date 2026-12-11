@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { flush, mountApp } from './support/mount-app.mjs';
 
 function dragEvent(window, type, { files = true, relatedTarget = null, dataTransfer } = {}) {

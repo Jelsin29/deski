@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { JSDOM } from 'jsdom';
 
 test('fails loudly when the #app root element is missing', async () => {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { flush, mountApp, send } from './support/mount-app.mjs';
 
 const upload = (calls) => async (request) => {

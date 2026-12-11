@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test, vi } from 'vitest';
 import { createChatStore } from '../src/renderer/features/chat/chat-store.ts';
 
 function memoryStorage(initial = {}) {
@@ -29,8 +29,8 @@ test('treats stored data that is not a list as empty', () => {
   assert.deepEqual(createChatStore(memoryStorage({ 'deski.chats.v1': '{"id":"c1"}' })).load(), []);
 });
 
-test('logs and keeps running when saving fails', (t) => {
-  const logged = t.mock.method(console, 'error', () => {});
+test('logs and keeps running when saving fails', () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   const failure = new Error('quota exceeded');
   const store = createChatStore({
     getItem: () => null,
@@ -41,5 +41,5 @@ test('logs and keeps running when saving fails', (t) => {
 
   assert.doesNotThrow(() => store.save([chat]));
 
-  assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [['Unable to save chat history:', failure]]);
+  assert.deepEqual(logged.mock.calls, [['Unable to save chat history:', failure]]);
 });

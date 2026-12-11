@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, { mock } from 'node:test';
+import { test, vi } from 'vitest';
 import { startDeski } from '../src/main/startup.ts';
 
 // Everything the fake Electron records during one boot of src/main/main.ts.
@@ -73,16 +73,16 @@ async function boot({ argv = [], platform = 'darwin', dark = false, env = {}, fe
   windows.length = 0;
   ipcHandlers.clear();
 
-  const errors = mock.method(console, 'error', () => {});
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     startDeski(
       { app, BrowserWindow: FakeBrowserWindow, nativeTheme, session, ipcMain: { handle: (channel, handler) => ipcHandlers.set(channel, handler) } },
       { argv: ['node', 'main', ...argv], platform, env, fetch: fetchImpl },
     );
     await flush();
-    electron.errors = errors.mock.calls.map((call) => call.arguments);
+    electron.errors = errors.mock.calls;
   } finally {
-    errors.mock.restore();
+    errors.mockRestore();
   }
   return electron;
 }
@@ -194,12 +194,12 @@ test('exits with code 1 when the window cannot be recreated on activate', async 
   const state = await boot();
   state.loadFileError = new Error('gone');
   windows.length = 0;
-  const errors = mock.method(console, 'error', () => {});
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 
   state.appHandlers.get('activate')();
   await flush();
-  const logged = errors.mock.calls.map((call) => call.arguments);
-  errors.mock.restore();
+  const logged = errors.mock.calls;
+  errors.mockRestore();
 
   assert.deepEqual(logged, [['Unable to open Deski:', state.loadFileError]]);
   assert.deepEqual(state.exitCodes, [1]);
