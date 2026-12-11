@@ -69,6 +69,5 @@ GitHub Actions her push ve PR için build, test, tip, kapsam ve Ruff kontrolleri
 - `docs`: [mimari](docs/architecture.md), [geliştirme araçları](docs/development-tooling.md)
   ve [katkı akışı](CONTRIBUTING.md).
 
-Kurulum paketi ve imzalama henüz hazır değil. AI kullanım notları
-[burada](docs/ai-usage.md); Windows ve Linux masaüstü çalıştırması henüz
-doğrulanmadı.
+AI kullanım notları
+[burada](docs/ai-usage.md)
