@@ -32,7 +32,7 @@ test('assigns sequential message ids across sends and streams per client', async
   assert.match(second.data.message, /Demo yanıtı/);
 });
 
-test('mentions documents uploaded for the chat and keeps the chat id', async () => {
+test('mentions only documents attached to the current turn and keeps the chat id', async () => {
   const client = createFakeBackendClient({ wordDelayMs: 0 });
   const upload = await client.uploadDocument({ document_name: 'notlar.md', content: 'içerik' });
 
@@ -40,16 +40,17 @@ test('mentions documents uploaded for the chat and keeps the chat id', async () 
   const second = await client.sendMessage({ message: 'Devam', chat_id: first.data.chat_id });
 
   assert.match(first.data.message, /`notlar\.md`/);
-  assert.match(second.data.message, /`notlar\.md`/);
+  assert.doesNotMatch(second.data.message, /`notlar\.md`/);
   assert.equal(second.data.chat_id, first.data.chat_id);
 });
 
 test('keeps settings in memory and reports tokens as configured', async () => {
   const client = createFakeBackendClient({ wordDelayMs: 0 });
 
-  const updated = await client.updateSettings({ provider: 'openai', model: 'gpt-5' });
+  assert.deepEqual(await client.getSettings(), { ok: true, data: { provider: 'openai', model: 'gpt-5' } });
+  const updated = await client.updateSettings({ provider: 'deepseek', model: 'deepseek-flash' });
 
-  assert.deepEqual(updated, { ok: true, data: { provider: 'openai', model: 'gpt-5' } });
+  assert.deepEqual(updated, { ok: true, data: { provider: 'deepseek', model: 'deepseek-flash' } });
   assert.deepEqual(await client.getSettings(), updated);
   assert.deepEqual(await client.saveToken({ provider: 'openai', apiKey: 'k' }), {
     ok: true,

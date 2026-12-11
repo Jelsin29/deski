@@ -153,7 +153,7 @@ test('binds IPC to the exact document the window loaded, at the top-level frame'
   const loadedUrl = pathToFileURL(windows[0].loadedFile).href;
   assert.deepEqual(await ipcHandlers.get('settings:get')({ senderFrame: { url: loadedUrl, parent: null } }), {
     ok: true,
-    data: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    data: { provider: 'openai', model: 'gpt-5' },
   });
 });
 
@@ -190,7 +190,7 @@ test('--fake-api answers from the built-in stand-in and tells the renderer', asy
   assert.deepEqual(windows[0].options.webPreferences.additionalArguments, ['--deski-backend-mode=fake']);
   assert.deepEqual(await ipcHandlers.get('settings:get')(trusted), {
     ok: true,
-    data: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    data: { provider: 'openai', model: 'gpt-5' },
   });
 });
 
