@@ -14,6 +14,7 @@ from app.api.v1.dependencies import LocalDocumentHTTPService, LocalTokenHTTPServ
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
 from app.core.logging import get_logger
+from app.core.request_limits import BodyLimitMiddleware
 from app.db.documents import DocumentStore
 from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
@@ -100,6 +101,7 @@ def create_app(
             Exception: unexpected_error,
         },
     )
+    application.add_middleware(BodyLimitMiddleware)
     application.state.profile_token = (
         profile_token
         if profile_token and fullmatch(r"[A-Za-z0-9_-]{43,}", profile_token)
