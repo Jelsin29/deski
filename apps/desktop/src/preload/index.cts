@@ -5,11 +5,23 @@ import type {
   ChatChunkEvent,
   ChatStreamChunk,
   DeskiApi,
+  DotState,
+  DotStateEvent,
   IpcChannel,
   IpcContract,
+  WindowMode,
 } from '../shared/deski-api.js';
 
 const CHAT_CHUNK: ChatChunkEvent = 'chat:chunk';
+const DOT_STATE: DotStateEvent = 'dot:state';
+const WINDOW_MODES: readonly WindowMode[] = ['full', 'panel', 'dot'];
+
+/** The mode main passed with `--deski-window-mode=`; anything unknown is the full window. */
+function windowModeOf(argv: readonly string[]): WindowMode {
+  const prefix = '--deski-window-mode=';
+  const value = argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
+  return WINDOW_MODES.find((mode) => mode === value) ?? 'full';
+}
 
 export interface PreloadEnvironment {
   argv: readonly string[];
@@ -33,6 +45,7 @@ export function createDeskiApi(
   return {
     platform,
     backendMode: argv.includes('--deski-backend-mode=fake') ? 'fake' : 'live',
+    windowMode: windowModeOf(argv),
     checkHealth: () => invoke('backend:health'),
     async streamMessage(chat, onDelta, locale) {
       const streamId = newStreamId();
@@ -56,6 +69,13 @@ export function createDeskiApi(
     getChatMessages: (chatId) => invoke('chats:messages', chatId),
     deleteChat: (chatId) => invoke('chats:delete', chatId),
     moveWindow: (offset) => invoke('window:move', offset),
+    activateDot: () => invoke('dot:activate'),
+    dropDot: () => invoke('dot:drop'),
+    onDotState(listener) {
+      const onState = (_event: IpcRendererEvent, state: DotState): void => listener(state);
+      ipc.on(DOT_STATE, onState);
+      return () => void ipc.removeListener(DOT_STATE, onState);
+    },
   };
 }
 

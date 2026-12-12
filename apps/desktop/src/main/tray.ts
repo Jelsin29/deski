@@ -6,7 +6,15 @@ export type TrayElectron = Pick<typeof Electron, 'Tray' | 'Menu' | 'nativeImage'
 export interface TrayActions {
   /** The primary gesture: a click on the entry, or its first menu item. */
   activate(): void;
+  toggleDot(): void;
   quit(): void;
+}
+
+/** The tray entry, which has to be kept alive and told when the dot changes. */
+export interface TrayHandle {
+  /** Changes the dot item between "Hide" and "Show". */
+  setDotVisible(visible: boolean): void;
+  destroy(): void;
 }
 
 export interface TrayOptions {
@@ -16,6 +24,7 @@ export interface TrayOptions {
   /** Full-color icon for the other platforms. */
   appIconPath: string;
   labels: MainLabels;
+  dotVisible: boolean;
   actions: TrayActions;
 }
 
@@ -31,8 +40,8 @@ const COLOR_TRAY_SIZE = { width: 32, height: 32 };
  */
 export function createTray(
   { Tray, Menu, nativeImage }: TrayElectron,
-  { platform, templateIconPath, appIconPath, labels, actions }: TrayOptions,
-): Electron.Tray {
+  { platform, templateIconPath, appIconPath, labels, dotVisible, actions }: TrayOptions,
+): TrayHandle {
   let icon: Electron.NativeImage;
   if (platform === 'darwin') {
     icon = nativeImage.createFromPath(templateIconPath);
@@ -42,16 +51,27 @@ export function createTray(
   }
   const tray = new Tray(icon);
   tray.setToolTip(labels.tooltip);
-  const menu = Menu.buildFromTemplate([
-    { label: labels.openDeski, click: actions.activate },
-    { type: 'separator' },
-    { label: labels.quit, click: actions.quit },
-  ]);
+
+  const buildMenu = (dotShown: boolean): Electron.Menu =>
+    Menu.buildFromTemplate([
+      { label: labels.openDeski, click: actions.activate },
+      { label: dotShown ? labels.hideDot : labels.showDot, click: actions.toggleDot },
+      { type: 'separator' },
+      { label: labels.quit, click: actions.quit },
+    ]);
+  let menu = buildMenu(dotVisible);
   if (platform === 'linux') {
     tray.setContextMenu(menu);
   } else {
     tray.on('click', actions.activate);
     tray.on('right-click', () => tray.popUpContextMenu(menu));
   }
-  return tray;
+  return {
+    setDotVisible(visible) {
+      menu = buildMenu(visible);
+      // Appindicator trays only see a menu that is set again.
+      if (platform === 'linux') tray.setContextMenu(menu);
+    },
+    destroy: () => tray.destroy(),
+  };
 }

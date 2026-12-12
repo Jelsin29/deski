@@ -40,8 +40,9 @@ test('exposes only named operations, never the IPC renderer itself', () => {
   const { api } = build();
 
   assert.deepEqual(Object.keys(api).sort(), [
-    'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'getChatMessages', 'getSettings', 'getTokenStatus',
-    'listChats', 'moveWindow', 'platform', 'saveToken', 'streamMessage', 'updateSettings', 'uploadDocument',
+    'activateDot', 'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'dropDot', 'getChatMessages',
+    'getSettings', 'getTokenStatus', 'listChats', 'moveWindow', 'onDotState', 'platform', 'saveToken',
+    'streamMessage', 'updateSettings', 'uploadDocument', 'windowMode',
   ]);
 });
 
@@ -131,4 +132,38 @@ test('the loaded preload tags each stream with a fresh random id', async () => {
   const [first, second] = wiring.invokes.map(([, request]) => request.streamId);
   assert.match(first, /^[0-9a-f-]{36}$/);
   assert.notEqual(first, second);
+});
+
+test.each([
+  [['electron'], 'full'],
+  [['electron', '--deski-window-mode=full'], 'full'],
+  [['electron', '--deski-window-mode=dot'], 'dot'],
+  [['electron', '--deski-window-mode=panel'], 'panel'],
+  [['electron', '--deski-window-mode=evil'], 'full'],
+])('reads the window mode from %j as %s', (argv, mode) => {
+  assert.equal(build({ argv }).api.windowMode, mode);
+});
+
+test.each([
+  ['activateDot', 'dot:activate'],
+  ['dropDot', 'dot:drop'],
+])('%s invokes %s without a payload', async (method, channel) => {
+  const { api, ipc } = build();
+
+  await api[method]();
+
+  assert.deepEqual(ipc.invokes, [[channel, undefined]]);
+});
+
+test('delivers each dot state main sends until unsubscribed', () => {
+  const { api, ipc } = build();
+  const states = [];
+
+  const stop = api.onDotState((state) => states.push(state));
+  const listener = ipc.listeners.get('dot:state');
+  listener({}, { kind: 'working', unread: 0 });
+  stop();
+
+  assert.deepEqual(states, [{ kind: 'working', unread: 0 }]);
+  assert.equal(ipc.listeners.has('dot:state'), false);
 });

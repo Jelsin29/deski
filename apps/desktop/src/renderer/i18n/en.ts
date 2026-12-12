@@ -81,6 +81,12 @@ export const en: Messages = {
       dark: 'Dark',
     },
   },
+  dot: {
+    idle: 'Deski, open quick chat',
+    working: 'Deski is replying',
+    attention: (count: number) => `Deski, ${count} unread`,
+    offline: 'Deski is offline, click to retry',
+  },
   errors: {
     offline: 'Cannot reach the backend. Make sure the server is running.',
     timeout: 'The Backend stopped responding. Check the connection and try again.',

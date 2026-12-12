@@ -2,12 +2,14 @@ import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import type {
   ApiResult,
   ChatChunkEvent,
+  ChatReply,
   ChatStreamChunk,
   IpcChannel,
   IpcContract,
   WindowOffset,
 } from '../shared/deski-api.js';
 import type { BackendClient } from './backend-client.ts';
+import type { BackendActivity } from './dot-state.ts';
 import {
   parseChatStreamRequest,
   parseChatId,
@@ -28,11 +30,19 @@ const INVALID_REQUEST: ApiResult<never> = {
 
 const noPayload = (): undefined => undefined;
 
+/** What the window layer does for the renderer, and what it wants to hear about the backend. */
+export interface WindowHost {
+  moveWindow(sender: WebContents, offset: WindowOffset): void;
+  activateDot(sender: WebContents): void;
+  dropDot(sender: WebContents): void;
+  activity: BackendActivity;
+}
+
 export function registerIpcHandlers(
   backend: BackendClient,
   ipcMain: Pick<IpcMain, 'handle'>,
   rendererUrl: string,
-  moveWindow: (sender: WebContents, offset: WindowOffset) => void,
+  host: WindowHost,
 ): void {
   // Only our own bundled page (loaded from the exact renderer URL startup.ts
   // passes in), at the top level of its frame tree, may call the bridge.
@@ -55,16 +65,27 @@ export function registerIpcHandlers(
     });
   }
 
-  handle('backend:health', noPayload, () => backend.health());
-  handle('chat:stream', parseChatStreamRequest, ({ streamId, chat, locale }, event) =>
-    backend.streamMessage(chat, (delta) => {
-      // The window may close while a reply is still streaming.
-      if (event.sender.isDestroyed()) return;
-      const chunk: ChatStreamChunk = { streamId, delta };
-      const channel: ChatChunkEvent = 'chat:chunk';
-      event.sender.send(channel, chunk);
-    }, locale),
-  );
+  handle('backend:health', noPayload, async () => {
+    const result = await backend.health();
+    host.activity.healthChecked(result);
+    return result;
+  });
+  handle('chat:stream', parseChatStreamRequest, async ({ streamId, chat, locale }, event) => {
+    host.activity.streamStarted();
+    let reply: ChatReply | undefined;
+    try {
+      reply = await backend.streamMessage(chat, (delta) => {
+        // The window may close while a reply is still streaming.
+        if (event.sender.isDestroyed()) return;
+        const chunk: ChatStreamChunk = { streamId, delta };
+        const channel: ChatChunkEvent = 'chat:chunk';
+        event.sender.send(channel, chunk);
+      }, locale);
+      return reply;
+    } finally {
+      host.activity.streamSettled(reply);
+    }
+  });
   handle('documents:upload', parseDocumentRequest, (request) => backend.uploadDocument(request));
   handle('documents:delete', parseDocumentId, (id) => backend.deleteDocument(id));
   handle('settings:get', noPayload, () => backend.getSettings());
@@ -75,7 +96,15 @@ export function registerIpcHandlers(
   handle('chats:messages', parseChatId, (id) => backend.getChatMessages(id));
   handle('chats:delete', parseChatId, (id) => backend.deleteChat(id));
   handle('window:move', parseWindowOffset, async (offset, event) => {
-    moveWindow(event.sender, offset);
+    host.moveWindow(event.sender, offset);
+    return { ok: true, data: undefined };
+  });
+  handle('dot:activate', noPayload, async (_request, event) => {
+    host.activateDot(event.sender);
+    return { ok: true, data: undefined };
+  });
+  handle('dot:drop', noPayload, async (_request, event) => {
+    host.dropDot(event.sender);
     return { ok: true, data: undefined };
   });
 }

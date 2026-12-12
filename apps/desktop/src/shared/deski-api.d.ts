@@ -41,6 +41,24 @@ export interface ChatStreamChunk {
   delta: string;
 }
 
+/**
+ * Which surface a window is: the `full` app window, the compact quick-chat
+ * `panel`, or the small floating `dot`. Main passes it to the preload.
+ */
+export type WindowMode = 'full' | 'panel' | 'dot';
+
+/**
+ * What the floating dot shows: `working` while a reply streams, `attention`
+ * when replies or errors arrived while nobody was looking (`unread` counts
+ * them), `offline` when the backend cannot be reached, `idle` otherwise.
+ */
+export type DotStateKind = 'idle' | 'working' | 'attention' | 'offline';
+
+export interface DotState {
+  kind: DotStateKind;
+  unread: number;
+}
+
 /** `fake` means the development stand-in API answers instead of FastAPI. */
 export type BackendMode = 'live' | 'fake';
 
@@ -93,6 +111,8 @@ export interface IpcContract {
   'chats:messages': { request: string; response: ApiResult<HistoryMessage[]> };
   'chats:delete': { request: string; response: ApiResult<void> };
   'window:move': { request: WindowOffset; response: ApiResult<void> };
+  'dot:activate': { request: undefined; response: ApiResult<void> };
+  'dot:drop': { request: undefined; response: ApiResult<void> };
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -100,10 +120,14 @@ export type IpcChannel = keyof IpcContract;
 /** Main → renderer event carrying one streamed piece of a reply. */
 export type ChatChunkEvent = 'chat:chunk';
 
+/** Main → dot window event carrying the state to draw. */
+export type DotStateEvent = 'dot:state';
+
 /** The narrow API that the preload script exposes as `window.deski`. */
 export interface DeskiApi {
   readonly platform: string;
   readonly backendMode: BackendMode;
+  readonly windowMode: WindowMode;
   checkHealth(): Promise<ApiResult<HealthStatus>>;
   /** Calls `onDelta` for every piece of the reply, then resolves with the full reply. */
   streamMessage(request: ChatRequest, onDelta: (delta: string) => void, locale: Locale): Promise<ChatReply>;
@@ -118,4 +142,10 @@ export interface DeskiApi {
   deleteChat(chatId: string): Promise<ApiResult<void>>;
   /** Shifts the window; used by the macOS headers, whose native drag regions do not work. */
   moveWindow(offset: WindowOffset): Promise<ApiResult<void>>;
+  /** The floating dot was clicked. */
+  activateDot(): Promise<ApiResult<void>>;
+  /** The floating dot was released after a drag: main snaps it to an edge and remembers where. */
+  dropDot(): Promise<ApiResult<void>>;
+  /** Calls `listener` with every dot state main sends; returns how to stop. */
+  onDotState(listener: (state: DotState) => void): () => void;
 }
