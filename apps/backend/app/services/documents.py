@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import uuid4
 
+from app.domain import MAX_ATTACHED_CHARS
+
 
 @dataclass(frozen=True, slots=True)
 class Document:
@@ -15,6 +17,11 @@ class Document:
 class UnknownDocument(Exception):
     def __init__(self) -> None:
         super().__init__("Unknown document ID")
+
+
+class DocumentsTooLarge(Exception):
+    def __init__(self) -> None:
+        super().__init__("Attached documents are too large")
 
 
 class DocumentRepository(Protocol):
@@ -44,6 +51,10 @@ class LocalDocuments:
         unique_ids = tuple(dict.fromkeys(selection))
         records = await to_thread(self.repository.fetch, unique_ids)
         try:
-            return [records[document_id] for document_id in selection]
+            documents = [records[document_id] for document_id in selection]
         except KeyError:
             raise UnknownDocument from None
+        # Repetitions count: each one is serialized into the prompt.
+        if sum(len(document.content) for document in documents) > MAX_ATTACHED_CHARS:
+            raise DocumentsTooLarge
+        return documents

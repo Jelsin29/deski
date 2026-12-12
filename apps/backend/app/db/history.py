@@ -4,6 +4,7 @@ from typing import Any
 from app.db.sqlite import Database
 from app.domain import HistoryMessage
 from app.services import StorageUnavailable
+from app.services.documents import UnknownDocument
 from app.services.history import ChatNotFound
 
 
@@ -41,6 +42,16 @@ def append_message(
     connection.execute(
         "UPDATE chats SET updated_at = max(updated_at, ?) WHERE chat_id = ?",
         (timestamp, chat_id),
+    )
+
+
+def documents_exist(connection: Connection, message: HistoryMessage) -> bool:
+    ids = {document.document_id for document in message.documents}
+    return all(
+        connection.execute(
+            "SELECT 1 FROM documents WHERE document_id = ?", (document_id,)
+        ).fetchone()
+        for document_id in ids
     )
 
 
@@ -106,6 +117,11 @@ class HistoryStore:
     ) -> None:
         try:
             with self.database.transaction(write=True) as connection:
+                # A concurrent chat deletion may have removed a last-reference
+                # document after this turn resolved it; this write transaction
+                # serializes with that delete, so never save a dangling reference.
+                if not documents_exist(connection, user):
+                    raise UnknownDocument
                 if new_chat:
                     create_chat(connection, chat_id, user)
                 else:

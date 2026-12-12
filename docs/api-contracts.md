@@ -48,6 +48,8 @@ String lengths are inclusive character counts, not byte/upload limits:
 | `document_name` (request and response) | 1 | 255 |
 | Document `content` | 1 | 1,000,000 |
 | Settings `model` | 1 | 128 |
+| `document_ids` (list items; OpenAPI `maxItems`) | 0 | 10 |
+| Total attached document text per turn, repetitions counted | 0 | 1,000,000 |
 | Token `api_key` (request only) | 1 | 4,096 |
 
 Every string above must contain a non-whitespace character. Values are not
@@ -92,7 +94,11 @@ message supplies the persistent title (first 80 characters, without AI).
 `ChatService.send` must validate all document IDs before any mutation and raise
 422 `{"detail":"Unknown document ID"}` for unknown IDs. The adapter validates
 ID syntax only; document existence is service-owned. `document_ids` is non-null,
-with no additional count/uniqueness restriction. GET /models is not delivered. `TokenService.status` supplies exactly one metadata item
+with at most 10 entries (11 is a 422 validation error) and no uniqueness
+restriction: a repeated ID is attached once per repetition, in order. If the
+attached text, counting repetitions, exceeds 1,000,000 characters, the turn is
+rejected before any provider call or write with 422
+`{"detail":"Attached documents are too large"}`. GET /models is not delivered. `TokenService.status` supplies exactly one metadata item
 per provider; the guarded HTTP adapter emits openai, anthropic, then deepseek, filtering
 undeclared fields and rejecting missing/duplicate/invalid provider results safely.
 
@@ -106,7 +112,11 @@ summaries from earlier turns. The profile bearer is never sent to the provider.
 A successful generation saves both messages in one SQLite transaction; no write
 transaction is held during generation. The returned message ID is the persisted
 assistant ID. A missing chat returns 404 before generation; a chat deleted during
-generation is never recreated. A failed generation or write saves no part of the
+generation is never recreated. If the last chat referencing a listed document
+is deleted while the turn is in flight, the save finds the document gone and the
+turn fails like an unknown document (422 `{"detail":"Unknown document ID"}` for
+`/chat`; the fixed `error` event for `/chat/stream`) and saves nothing, so a
+stored reference always points to existing text. A failed generation or write saves no part of the
 turn. A disconnect before saving cancels generation; once a completed turn has
 been handed to SQLite, it may commit even if the client misses `done`. Read
 history to reconcile that outcome. Missing storage, unsupported or unconfigured providers, and upstream

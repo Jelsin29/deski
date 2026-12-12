@@ -255,6 +255,98 @@ def test_a_document_id_given_twice_is_attached_twice_in_the_given_order(ready_cl
     assert stored == [first, second, first]
 
 
+def upload_sized(client, size):
+    return upload(client, "sized.md", "x" * size)["document_id"]
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_attachments_beyond_the_total_text_bound_are_rejected_untouched(
+    ready_client, path
+):
+    client, calls, _ = ready_client
+    document_id = upload_sized(client, 600_000)
+
+    response = client.post(
+        path, json={"message": "hello", "document_ids": [document_id, document_id]}
+    )
+
+    assert exchange(response) == (422, fixed("Attached documents are too large"))
+    assert_nothing_happened(client, calls)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_attachments_exactly_at_the_total_text_bound_are_accepted(ready_client, path):
+    client, calls, replies = ready_client
+    document_id = upload_sized(client, 500_000)
+    replies.append(lambda: completion("answer") if path == CHAT else openai_stream("a"))
+
+    response = client.post(
+        path, json={"message": "hello", "document_ids": [document_id, document_id]}
+    )
+
+    assert response.status_code == 200
+    assert len(calls) == 1
+    assert len(client.get(CHATS).json()) == 1
+
+
+@pytest.fixture
+def shared_document(ready_client):
+    """Document D, used by finished chat A, with the deletion of A as the hook."""
+    client, _, replies = ready_client
+    document = upload(client, "shared.md", "shared body")
+    replies.append(lambda: completion("first answer"))
+    chat_a = client.post(
+        CHAT, json={"message": "first", "document_ids": [document["document_id"]]}
+    ).json()["chat_id"]
+
+    def delete_chat_a():
+        response = client.delete(f"{CHATS}/{chat_a}")
+        assert (response.status_code, response.content) == (204, b"")
+
+    return document["document_id"], delete_chat_a
+
+
+def test_a_turn_never_references_a_document_deleted_while_it_was_in_flight(
+    ready_client, shared_document
+):
+    client, calls, replies = ready_client
+    document_id, delete_chat_a = shared_document
+
+    def delete_then_answer():
+        delete_chat_a()
+        return completion("answer")
+
+    replies.append(delete_then_answer)
+    response = client.post(
+        CHAT, json={"message": "second", "document_ids": [document_id]}
+    )
+
+    assert exchange(response) == (422, fixed("Unknown document ID"))
+    assert client.get(CHATS).json() == []
+
+
+def test_a_stream_never_references_a_document_deleted_while_it_was_in_flight(
+    ready_client, shared_document
+):
+    client, _, replies = ready_client
+    document_id, delete_chat_a = shared_document
+
+    def delete_then_stream():
+        delete_chat_a()
+        return openai_stream("answer")
+
+    replies.append(delete_then_stream)
+    response = client.post(
+        STREAM, json={"message": "second", "document_ids": [document_id]}
+    )
+
+    assert b"event: done" not in response.content
+    assert response.content.endswith(
+        b'event: error\ndata: {"detail":"Chat stream failed"}\n\n'
+    )
+    assert client.get(CHATS).json() == []
+
+
 def test_a_chat_persists_its_turns_in_order_and_titles_it_by_the_first_question(
     ready_client,
 ):

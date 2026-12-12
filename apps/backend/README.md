@@ -106,7 +106,12 @@ which also guarantees ordering. Empty titles are allowed (max 80 characters).
 Services own title generation/persistence, unknown-document 422 validation before
 mutation, and missing-chat 404. A successful chat deletion removes its messages
 and deletes stored attachment text only when no other chat references it.
-Unattached uploads and original files are not removed. `POST /documents` stores
+Unattached uploads and original files are not removed. A turn lists at most 10
+`document_ids` and at most 1,000,000 characters of attached text in total
+(repetitions counted); beyond that, 422 `Attached documents are too large`.
+If a chat deletion removes a listed document while a turn is in flight, that
+turn is not saved (422 `Unknown document ID`, or the stream's fixed `error`
+event). `POST /documents` stores
 the submitted text and label as-is and
 returns only the label and a new opaque ID. There is no HTTP retrieval endpoint
 or indexing. Chat sends document content only for IDs explicitly attached to
