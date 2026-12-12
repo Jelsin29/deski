@@ -172,3 +172,29 @@ def test_local_history_lists_most_recently_updated_chat_first():
     chats = run(LocalHistory(repository).list_chats())
 
     assert [chat.chat_id for chat in chats] == ["newest", "new", "old"]
+
+
+def test_local_history_returns_messages_oldest_first():
+    from asyncio import run
+    from unittest.mock import Mock
+
+    from app.services.history import HistoryRepository, LocalHistory
+
+    repository = Mock(spec=HistoryRepository)
+    repository.messages.return_value = [
+        {
+            "message_id": message_id,
+            "role": "user",
+            "content": "text",
+            "created_at": created_at,
+            "documents": [],
+        }
+        for message_id, created_at in [
+            ("second", "2026-11-10T10:00:00Z"),
+            ("first", "2026-11-10T11:30:00+02:00"),
+        ]
+    ]
+
+    messages = run(LocalHistory(repository).messages("c1"))
+
+    assert [message.message_id for message in messages] == ["first", "second"]

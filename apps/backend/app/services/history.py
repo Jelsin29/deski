@@ -31,7 +31,8 @@ class LocalHistory:
         rows = await to_thread(self.repository.messages, chat_id)
         if rows is None:
             raise ChatNotFound
-        return TypeAdapter(list[HistoryMessage]).validate_python(rows)
+        messages = TypeAdapter(list[HistoryMessage]).validate_python(rows)
+        return sorted(messages, key=lambda message: message.created_at)
 
     async def delete(self, chat_id: str) -> None:
         if not await to_thread(self.repository.delete, chat_id):
