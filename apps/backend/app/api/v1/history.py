@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
-from pydantic import TypeAdapter
 
 from app.api.v1.contracts import ChatSummary, ErrorResponse, HistoryMessage, OpaqueId
 from app.api.v1.dependencies import HistoryService, get_history_service
@@ -31,10 +30,7 @@ def history_errors() -> Iterator[None]:
 @router.get("/chats", response_model=list[ChatSummary])
 async def list_chats(service: History) -> list[ChatSummary]:
     with history_errors():
-        items = TypeAdapter(list[ChatSummary]).validate_python(
-            await service.list_chats()
-        )
-    return sorted(items, key=lambda item: item.updated_at, reverse=True)
+        return await service.list_chats()
 
 
 @router.get(
@@ -44,10 +40,7 @@ async def list_chats(service: History) -> list[ChatSummary]:
 )
 async def messages(chat_id: ChatId, service: History) -> list[HistoryMessage]:
     with history_errors():
-        items = TypeAdapter(list[HistoryMessage]).validate_python(
-            await service.messages(chat_id)
-        )
-    return sorted(items, key=lambda item: item.created_at)
+        return await service.messages(chat_id)
 
 
 @router.delete(

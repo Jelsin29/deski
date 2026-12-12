@@ -132,7 +132,7 @@ data: {"message_id":"m_9"}
 
 ```
 
-`ChatStreamService.open(ChatRequest)` asynchronously acquires an async generator.
+`ChatService.open(ChatRequest)` asynchronously acquires an async generator.
 It must validate document existence before mutation (unknown ID: HTTP 422
 `{"detail":"Unknown document ID"}`), and raise known unavailability as HTTP 503.
 The adapter awaits acquisition AND the first valid `StreamStart` before committing
@@ -240,11 +240,11 @@ independent of services and database readiness.
 Implement the corresponding asynchronous Protocol outside the HTTP layer:
 
 - `ChatService.send(ChatRequest) -> ChatResponse`
-- `ChatStreamService.open(ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]`
+- `ChatService.open(ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]`
 - `HistoryService.list_chats() -> list[ChatSummary]`
 - `HistoryService.messages(chat_id: str) -> list[HistoryMessage]`
 - `HistoryService.delete(chat_id: str) -> None`
-- `DocumentService.create(DocumentRequest) -> DocumentResponse`
+- `DocumentService.create(document_name: str, content: str) -> str` (the route builds the `DocumentResponse`)
 - `SettingsService.get() -> SettingsResponse`
 - `SettingsService.update(SettingsPatch) -> SettingsResponse`
 - `TokenService.configure(Provider, TokenRequest) -> TokenResponse`

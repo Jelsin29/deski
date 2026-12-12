@@ -38,9 +38,8 @@ def service():
             return produce()
 
     fake = FakeStream()
-    getter = getattr(dependencies, "get_chat_stream_service", None)
-    if getter:
-        app.dependency_overrides[getter] = lambda: fake
+    getter = dependencies.get_chat_service
+    app.dependency_overrides[getter] = lambda: fake
     yield fake
     app.dependency_overrides.clear()
 

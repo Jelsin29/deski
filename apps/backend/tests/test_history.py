@@ -64,16 +64,16 @@ def test_history_contract():
     response = request("GET", "/chats")
     assert response.status_code == 200
     assert response.json() == [
+        dict(chats[0], created_at="2026-11-10T14:00:00Z"),
         dict(
             chats[1],
             created_at="2026-11-10T07:30:00Z",
             updated_at="2026-11-10T09:30:00Z",
         ),
-        dict(chats[0], created_at="2026-11-10T14:00:00Z"),
     ]
     response = request("GET", "/chats/c42/messages")
     assert response.status_code == 200
-    assert response.json() == messages[::-1]
+    assert response.json() == messages
     response = request("DELETE", "/chats/c42")
     assert response.status_code == 204
     assert response.content == b""
@@ -146,3 +146,29 @@ def test_history_unwired():
         response = request(method, path)
         assert response.status_code == 503
         assert response.json() == {"detail": "History service unavailable"}
+
+
+def test_local_history_lists_most_recently_updated_chat_first():
+    from asyncio import run
+    from unittest.mock import Mock
+
+    from app.services.history import HistoryRepository, LocalHistory
+
+    repository = Mock(spec=HistoryRepository)
+    repository.list_chats.return_value = [
+        {
+            "chat_id": chat_id,
+            "title": "",
+            "created_at": "2026-11-10T00:00:00Z",
+            "updated_at": updated_at,
+        }
+        for chat_id, updated_at in [
+            ("old", "2026-11-10T09:29:00Z"),
+            ("new", "2026-11-10T11:30:00+02:00"),
+            ("newest", "2026-11-10T10:00:00Z"),
+        ]
+    ]
+
+    chats = run(LocalHistory(repository).list_chats())
+
+    assert [chat.chat_id for chat in chats] == ["newest", "new", "old"]

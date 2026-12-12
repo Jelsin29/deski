@@ -10,7 +10,7 @@ from httpx import AsyncBaseTransport
 from starlette.exceptions import HTTPException
 
 from app.api.v1.contracts import ErrorResponse, Provider
-from app.api.v1.dependencies import LocalDocumentHTTPService, LocalTokenHTTPService
+from app.api.v1.dependencies import LocalTokenHTTPService
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
 from app.core.logging import get_logger
@@ -77,8 +77,7 @@ def create_app(
             credentials=credentials,
             providers=providers,
         )
-        application.state.document_lookup = documents
-        application.state.document_service = LocalDocumentHTTPService(documents)
+        application.state.document_service = documents
         application.state.history_service = history
         application.state.settings_service = settings
         try:
@@ -86,7 +85,6 @@ def create_app(
         finally:
             del application.state.chat_service
             del application.state.document_service
-            del application.state.document_lookup
             del application.state.history_service
             del application.state.settings_service
 
@@ -107,7 +105,6 @@ def create_app(
         if profile_token and fullmatch(r"[A-Za-z0-9_-]{43,}", profile_token)
         else None
     )
-    application.state.provider_credentials = credentials
     application.state.token_service = LocalTokenHTTPService(credentials)
     application.include_router(api_router, prefix="/api/v1")
     return application

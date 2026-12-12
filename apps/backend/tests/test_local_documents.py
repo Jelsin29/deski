@@ -12,7 +12,7 @@ from app.db.schema import APPLICATION_ID, SCHEMA_V1
 from app.db.sqlite import Database
 from app.main import create_app
 from app.services import StorageUnavailable
-from app.services.documents import Document, UnknownDocument
+from app.services.documents import Document, LocalDocuments, UnknownDocument
 
 TOKEN = "synthetic-profile-token-for-local-tests-only"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -25,6 +25,10 @@ PAYLOAD = {"document_name": " ../notes.txt ", "content": " Straße %_ \x00\n"}
 @pytest.fixture
 def path(tmp_path):
     return tmp_path / "profile" / "deski.sqlite3"
+
+
+def documents_in(path):
+    return LocalDocuments(DocumentStore(Database(path)))
 
 
 def client_for(path, token=TOKEN):
@@ -83,7 +87,7 @@ def test_deleting_the_last_chat_reference_removes_the_document_text(path):
                     ],
                 ),
             )
-        lookup = client.app.state.document_lookup
+        lookup = documents_in(path)
 
         # Deleting one of two chats keeps a document another chat still uses.
         response = client.delete("/api/v1/chats/first", headers=AUTH)
@@ -93,7 +97,6 @@ def test_deleting_the_last_chat_reference_removes_the_document_text(path):
             "shared.txt",
             "Straße shared body",
         )
-        assert run(lookup.search([shared_id], "STRASSE shared")) == [kept]
         # The solo upload had its last stored chat reference deleted with the chat.
         with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
             run(lookup.resolve([solo_id]))
@@ -163,7 +166,7 @@ def test_failed_chat_deletion_rolls_back_document_text_removal(path):
                 CREATE TRIGGER reject_document_removal AFTER DELETE ON message_documents
                 BEGIN SELECT RAISE(FAIL, 'private storage diagnostic'); END
                 """)
-        lookup = client.app.state.document_lookup
+        lookup = documents_in(path)
         response = client.delete("/api/v1/chats/chat", headers=AUTH)
         assert (response.status_code, response.content) == (
             503,
@@ -202,7 +205,7 @@ def test_deleting_a_legacy_chat_keeps_its_unstored_attachment_snapshot_rule(path
         assert (response.status_code, response.content) == (204, b"")
         # Legacy references without stored text are neither converted nor restored.
         with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
-            run(client.app.state.document_lookup.resolve(["legacy-id"]))
+            run(documents_in(path).resolve(["legacy-id"]))
         response = client.get("/api/v1/chats/legacy/messages", headers=AUTH)
         assert (response.status_code, response.content) == (
             404,
@@ -318,7 +321,7 @@ def test_v1_migration_preserves_prior_profile_or_rejects_unchanged(path, valid_s
                 [message.model_dump(mode="json")],
             )
             with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
-                run(client.app.state.document_lookup.resolve([" legacy id "]))
+                run(documents_in(path).resolve([" legacy id "]))
             assert post(client).status_code == 200
         response = client.get("/api/v1/health")
         assert (response.status_code, response.content) == (200, b'{"status":"ok"}')

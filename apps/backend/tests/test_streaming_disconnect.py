@@ -30,9 +30,8 @@ def test_live_disconnect_and_cancellation_close_upstream(disconnect):
 
                 return produce()
 
-        getter = getattr(dependencies, "get_chat_stream_service", None)
-        if getter:
-            app.dependency_overrides[getter] = lambda: Service()
+        getter = dependencies.get_chat_service
+        app.dependency_overrides[getter] = lambda: Service()
         body = json.dumps({"message": "Hi"}).encode()
         delivered = False
 

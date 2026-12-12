@@ -330,7 +330,6 @@ def test_settings_contract():
 
 
 def test_documents_contract():
-    from app.api.v1.contracts import DocumentResponse
     from app.api.v1.dependencies import get_document_service
 
     response = request(
@@ -341,11 +340,9 @@ def test_documents_contract():
     calls = []
 
     class FakeDocuments:
-        async def create(self, payload):
-            calls.append(payload.model_dump())
-            return DocumentResponse(
-                document_id="doc", document_name=payload.document_name
-            )
+        async def create(self, document_name, content):
+            calls.append({"document_name": document_name, "content": content})
+            return "doc"
 
     app.dependency_overrides[get_document_service] = lambda: FakeDocuments()
     try:

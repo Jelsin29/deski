@@ -24,7 +24,8 @@ class LocalHistory:
 
     async def list_chats(self) -> list[ChatSummary]:
         rows = await to_thread(self.repository.list_chats)
-        return TypeAdapter(list[ChatSummary]).validate_python(rows)
+        chats = TypeAdapter(list[ChatSummary]).validate_python(rows)
+        return sorted(chats, key=lambda chat: chat.updated_at, reverse=True)
 
     async def messages(self, chat_id: str) -> list[HistoryMessage]:
         rows = await to_thread(self.repository.messages, chat_id)

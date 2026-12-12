@@ -42,10 +42,3 @@ class LocalDocuments:
             return [records[document_id] for document_id in selection]
         except KeyError:
             raise UnknownDocument from None
-
-    async def search(self, document_ids: Sequence[str], query: str) -> list[Document]:
-        selected = await self.resolve(document_ids)
-        if not query.strip():
-            return []
-        needle = query.casefold()
-        return [record for record in selected if needle in record.content.casefold()]

@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.services.credentials import is_bearer_credential
+
 # Intentional budgets for interactive chat: httpx's defaults (5s per read)
 # expire legitimate completions, so every outbound call gets a finite connect,
 # per-read inactivity and overall operation budget. Failures stay generic and
@@ -75,14 +77,6 @@ def transport_timeouts() -> httpx.Timeout:
         write=WRITE_TIMEOUT_SECONDS,
         pool=POOL_TIMEOUT_SECONDS,
     )
-
-
-@asynccontextmanager
-async def operation_budget() -> AsyncIterator[None]:
-    """Bound a whole provider operation; expiry fails without provider detail."""
-
-    async with asyncio.timeout(OPERATION_BUDGET_SECONDS):
-        yield
 
 
 class BoundedDeltas:
@@ -172,9 +166,12 @@ async def request_response(
     *,
     endpoint: httpx.URL,
     transport: httpx.AsyncBaseTransport | None,
+    credential: str,
     headers: Mapping[str, str],
     body: Mapping[str, object],
 ) -> AsyncIterator[httpx.Response]:
+    if not is_bearer_credential(credential):
+        raise ProviderError()
     async with AsyncExitStack() as stack:
         client = await stack.enter_async_context(
             httpx.AsyncClient(
@@ -196,6 +193,29 @@ async def request_response(
         if not response.is_success:
             raise classify_status(response.status_code)
         yield response
+
+
+async def complete_text(
+    response_context: AbstractAsyncContextManager[httpx.Response],
+    extract: Callable[[object], str],
+) -> str:
+    """Read one non-streaming response and extract its text within the budget."""
+
+    try:
+        async with (
+            asyncio.timeout(OPERATION_BUDGET_SECONDS),
+            response_context as response,
+        ):
+            try:
+                await response.aread()
+                return extract(response.json())
+            except (httpx.HTTPError, ValueError, RecursionError):
+                pass
+            raise ProviderError()
+    except TimeoutError:
+        # Raise outside the handler so the failure stays context-free.
+        pass
+    raise ProviderError()
 
 
 @asynccontextmanager

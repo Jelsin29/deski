@@ -1,4 +1,4 @@
-"""Provisional HTTP contracts; move domain models only with their future owners."""
+"""Request, response and stream models shared by the HTTP routes and services."""
 
 from datetime import UTC
 from enum import StrEnum
@@ -18,10 +18,7 @@ from pydantic import (
 NonblankMessage = Annotated[
     str, StringConstraints(min_length=1, max_length=10000, pattern=r"\S")
 ]
-# User input keeps the published 1–10,000 cap; assistant replies keep the same
-# nonblank validation at a larger ceiling so normal provider output is accepted
-# consistently across completion, streaming and history instead of failing
-# validation.
+# Assistant replies keep the nonblank rule at a larger cap than user input.
 MAX_ASSISTANT_CHARS = 100_000
 AssistantMessage = Annotated[
     str,
