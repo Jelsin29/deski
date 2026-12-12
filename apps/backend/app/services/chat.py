@@ -88,13 +88,17 @@ def recent_history(
     Messages are taken from the newest backwards and the first one that does not
     fit ends the window, so the result is always a contiguous recent suffix. A
     single message larger than the budget is dropped whole, never truncated
-    mid-text, and so is everything older than it.
+    mid-text, and so is everything older than it. The window never opens with
+    an assistant reply, because providers expect the conversation to start
+    with a user turn.
     """
     used = 0
     start = len(history)
     while start > 0 and used + len(history[start - 1].content) <= budget:
         start -= 1
         used += len(history[start].content)
+    while start < len(history) and history[start].role == "assistant":
+        start += 1
     return history[start:]
 
 

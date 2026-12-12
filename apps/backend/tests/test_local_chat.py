@@ -496,6 +496,17 @@ def test_recent_history_drops_a_message_larger_than_the_budget_whole():
     assert recent_history(items, 10) == []
 
 
+def test_recent_history_never_starts_with_an_assistant_reply():
+    # Providers such as Anthropic require the conversation to open with a user turn.
+    items = [
+        message("question", "user", "10:00"),
+        message("answer", "assistant", "10:01"),
+        message("follow", "user", "10:02"),
+    ]
+
+    assert recent_history(items, 12) == items[2:]
+
+
 def test_stream_events_carry_the_chat_and_the_persisted_message_id(ready_client):
     client, _, replies = ready_client
     replies.append(lambda: openai_stream("second answer"))
