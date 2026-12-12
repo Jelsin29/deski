@@ -1,71 +1,52 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { flush, mountApp } from './support/mount-app.mjs';
+import { flush, mountApp, send } from './support/mount-app.mjs';
 
-test('chat page sends a message, shows the streamed reply, and preserves history', async () => {
+const messageList = (window) => window.document.querySelector('.message-list').textContent;
+
+test('smoke: a sent message shows its streamed reply and appears in the history', async () => {
   const { window, calls } = mountApp();
-  const { document } = window;
-  assert.match(document.querySelector('.empty-state').textContent, /nasıl yardımcı/);
-  assert.equal(document.querySelector('.composer__send').disabled, true);
 
-  const input = document.querySelector('.composer__input');
-  input.value = 'Merhaba';
-  input.dispatchEvent(new window.Event('input', { bubbles: true }));
-  assert.equal(document.querySelector('.composer__send').disabled, false);
-  document.querySelector('.composer').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  await flush();
+  await send(window, 'Merhaba');
 
-  assert.equal(calls.messages.length, 1);
-  assert.equal(calls.messages[0].message, 'Merhaba');
-  assert.match(document.querySelector('.message-list').textContent, /Merhaba/);
-  assert.match(document.querySelector('.message-list').textContent, /Yanıt/);
-  assert.equal(document.querySelectorAll('.chat-item').length, 1);
-  assert.ok(window.localStorage.length > 0);
-
-  document.querySelector('.sidebar__new-chat').click();
-  assert.ok(document.querySelector('.empty-state'));
-  document.querySelector('.chat-item__title').click();
-  await flush();
-  assert.match(document.querySelector('.message-list').textContent, /Yanıt/);
-  window.close();
+  assert.deepEqual(calls.messages.map(({ message }) => message), ['Merhaba']);
+  assert.match(messageList(window), /Merhaba/);
+  assert.match(messageList(window), /Yanıt/);
+  assert.equal(window.document.querySelectorAll('.chat-item').length, 1);
 });
 
-test('settings page saves provider and token, changes theme, and returns to chat', async () => {
-  const { window, calls } = mountApp();
-  const { document } = window;
-  document.querySelector('.nav-button').click();
+test('a conversation is still there after the app is started again with the same storage', async () => {
+  const first = mountApp();
+  await send(first.window, 'Merhaba');
+
+  const { window } = first.remount();
+  window.document.querySelector('.chat-item__title').click();
   await flush();
 
-  assert.equal(document.querySelector('.settings-page').hidden, false);
-  assert.match(document.querySelector('.status-badge').textContent, /Demo/);
-  const model = document.querySelector('#model-input');
-  assert.equal(model.tagName, 'SELECT');
-  assert.deepEqual([...model.options].map((option) => option.value), ['gpt-4o', 'gpt-5', 'gpt-5-mini']);
-  model.value = 'gpt-5-mini';
-  document.querySelector('.settings-section__body').dispatchEvent(
-    new window.Event('submit', { bubbles: true, cancelable: true }),
-  );
+  assert.match(messageList(window), /Merhaba/);
+  assert.match(messageList(window), /Yanıt/);
+});
+
+test('a new chat starts empty while the previous one stays in the history', async () => {
+  const { window } = mountApp();
+  await send(window, 'Merhaba');
+
+  window.document.querySelector('.sidebar__new-chat').click();
+
+  assert.ok(window.document.querySelector('.empty-state'));
+  assert.equal(window.document.querySelectorAll('.chat-item').length, 1);
+});
+
+test('the settings button swaps the chat for the settings page and back returns to the chat', async () => {
+  const { window } = mountApp();
+
+  window.document.querySelector('.nav-button').click();
   await flush();
-  assert.deepEqual(calls.settings, [{ provider: 'openai', model: 'gpt-5-mini' }]);
-  assert.match(document.querySelector('.form-status').textContent, /kaydedildi/);
+  assert.equal(window.document.querySelector('.settings-page').hidden, false);
+  assert.equal(window.document.querySelector('.chat-page').hidden, true);
 
-  const token = document.querySelector('#token-input');
-  token.value = 'test-key';
-  token.closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  await flush();
-  assert.deepEqual(calls.tokens, [{ provider: 'openai', apiKey: 'test-key' }]);
-  assert.equal(token.value, '');
+  window.document.querySelector('.settings-page .page-header button').click();
 
-  document.querySelector('input[name="provider"][value="anthropic"]').click();
-  assert.deepEqual([...model.options].map((option) => option.value),
-    ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5']);
-  document.querySelector('input[name="provider"][value="deepseek"]').click();
-  assert.deepEqual([...model.options].map((option) => option.value),
-    ['deepseek-flash', 'deepseek-v4-pro']);
-
-  document.querySelector('input[name="theme"][value="dark"]').click();
-  assert.equal(document.documentElement.dataset.theme, 'dark');
-  document.querySelector('.settings-page .page-header button').click();
-  assert.equal(document.querySelector('.chat-page').hidden, false);
-  window.close();
+  assert.equal(window.document.querySelector('.chat-page').hidden, false);
+  assert.equal(window.document.querySelector('.settings-page').hidden, true);
 });

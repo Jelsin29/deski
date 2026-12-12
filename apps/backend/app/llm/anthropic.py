@@ -7,6 +7,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 import httpx
 
 from app.llm.common import (
+    DEFAULT_BUDGETS,
+    Budgets,
     ProviderError,
     complete_text,
     data_events,
@@ -87,9 +89,11 @@ class AnthropicChatAdapter:
         *,
         endpoint: str = DEFAULT_ANTHROPIC_ENDPOINT,
         transport: httpx.AsyncBaseTransport | None = None,
+        budgets: Budgets = DEFAULT_BUDGETS,
     ) -> None:
         self._endpoint = validate_endpoint(endpoint)
         self._transport = transport
+        self._budgets = budgets
 
     def _request(
         self,
@@ -102,6 +106,7 @@ class AnthropicChatAdapter:
         return request_response(
             endpoint=self._endpoint,
             transport=self._transport,
+            budgets=self._budgets,
             credential=credential,
             headers={
                 "x-api-key": credential,
@@ -124,6 +129,7 @@ class AnthropicChatAdapter:
                 model=model, messages=messages, credential=credential, stream=False
             ),
             _extract_text_blocks,
+            self._budgets,
         )
 
     @asynccontextmanager
@@ -135,5 +141,6 @@ class AnthropicChatAdapter:
                 model=model, messages=messages, credential=credential, stream=True
             ),
             _deltas,
+            self._budgets,
         ) as deltas:
             yield deltas

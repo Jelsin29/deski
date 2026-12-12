@@ -3,7 +3,7 @@ from typing import Any, Protocol
 
 from pydantic import TypeAdapter
 
-from app.api.v1.contracts import ChatSummary, HistoryMessage
+from app.domain import ChatSummary, HistoryMessage
 
 
 class ChatNotFound(Exception):

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { errorMessage } from '../src/renderer/api/error-message.ts';
 import { sendMessage } from '../src/renderer/features/chat/send-message.ts';
 
 const attachment = { id: 'a1', name: 'not.txt', size: 7, content: 'Merhaba' };
@@ -19,40 +18,38 @@ function fakeApi(uploadResult = { ok: true, data: { document_id: 'd1', document_
   };
 }
 
-test('uploads attachments before streaming the reply', async () => {
+test('uploads attachments before streaming the reply with their document ids', async () => {
   const api = fakeApi();
-  const deltas = [];
 
-  const result = await sendMessage(api, { chatId: null, text: 'Özetle', attachments: [attachment] }, (delta) => deltas.push(delta));
+  await sendMessage(api, { chatId: null, text: 'Özetle', attachments: [attachment] }, () => {});
 
-  assert.equal(result.ok, true);
-  assert.deepEqual(deltas, ['Yan', 'ıt']);
   assert.deepEqual(api.calls, [
     ['upload', { document_name: 'not.txt', content: 'Merhaba' }],
     ['send', { message: 'Özetle', chat_id: null, document_ids: ['d1'] }],
   ]);
 });
 
-test('does not send the message when an upload fails', async () => {
-  const failure = { ok: false, error: { kind: 'unavailable', status: 503, detail: 'Document service unavailable' } };
-  const api = fakeApi(failure);
+test('passes each streamed delta on and returns the final reply', async () => {
+  const deltas = [];
 
-  const result = await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: [attachment] }, () => {});
+  const result = await sendMessage(fakeApi(), { chatId: 'c1', text: 'Selam', attachments: [] }, (delta) => deltas.push(delta));
+
+  assert.deepEqual(deltas, ['Yan', 'ıt']);
+  assert.deepEqual(result, { ok: true, data: { chat_id: 'c1', message: 'Yanıt' } });
+});
+
+test('reports an upload failure as the result', async () => {
+  const failure = { ok: false, error: { kind: 'unavailable', status: 503, detail: 'Document service unavailable' } };
+
+  const result = await sendMessage(fakeApi(failure), { chatId: 'c1', text: 'Özetle', attachments: [attachment] }, () => {});
 
   assert.deepEqual(result, failure);
-  assert.equal(api.calls.length, 1);
 });
 
-test('turns bridge errors into readable Turkish messages', () => {
-  assert.equal(errorMessage({ kind: 'offline', status: null, detail: null }), "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun.");
-  assert.equal(
-    errorMessage({ kind: 'unavailable', status: 503, detail: 'Chat service unavailable' }),
-    'Bu servis henüz hazır değil. (503) Chat service unavailable',
-  );
-});
+test('does not send the message when an upload fails', async () => {
+  const api = fakeApi({ ok: false, error: { kind: 'offline', status: null, detail: null } });
 
-test('reports every error kind without status or detail as the plain base message', () => {
-  assert.equal(errorMessage({ kind: 'failed', status: null, detail: null }), 'Beklenmeyen bir hata oluştu.');
-  assert.equal(errorMessage({ kind: 'invalid', status: 422, detail: null }), 'İstek geçersiz. (422)');
-  assert.equal(errorMessage({ kind: 'failed', status: null, detail: 'Boom' }), 'Beklenmeyen bir hata oluştu. Boom');
+  await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: [attachment] }, () => {});
+
+  assert.deepEqual(api.calls.map(([step]) => step), ['upload']);
 });

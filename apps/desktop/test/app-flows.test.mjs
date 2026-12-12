@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { flush, mountApp, send } from './support/mount-app.mjs';
+import { createApp } from '../src/renderer/app.ts';
+import { installDom } from './support/dom.mjs';
+import { FIXED_NOW, flush, mountApp, send } from './support/mount-app.mjs';
 
-const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const hoursAgo = (hours) => new Date(FIXED_NOW.getTime() - hours * 3_600_000).toISOString();
 const storedChats = (...chats) => ({ 'deski.chats.v1': JSON.stringify(chats) });
 const chat = (id, overrides = {}) => ({
   id, remoteId: null, title: `Sohbet ${id}`, updatedAt: hoursAgo(1), messages: [], ...overrides,
@@ -11,7 +13,7 @@ const titles = (window) => [...window.document.querySelectorAll('.chat-item__tit
 const messages = (window) => window.document.querySelector('.message-list').textContent;
 const failure = (kind, status = null, detail = null) => ({ ok: false, error: { kind, status, detail } });
 
-test('a failed reply is shown as an error message, kept in history and not tied to a remote chat', async () => {
+test('a failed reply is shown as an error message with its reason', async () => {
   const { window } = mountApp({ streamMessage: async () => failure('unavailable', 503, 'Chat service unavailable') });
 
   await send(window, 'Merhaba');
@@ -19,9 +21,33 @@ test('a failed reply is shown as an error message, kept in history and not tied 
   const error = window.document.querySelector('.message__body--error');
   assert.equal(error.textContent, 'Bu servis henüz hazır değil. (503) Chat service unavailable');
   assert.ok(error.querySelector('svg'));
-  const saved = JSON.parse(window.localStorage.getItem('deski.chats.v1'));
-  assert.equal(saved[0].remoteId, null);
-  assert.equal(saved[0].messages[1].failed, true);
+});
+
+test('a failed reply stays in the history after the app is started again', async () => {
+  const first = mountApp({ streamMessage: async () => failure('offline') });
+  await send(first.window, 'Merhaba');
+
+  const { window } = first.remount();
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.match(messages(window), /Merhaba/);
+  assert.ok(window.document.querySelector('.message__body--error'));
+});
+
+test('a failed reply does not tie the chat to a remote chat', async () => {
+  const requests = [];
+  const { window } = mountApp({
+    streamMessage: async (request) => {
+      requests.push(request);
+      return failure('offline');
+    },
+  });
+
+  await send(window, 'Bir');
+  await send(window, 'İki');
+
+  assert.deepEqual(requests.map(({ chat_id }) => chat_id), [null, null]);
 });
 
 test('a reply stream that went silent is reported as a timeout, not a generic failure', async () => {
@@ -31,8 +57,6 @@ test('a reply stream that went silent is reported as a timeout, not a generic fa
 
   const error = window.document.querySelector('.message__body--error');
   assert.equal(error.textContent, 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.');
-  const saved = JSON.parse(window.localStorage.getItem('deski.chats.v1'));
-  assert.equal(saved[0].messages[1].failed, true);
 });
 
 test('a successful reply links the local chat to its remote id and answers follow-ups in that chat', async () => {
@@ -147,7 +171,14 @@ test('deleting a local chat removes it and returns to the empty chat when it was
   assert.deepEqual(titles(window), ['Sohbet b']);
   assert.ok(window.document.querySelector('.empty-state'));
   assert.deepEqual(calls.deleted, []);
-  assert.deepEqual(JSON.parse(window.localStorage.getItem('deski.chats.v1')).map(({ id }) => id), ['b']);
+});
+
+test('a deleted local chat stays deleted after the app is started again', async () => {
+  const { window, remount } = mountApp({}, { storage: storedChats(chat('a'), chat('b', { updatedAt: hoursAgo(3) })) });
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(titles(remount().window), ['Sohbet b']);
 });
 
 test('deleting another chat keeps the open chat open', async () => {
@@ -177,7 +208,7 @@ test('deleting a synced chat deletes it on the backend too', async () => {
 test('a remote-backed chat stays when the backend cannot confirm the delete', async () => {
   for (const kind of ['offline', 'unavailable']) {
     const deleted = [];
-    const { window, calls } = mountApp(
+    const { window, calls, remount } = mountApp(
       {
         backendMode: 'live',
         deleteChat: async (chatId) => {
@@ -198,13 +229,13 @@ test('a remote-backed chat stays when the backend cannot confirm the delete', as
       ? "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun."
       : 'Bu servis henüz hazır değil.'], kind);
     assert.deepEqual(titles(window), ['Sohbet a'], kind);
-    assert.equal(JSON.parse(window.localStorage.getItem('deski.chats.v1'))[0].remoteId, 'remote-a', kind);
+    assert.deepEqual(titles(remount().window), ['Sohbet a'], kind);
   }
 });
 
 test('a remote-backed chat the backend reports as already deleted (404) is removed locally', async () => {
   const deleted = [];
-  const { window, calls } = mountApp(
+  const { window, calls, remount } = mountApp(
     {
       backendMode: 'live',
       deleteChat: async (chatId) => {
@@ -222,7 +253,7 @@ test('a remote-backed chat the backend reports as already deleted (404) is remov
   assert.deepEqual(deleted, ['remote-a']);
   assert.deepEqual(calls.alerts, []);
   assert.deepEqual(titles(window), []);
-  assert.deepEqual(JSON.parse(window.localStorage.getItem('deski.chats.v1')), []);
+  assert.deepEqual(titles(remount().window), []);
 });
 
 test('a backend rejection of the delete keeps the chat and tells the user', async () => {
@@ -535,4 +566,59 @@ test('messages that arrive while the reply of that chat is pending are not appli
   await flush();
 
   assert.match(messages(window), /Selam/);
+});
+
+test('the history is grouped relative to the injected clock', async () => {
+  const { window } = mountApp({}, { storage: storedChats(chat('a')) });
+
+  assert.equal(window.document.querySelector('.chat-group__label').textContent, 'Bugün');
+});
+
+test('a later injected clock moves the same chat to an older group', async () => {
+  const { window } = mountApp({}, {
+    storage: storedChats(chat('a')),
+    now: () => new Date(FIXED_NOW.getTime() + 2 * 24 * 3_600_000),
+  });
+
+  assert.equal(window.document.querySelector('.chat-group__label').textContent, 'Önceki 7 gün');
+});
+
+test('without an injected environment the app confirms and warns through the window it lives in', async () => {
+  const window = installDom();
+  const warnings = [];
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  window.confirm = () => true;
+  window.alert = (message) => warnings.push(message);
+  window.localStorage.setItem('deski.chats.v1', JSON.stringify([chat('a', { remoteId: 'remote-a' })]));
+  const bridge = {
+    platform: 'darwin',
+    backendMode: 'live',
+    listChats: async () => ({ ok: true, data: [] }),
+    deleteChat: async () => failure('offline'),
+    streamMessage: async () => failure('offline'),
+  };
+
+  createApp(window.document.getElementById('app'), bridge, window.localStorage);
+  await flush();
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(warnings, ["Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun."]);
+  assert.deepEqual(titles(window), ['Sohbet a']);
+});
+
+test('without an injected environment a new message still gets an id and a send time', async () => {
+  const window = installDom();
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  const bridge = {
+    platform: 'darwin',
+    backendMode: 'fake',
+    streamMessage: async () => failure('offline'),
+  };
+  createApp(window.document.getElementById('app'), bridge, window.localStorage);
+
+  await send(window, 'Merhaba');
+
+  assert.equal(titles(window).length, 1);
+  assert.ok(window.document.querySelector('.message__body--error'));
 });

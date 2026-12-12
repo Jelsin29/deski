@@ -2,7 +2,7 @@ import os
 import sqlite3
 import stat
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -17,14 +17,21 @@ from app.db.schema import (
 from app.services import StorageUnavailable
 
 
-def profile_database_path() -> Path:
-    home = Path.home()
-    if sys.platform == "darwin":
+def profile_database_path(
+    *,
+    platform: str = sys.platform,
+    os_name: str = os.name,
+    environ: Mapping[str, str] = os.environ,
+    home: Path | None = None,
+) -> Path:
+    """Where the profile database lives; pure over the platform inputs."""
+    home = home or Path.home()
+    if platform == "darwin":
         root = home / "Library" / "Application Support"
-    elif os.name == "nt":
-        root = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    elif os_name == "nt":
+        root = Path(environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
     else:
-        root = Path(os.environ.get("XDG_DATA_HOME", ""))
+        root = Path(environ.get("XDG_DATA_HOME", ""))
         if not root.is_absolute():
             root = home / ".local" / "share"
     return root / "Deski" / "deski.sqlite3"

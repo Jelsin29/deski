@@ -1,7 +1,7 @@
 from asyncio import to_thread
 from typing import Protocol
 
-from app.api.v1.contracts import SettingsPatch, SettingsResponse
+from app.domain import SettingsPatch, SettingsResponse
 
 
 class SettingsRepository(Protocol):

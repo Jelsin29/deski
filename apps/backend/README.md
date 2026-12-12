@@ -224,7 +224,10 @@ for exact commands, lifecycle guarantees, packaging limits, and unverified platf
 - `app/main.py`: ASGI application composition and router registration.
 - `app/api/v1/`: central router, HTTP contracts, Protocols and dependency getters;
   keep transport concerns here. These schemas are provisional boundary models.
-- `app/services/`: History, Documents, and Settings operations behind repository ports.
+- `app/domain.py`: models shared by routes, services and storage; services and
+  `app/db/` import from here, never from `app/api/`. `app/core/` holds pure helpers.
+- `app/services/`: History, Documents, and Settings operations behind repository ports; clock, id source and provider time budgets are injectable
+  (`now`, `new_id`, `Budgets`) with production defaults.
 - `app/db/`: SQLite schema, adapters, and transaction boundaries.
 - `tests/`: observable API behavior in process, including real SQLite.
 

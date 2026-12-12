@@ -5,13 +5,13 @@ import sqlite3
 import stat
 import sys
 from contextlib import closing
+from pathlib import Path
 from shutil import copy2
 from types import SimpleNamespace
 
 import pytest
 
 from app.api.v1.contracts import HistoryMessage
-from app.db import sqlite
 from app.db.history import append_message, create_chat
 from app.db.schema import APPLICATION_ID, SCHEMA_V2, VERSION
 from app.db.sqlite import Database, profile_database_path
@@ -466,70 +466,56 @@ def test_a_replacement_database_is_refused(
 # --- where the profile lives ------------------------------------------------
 
 
-@pytest.fixture
-def profile_roots(tmp_path, monkeypatch):
-    """A home directory and a custom data root; no platform variable is set."""
-    home = tmp_path / "home"
-    for variable in ("XDG_DATA_HOME", "LOCALAPPDATA"):
-        monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    return SimpleNamespace(home=home, custom=tmp_path / "custom")
+HOME = Path("/profile-home")
+CUSTOM = Path("/custom-root")
+
+
+def profile_path(**inputs):
+    inputs = {"platform": "linux", "os_name": "posix", "environ": {}} | inputs
+    return profile_database_path(home=HOME, **inputs)
 
 
 def expected_path(root):
     return root / "Deski" / "deski.sqlite3"
 
 
-@posix_only
-def test_macos_keeps_the_profile_in_application_support(profile_roots, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "darwin")
-
-    assert profile_database_path() == expected_path(
-        profile_roots.home / "Library" / "Application Support"
+def test_macos_keeps_the_profile_in_application_support():
+    assert profile_path(platform="darwin") == expected_path(
+        HOME / "Library" / "Application Support"
     )
 
 
-@posix_only
-def test_linux_honors_an_absolute_xdg_data_home(profile_roots, monkeypatch):
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setenv("XDG_DATA_HOME", str(profile_roots.custom))
-
-    assert profile_database_path() == expected_path(profile_roots.custom)
+def test_linux_honors_an_absolute_xdg_data_home():
+    assert profile_path(environ={"XDG_DATA_HOME": str(CUSTOM)}) == expected_path(CUSTOM)
 
 
-@posix_only
 @pytest.mark.parametrize("xdg", [None, "relative"], ids=["unset", "relative"])
-def test_linux_falls_back_to_the_home_data_directory(profile_roots, monkeypatch, xdg):
-    monkeypatch.setattr(sys, "platform", "linux")
-    if xdg is not None:
-        monkeypatch.setenv("XDG_DATA_HOME", xdg)
+def test_linux_falls_back_to_the_home_data_directory(xdg):
+    environ = {} if xdg is None else {"XDG_DATA_HOME": xdg}
 
-    assert profile_database_path() == expected_path(
-        profile_roots.home / ".local" / "share"
+    assert profile_path(environ=environ) == expected_path(HOME / ".local" / "share")
+
+
+def test_windows_honors_localappdata():
+    environ = {"LOCALAPPDATA": str(CUSTOM)}
+
+    assert profile_path(platform="win32", os_name="nt", environ=environ) == (
+        expected_path(CUSTOM)
     )
 
 
-@pytest.fixture
-def windows(monkeypatch):
-    """Make the path code see Windows without changing the real ``os`` module.
-
-    pathlib picks its path flavour from ``os.name`` on every call, so patching
-    it globally would break every ``Path`` created while the test runs.
-    """
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(sqlite, "os", SimpleNamespace(name="nt", environ=os.environ))
+def test_windows_falls_back_to_the_home_appdata_directory():
+    assert profile_path(platform="win32", os_name="nt") == expected_path(
+        HOME / "AppData" / "Local"
+    )
 
 
-def test_windows_honors_localappdata(profile_roots, windows, monkeypatch):
-    monkeypatch.setenv("LOCALAPPDATA", str(profile_roots.custom))
-
-    assert profile_database_path() == expected_path(profile_roots.custom)
-
-
-def test_windows_falls_back_to_the_home_appdata_directory(profile_roots, windows):
-    assert profile_database_path() == expected_path(
-        profile_roots.home / "AppData" / "Local"
+def test_the_profile_defaults_to_the_running_platform_and_user_home():
+    assert profile_database_path() == profile_database_path(
+        platform=sys.platform,
+        os_name=os.name,
+        environ=os.environ,
+        home=Path.home(),
     )
 
 

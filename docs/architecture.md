@@ -13,6 +13,7 @@ start both. The desktop does not manage the backend process lifecycle.
 | `apps/desktop/src/renderer/` | Framework-free TypeScript chat UI (features, Atomic Design components, pages) |
 | `apps/backend/app/main.py` | FastAPI application composition and router registration |
 | `apps/backend/app/api/v1/` | Versioned HTTP contracts and routes; unavailable services return 503 |
+| `apps/backend/app/domain.py` | Models shared by routes, services and storage (no HTTP or SQL imports) |
 | `apps/backend/app/services/` | History, Documents, and Settings use cases with repository ports |
 | `apps/backend/app/db/` | Local SQLite schema, transactions, and repository adapters |
 | `packages/api-types/` | Generated declarations from public `app.openapi()` |

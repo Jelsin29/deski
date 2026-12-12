@@ -8,9 +8,9 @@ from dataclasses import dataclass
 import httpx
 import pytest
 
-from app.llm import common
 from app.llm.anthropic import AnthropicChatAdapter
 from app.llm.common import (
+    Budgets,
     ProviderAuthError,
     ProviderError,
     ProviderRateLimitError,
@@ -246,15 +246,14 @@ def test_an_invalid_credential_is_rejected_before_any_request(provider, run):
 # --- time budgets -----------------------------------------------------------
 
 
-def test_a_completion_that_never_arrives_fails_at_the_operation_budget(
-    provider, monkeypatch
-):
-    monkeypatch.setattr(common, "OPERATION_BUDGET_SECONDS", STALL_BUDGET)
+def test_a_completion_that_never_arrives_fails_at_the_operation_budget(provider):
 
     async def never_answers(_):
         await asyncio.Future()
 
-    adapter, _ = adapter_for(provider, never_answers)
+    adapter, _ = adapter_for(
+        provider, never_answers, budgets=Budgets(operation=STALL_BUDGET)
+    )
 
     with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
         run_completion(adapter, provider.call())
@@ -262,12 +261,11 @@ def test_a_completion_that_never_arrives_fails_at_the_operation_budget(
     assert error.value.__context__ is None
 
 
-def test_a_stream_that_stalls_fails_at_the_read_budget_and_is_closed(
-    provider, monkeypatch
-):
-    monkeypatch.setattr(common, "READ_TIMEOUT_SECONDS", STALL_BUDGET)
+def test_a_stream_that_stalls_fails_at_the_read_budget_and_is_closed(provider):
     body = FixtureStream([], stall=True)
-    adapter, _ = adapter_for(provider, event_stream(body))
+    adapter, _ = adapter_for(
+        provider, event_stream(body), budgets=Budgets(read=STALL_BUDGET)
+    )
 
     with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
         run_stream(adapter, provider.call())
@@ -276,12 +274,9 @@ def test_a_stream_that_stalls_fails_at_the_read_budget_and_is_closed(
     assert body.closed
 
 
-def test_a_stream_beyond_the_operation_budget_fails_and_is_closed(
-    provider, monkeypatch
-):
-    monkeypatch.setattr(common, "OPERATION_BUDGET_SECONDS", 0)
+def test_a_stream_beyond_the_operation_budget_fails_and_is_closed(provider):
     body = FixtureStream([provider.delta()], stall=True)
-    adapter, _ = adapter_for(provider, event_stream(body))
+    adapter, _ = adapter_for(provider, event_stream(body), budgets=Budgets(operation=0))
 
     with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
         run_stream(adapter, provider.call())

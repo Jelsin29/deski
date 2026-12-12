@@ -2,8 +2,7 @@
 // POST /documents as content, because the backend contract never accepts
 // filesystem paths.
 
-/** Matches the backend limit on document content (characters). */
-export const MAX_DOCUMENT_LENGTH = 1_000_000;
+import { LIMITS } from '../../../shared/limits.ts';
 
 /** File types the picker suggests; content is still validated after reading. */
 export const ACCEPTED_FILE_TYPES = [
@@ -26,7 +25,7 @@ export type AttachmentResult =
   | { ok: false; name: string; problem: AttachmentProblem };
 
 export function findContentProblem(content: string): AttachmentProblem | null {
-  if (content.length > MAX_DOCUMENT_LENGTH) return 'tooLarge';
+  if (content.length > LIMITS.documentContent) return 'tooLarge';
   // Binary files decode with NUL characters or replacement characters.
   if (content.includes('\u0000') || content.includes('\uFFFD')) return 'notText';
   if (content.trim().length === 0) return 'empty';
@@ -35,7 +34,7 @@ export function findContentProblem(content: string): AttachmentProblem | null {
 
 export async function readAttachment(file: File, id: string): Promise<AttachmentResult> {
   // UTF-8 uses at most 4 bytes per character; skip reading files that cannot fit.
-  if (file.size > MAX_DOCUMENT_LENGTH * 4) return { ok: false, name: file.name, problem: 'tooLarge' };
+  if (file.size > LIMITS.documentContent * 4) return { ok: false, name: file.name, problem: 'tooLarge' };
 
   let content: string;
   try {

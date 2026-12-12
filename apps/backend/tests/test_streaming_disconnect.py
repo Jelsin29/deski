@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.api.v1 import contracts, dependencies
-from app.main import app, create_app
+from app.main import create_app
 
 STREAM_PATH = "/api/v1/chat/stream"
 START_FRAME = b'event: start\ndata: {"chat_id":"c"}\n\n'
@@ -87,7 +87,7 @@ def stalled_chat(override):
     return chat
 
 
-def test_a_client_disconnect_closes_the_upstream_stream(stalled_chat):
+def test_a_client_disconnect_closes_the_upstream_stream(app, stalled_chat):
     async def scenario():
         client = AsgiClient(spec_version="2.3")
         request = client.call(app)
@@ -105,7 +105,7 @@ def test_a_client_disconnect_closes_the_upstream_stream(stalled_chat):
     assert client.response_body == START_FRAME
 
 
-def test_cancelling_the_request_closes_the_upstream_stream(stalled_chat):
+def test_cancelling_the_request_closes_the_upstream_stream(app, stalled_chat):
     async def scenario():
         client = AsgiClient(spec_version="2.3")
         request = client.call(app)

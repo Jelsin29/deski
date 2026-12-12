@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { createComposer } from '../src/renderer/components/organisms/composer.ts';
+import { LIMITS } from '../src/shared/limits.ts';
+import { installDom } from './support/dom.mjs';
 import { flush, mountApp, send } from './support/mount-app.mjs';
 
 const upload = (calls) => async (request) => {
@@ -158,4 +161,44 @@ test('a file picker that reports no files adds nothing', async () => {
 
   assert.equal(window.document.querySelectorAll('.attachment-chip').length, 0);
   assert.equal(window.document.querySelector('.composer__attachments').hidden, true);
+});
+
+test('gives every chosen file the id the injected generator provides', async () => {
+  const window = installDom();
+  const submitted = [];
+  let counter = 0;
+  const composer = createComposer({ onSubmit: (_text, attachments) => submitted.push(attachments) }, () => `id-${++counter}`);
+
+  await composer.addFiles([new File(['bir'], 'a.txt'), new File(['iki'], 'b.txt')]);
+  const input = composer.element.querySelector('.composer__input');
+  input.value = 'Selam';
+  input.dispatchEvent(new window.Event('input'));
+  composer.element.dispatchEvent(new window.Event('submit', { cancelable: true }));
+
+  assert.deepEqual(submitted[0].map(({ id, name }) => [id, name]), [['id-1', 'a.txt'], ['id-2', 'b.txt']]);
+});
+
+const unreadable = { name: 'locked.txt', size: 10, text: async () => { throw new Error('denied'); } };
+const oversized = { name: 'dump.txt', size: LIMITS.documentContent * 4 + 1, text: async () => '' };
+
+test.each([
+  ['a binary file', new File([new Uint8Array([1, 0, 2])], 'logo.png'), 'logo.png bir metin dosyası değil.'],
+  ['an empty file', new File(['  '], 'bos.txt'), 'bos.txt boş.'],
+  ['a file too large to hold a document', oversized, 'dump.txt çok büyük. En fazla 1 MB metin eklenebilir.'],
+  ['a file that cannot be read', unreadable, 'locked.txt okunamadı.'],
+])('explains in Turkish why %s was not attached', async (_name, file, expected) => {
+  const { window } = mountApp();
+
+  await chooseFiles(window, [file]);
+
+  assert.deepEqual(
+    [...window.document.querySelectorAll('.composer__problems .notice')].map((node) => node.textContent),
+    [expected],
+  );
+});
+
+test('limits the message box to the length the main process accepts', () => {
+  const { window } = mountApp();
+
+  assert.equal(window.document.querySelector('.composer__input').maxLength, LIMITS.message);
 });

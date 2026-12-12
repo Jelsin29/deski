@@ -2,9 +2,9 @@
 
 import pytest
 
-from app.main import app
+from app.main import create_app
 
-SCHEMA = app.openapi()
+SCHEMA = create_app().openapi()
 ERROR_RESPONSE = {"$ref": "#/components/schemas/ErrorResponse"}
 OPERATIONS = [
     (path, method) for path, methods in SCHEMA["paths"].items() for method in methods

@@ -1,3 +1,4 @@
+import { LIMITS } from '../../../shared/limits.ts';
 import { h } from '../../dom.ts';
 import {
   ACCEPTED_FILE_TYPES,
@@ -10,7 +11,6 @@ import { attachmentChip } from '../molecules/attachment-chip.ts';
 import { notice } from '../molecules/notice.ts';
 
 const MAX_INPUT_HEIGHT_PX = 200;
-const MAX_MESSAGE_LENGTH = 10_000;
 
 export interface ComposerHandlers {
   onSubmit(text: string, attachments: PendingAttachment[]): void;
@@ -23,7 +23,10 @@ export interface ComposerView {
   focus(): void;
 }
 
-export function createComposer(handlers: ComposerHandlers): ComposerView {
+export function createComposer(
+  handlers: ComposerHandlers,
+  newId: () => string = () => crypto.randomUUID(),
+): ComposerView {
   let attachments: PendingAttachment[] = [];
   let busy = false;
 
@@ -31,7 +34,7 @@ export function createComposer(handlers: ComposerHandlers): ComposerView {
     className: 'composer__input',
     attrs: {
       rows: '1',
-      maxlength: String(MAX_MESSAGE_LENGTH),
+      maxlength: String(LIMITS.message),
       placeholder: tr.chat.placeholder,
       'aria-label': tr.chat.placeholder,
     },
@@ -128,7 +131,7 @@ export function createComposer(handlers: ComposerHandlers): ComposerView {
 
   async function addFiles(files: Iterable<File>): Promise<void> {
     const results = await Promise.all(
-      Array.from(files, (file) => readAttachment(file, crypto.randomUUID())),
+      Array.from(files, (file) => readAttachment(file, newId())),
     );
     const messages: string[] = [];
     for (const result of results) {

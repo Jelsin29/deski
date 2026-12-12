@@ -40,7 +40,7 @@ function chatItem(chat: Chat, isActive: boolean, handlers: SidebarHandlers): HTM
   ]);
 }
 
-export function createSidebar(handlers: SidebarHandlers): SidebarView {
+export function createSidebar(handlers: SidebarHandlers, now: () => Date = () => new Date()): SidebarView {
   const history = h('nav', { className: 'sidebar__history', attrs: { 'aria-label': tr.sidebar.newChat } });
   const settingsButton = h(
     'button',
@@ -63,7 +63,7 @@ export function createSidebar(handlers: SidebarHandlers): SidebarView {
   ]);
 
   function update({ chats, activeChatId, settingsOpen }: SidebarState): void {
-    const groups = groupByRecency(chats, new Date());
+    const groups = groupByRecency(chats, now());
     history.replaceChildren(
       ...(groups.length === 0
         ? [h('p', { className: 'sidebar__empty', text: tr.sidebar.empty })]
