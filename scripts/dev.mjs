@@ -5,8 +5,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { backend, root, uvEnv, reportError, taskkillTree } from './process.mjs';
 
-const isWindows = () => process.platform === 'win32';
-
 // POSIX process groups include npm/uv descendants, not just their wrapper PIDs.
 function signalGroup(pid, signal) {
   try { process.kill(-pid, signal); }
@@ -14,9 +12,9 @@ function signalGroup(pid, signal) {
 }
 
 // Windows has no killpg: taskkill /T /F terminates the owned process tree.
-function stopTree(child, signal) {
+function stopTree(child, signal, { windows, killTree }) {
   if (!child.pid) return Promise.resolve();
-  if (isWindows()) return taskkillTree(child.pid);
+  if (windows) return killTree(child.pid);
   signalGroup(child.pid, signal);
   return Promise.resolve();
 }
@@ -29,16 +27,22 @@ const waitForExit = child => hasExited(child) ? Promise.resolve() : new Promise(
 
 // Windows runs the command under a wrapper that keeps a live tree root; POSIX
 // runs it directly in its own process group.
-function spawnCommand(command) {
+function spawnCommand(command, windows) {
   const base = { cwd: command.cwd, env: command.env ?? process.env, shell: false };
-  if (isWindows()) {
+  if (windows) {
     return spawn(process.execPath, [path.join(root, 'scripts/windows-child.mjs')],
       { ...base, stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
   }
   return spawn(command.command, command.args, { ...base, detached: true, stdio: 'inherit' });
 }
 
-export async function runDevelopment(commands) {
+// `killTree` replaces taskkill and `signals` replaces `process` so tests can
+// drive the Windows branch and interrupts without OS side effects.
+export async function runDevelopment(commands, {
+  platform = process.platform, signals = process, graceMs = 500, killTree = taskkillTree,
+} = {}) {
+  const windows = platform === 'win32';
+  const stop = (child, signal) => stopTree(child, signal, { windows, killTree });
   const children = [];
   let stopping = false;
   let finish;
@@ -46,11 +50,11 @@ export async function runDevelopment(commands) {
   const shutdown = async code => {
     if (stopping) return;
     stopping = true;
-    await Promise.all(children.map(child => stopTree(child, 'SIGTERM')));
+    await Promise.all(children.map(child => stop(child, 'SIGTERM')));
     // Keep group IDs even after wrapper exit: descendants may ignore SIGTERM.
-    if (!isWindows()) {
-      await new Promise(resolve => setTimeout(resolve, 500));
-      await Promise.all(children.map(child => stopTree(child, 'SIGKILL')));
+    if (!windows) {
+      await new Promise(resolve => setTimeout(resolve, graceMs));
+      await Promise.all(children.map(child => stop(child, 'SIGKILL')));
     }
     await Promise.all(children.map(waitForExit));
     finish(code);
@@ -70,9 +74,9 @@ export async function runDevelopment(commands) {
     });
   };
   const start = command => {
-    const child = spawnCommand(command);
+    const child = spawnCommand(command, windows);
     children.push(child);
-    if (isWindows()) watchWindowsWrapper(child, command);
+    if (windows) watchWindowsWrapper(child, command);
     child.once('error', error => {
       console.error(`Unable to start ${command.name}: ${error.message}`);
       void shutdown(1);
@@ -89,8 +93,8 @@ export async function runDevelopment(commands) {
     child.once('error', resolve);
   });
 
-  process.on('SIGINT', onInterrupt);
-  process.on('SIGTERM', onTerminate);
+  signals.on('SIGINT', onInterrupt);
+  signals.on('SIGTERM', onTerminate);
   try {
     for (const command of commands) {
       await untilStarted(start(command), command);
@@ -98,8 +102,8 @@ export async function runDevelopment(commands) {
     }
     return await result;
   } finally {
-    process.off('SIGINT', onInterrupt);
-    process.off('SIGTERM', onTerminate);
+    signals.off('SIGINT', onInterrupt);
+    signals.off('SIGTERM', onTerminate);
   }
 }
 

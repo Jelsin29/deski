@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import openapiTS, { astToString } from 'openapi-typescript';
 import { backend, root, uvEnv, reportError } from './process.mjs';
 
 const USAGE = 'Usage: node scripts/gen-types.mjs [--check] [--output FILE]';
 const HEADER = '// Generated from app.openapi(); do not edit. Run npm run gen-types.\n';
 
-function parseCliArgs(args) {
+export function parseCliArgs(args) {
   const options = { check: false, output: path.join(root, 'packages/api-types/index.d.ts') };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--check') options.check = true;
@@ -57,10 +58,12 @@ async function writeTypes(output, generated) {
   console.log('Generated API types.');
 }
 
-async function generate() {
-  const { check, output } = parseCliArgs(process.argv.slice(2));
+export async function generate(args = process.argv.slice(2)) {
+  const { check, output } = parseCliArgs(args);
   const generated = await renderTypes(await exportOpenApiSchema());
   await (check ? checkTypes : writeTypes)(output, generated);
 }
 
-generate().catch(reportError);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  generate().catch(reportError);
+}

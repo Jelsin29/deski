@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { backend, root, uvEnv, execute, reportError } from './process.mjs';
 
 const USAGE = 'Usage: node scripts/build-backend.mjs [--verify]';
 
-function parseVerifyFlag(args) {
+export function parseVerifyFlag(args) {
   if (args.some(arg => arg !== '--verify') || args.length > 1) throw new Error(USAGE);
   return args.includes('--verify');
 }
@@ -35,12 +36,14 @@ async function verifyInstalledWheel(wheel) {
   }
 }
 
-async function build() {
-  const verify = parseVerifyFlag(process.argv.slice(2));
+export async function build(args = process.argv.slice(2)) {
+  const verify = parseVerifyFlag(args);
   const output = path.join(backend, 'dist');
   const wheel = path.join(output, 'deski_backend-0.1.0-py3-none-any.whl');
   await buildWheel(output);
   if (verify) await verifyInstalledWheel(wheel);
 }
 
-build().catch(reportError);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  build().catch(reportError);
+}
