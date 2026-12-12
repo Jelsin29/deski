@@ -19,7 +19,7 @@
     "test:coverage": "npm run test:coverage --workspace @deski/desktop",
     "build": "npm run build --workspace @deski/desktop",
     "sonar": "npm run sonar:coverage && SONAR_TOKEN=\"$(security find-generic-password -s deski-sonarqube-token -w)\" docker run --rm -e SONAR_HOST_URL=http://host.docker.internal:9000 -e SONAR_TOKEN -v \"$PWD:/usr/src\" sonarsource/sonar-scanner-cli",
-    "sonar:coverage": "npm run test:coverage && cd apps/backend && uv run --locked pytest -q --cov=app --cov-report=xml:coverage.xml"
+    "sonar:coverage": "npm run test:coverage && cd apps/backend && uv run --locked pytest -q --cov=app --cov-report=xml:coverage.xml && cd ../.. && node scripts/sonar-backend-coverage.mjs"
   },
   "devDependencies": {
     "openapi-typescript": "7.10.1",
