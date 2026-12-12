@@ -1,6 +1,5 @@
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
-from secrets import compare_digest
 from typing import Protocol
 
 from fastapi import HTTPException, Request
@@ -18,6 +17,7 @@ from app.api.v1.contracts import (
     TokenResponse,
 )
 from app.core.credentials import is_bearer_credential
+from app.core.profile_token import has_valid_bearer
 from app.llm.common import (
     ProviderAuthError,
     ProviderError,
@@ -104,12 +104,7 @@ def require_profile_access(request: Request, unavailable: str) -> None:
     token = getattr(request.app.state, "profile_token", None)
     if token is None:
         raise HTTPException(503, unavailable)
-    headers = request.headers.getlist("authorization")
-    authorization = headers[0] if len(headers) == 1 else ""
-    scheme, _, credential = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not compare_digest(
-        credential.encode(), token.encode()
-    ):
+    if not has_valid_bearer(request.headers.getlist("authorization"), token):
         raise HTTPException(
             401,
             "Profile authorization required",

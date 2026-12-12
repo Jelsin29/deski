@@ -93,6 +93,7 @@ def create_app(
     application = FastAPI(
         title="Deski backend",
         version="0.1.0",
+        redirect_slashes=False,
         lifespan=lifespan,
         responses={422: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
         exception_handlers={

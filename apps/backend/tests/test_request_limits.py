@@ -114,3 +114,50 @@ def test_declared_length_is_not_trusted_when_the_body_exceeds_the_cap(
         {"detail": "Request too large"},
     )
     assert stored_documents(database_path) == 0
+
+
+def test_unauthenticated_oversized_body_is_rejected_before_reading_chunks(
+    database_path,
+):
+    application = create_app(database_path=database_path, profile_token=TOKEN)
+    chunks_read = 0
+
+    def tracked_body():
+        nonlocal chunks_read
+        for _ in range(10):
+            chunks_read += 1
+            yield b"x" * SMALL_CAP
+
+    with TestClient(application) as client:
+        response = client.post(
+            "/api/v1/documents", content=tracked_body(), headers=JSON_HEADERS
+        )
+
+    assert (response.status_code, response.json()) == (
+        401,
+        {"detail": "Profile authorization required"},
+    )
+    assert response.headers.get("www-authenticate") == "Bearer"
+    assert chunks_read == 0
+
+
+def test_unauthenticated_malformed_json_returns_401_not_422(database_path):
+    application = create_app(database_path=database_path, profile_token=TOKEN)
+    with TestClient(application) as client:
+        doc_response = client.post(
+            "/api/v1/documents", content=b"{bad", headers=JSON_HEADERS
+        )
+        token_response = client.put(
+            "/api/v1/tokens/openai", content=b"{bad", headers=JSON_HEADERS
+        )
+
+    assert (doc_response.status_code, doc_response.json()) == (
+        401,
+        {"detail": "Profile authorization required"},
+    )
+    assert doc_response.headers.get("www-authenticate") == "Bearer"
+    assert (token_response.status_code, token_response.json()) == (
+        401,
+        {"detail": "Token request failed"},
+    )
+    assert "www-authenticate" not in token_response.headers
