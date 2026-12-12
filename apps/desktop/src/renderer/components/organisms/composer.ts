@@ -1,7 +1,9 @@
 import { LIMITS } from '../../../shared/limits.ts';
+import { isBlank } from '../../../shared/text.ts';
 import { h } from '../../dom.ts';
 import {
   ACCEPTED_FILE_TYPES,
+  findAdmissionProblem,
   readAttachment,
   type PendingAttachment,
 } from '../../features/documents/attachments.ts';
@@ -68,7 +70,7 @@ export function createComposer(
   );
 
   function canSend(): boolean {
-    return !busy && textarea.value.trim().length > 0;
+    return !busy && !isBlank(textarea.value);
   }
 
   function syncSendButton(): void {
@@ -135,8 +137,9 @@ export function createComposer(
     );
     const messages: string[] = [];
     for (const result of results) {
-      if (result.ok) attachments = [...attachments, result.attachment];
-      else messages.push(tr.attachments[result.problem](result.name));
+      const problem = result.ok ? findAdmissionProblem(attachments, result.attachment) : result.problem;
+      if (result.ok && problem === null) attachments = [...attachments, result.attachment];
+      else messages.push(tr.attachments[problem!](result.ok ? result.attachment.name : result.name));
     }
     renderAttachments();
     showProblems(messages);

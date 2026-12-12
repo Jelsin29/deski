@@ -6,6 +6,10 @@ export const LIMITS = {
   id: 128,
   documentName: 255,
   documentContent: 1_000_000,
+  /** Attachments one message may carry. */
+  documentIds: 10,
+  /** Text of all attachments of one message together. */
+  attachedCharacters: 1_000_000,
   model: 128,
   apiKey: 4_096,
 } as const;

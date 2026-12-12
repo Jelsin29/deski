@@ -45,7 +45,7 @@ ones. Without the flag the fake API is never used.
 
 ```
 src/
-├── shared/                 deski-api.d.ts: IPC contract types; limits.ts: input bounds
+├── shared/                 deski-api.d.ts: IPC contract types; limits.ts: input bounds; text.ts: backend-compatible blank check
 │                           shared at runtime by main validation and renderer inputs
 ├── main/                   privileged Electron process
 │   ├── main.ts             composition root: hands Electron and process globals to startup.ts

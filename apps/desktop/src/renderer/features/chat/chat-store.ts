@@ -1,4 +1,4 @@
-import type { Chat } from './chat-history.ts';
+import type { Chat, ChatMessage } from './chat-history.ts';
 
 // Keep drafts and local history available when backend history cannot be loaded.
 const STORAGE_KEY = 'deski.chats.v1';
@@ -10,15 +10,31 @@ export interface ChatStore {
 
 type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-function isChat(value: unknown): value is Chat {
+function isMessage(value: unknown): value is ChatMessage {
   if (typeof value !== 'object' || value === null) return false;
-  const chat = value as Partial<Chat>;
+  const message = value as Partial<ChatMessage>;
   return (
-    typeof chat.id === 'string' &&
-    typeof chat.title === 'string' &&
-    typeof chat.updatedAt === 'string' &&
-    Array.isArray(chat.messages)
+    typeof message.id === 'string' &&
+    typeof message.content === 'string' &&
+    typeof message.createdAt === 'string' &&
+    (message.role === 'user' || message.role === 'assistant') &&
+    Array.isArray(message.attachments)
   );
+}
+
+/** A stored chat with its malformed messages dropped, or null when it is not a chat. */
+function restoreChat(value: unknown): Chat | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const chat = value as Partial<Chat>;
+  if (
+    typeof chat.id !== 'string' ||
+    typeof chat.title !== 'string' ||
+    typeof chat.updatedAt !== 'string' ||
+    !Array.isArray(chat.messages)
+  ) {
+    return null;
+  }
+  return { ...chat, messages: chat.messages.filter(isMessage) } as Chat;
 }
 
 export function createChatStore(storage: KeyValueStorage): ChatStore {
@@ -26,7 +42,7 @@ export function createChatStore(storage: KeyValueStorage): ChatStore {
     load() {
       try {
         const parsed: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]');
-        return Array.isArray(parsed) ? parsed.filter(isChat) : [];
+        return Array.isArray(parsed) ? parsed.map(restoreChat).filter((chat) => chat !== null) : [];
       } catch {
         // Corrupted data must not prevent the app from starting.
         return [];

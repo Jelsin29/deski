@@ -202,3 +202,42 @@ test('limits the message box to the length the main process accepts', () => {
 
   assert.equal(window.document.querySelector('.composer__input').maxLength, LIMITS.message);
 });
+
+test('a message made only of U+0085 cannot be sent', async () => {
+  const { window, calls } = mountApp();
+  const input = type(window, '\u0085');
+
+  press(window, input, { key: 'Enter' });
+  await flush();
+
+  assert.equal(window.document.querySelector('.composer__send').disabled, true);
+  assert.equal(calls.messages.length, 0);
+});
+
+const problemTexts = (window) =>
+  [...window.document.querySelectorAll('.composer__problems .notice')].map((node) => node.textContent);
+
+test('refuses attachments beyond the ten a message may carry', async () => {
+  const { window } = mountApp({ uploadDocument: upload([]) });
+  const files = Array.from({ length: LIMITS.documentIds + 1 }, (_, index) => new File(['x'], `f${index}.txt`));
+
+  await chooseFiles(window, files);
+
+  assert.equal(window.document.querySelectorAll('.composer__attachments .attachment-chip').length, 10);
+  assert.deepEqual(problemTexts(window), ['f10.txt eklenemedi. Bir mesaja en fazla 10 dosya eklenebilir.']);
+});
+
+test('refuses an attachment that would push the message past the aggregate document limit', async () => {
+  const { window } = mountApp({ uploadDocument: upload([]) });
+  const half = 'a'.repeat(LIMITS.attachedCharacters / 2);
+
+  await chooseFiles(window, [new File([half], 'a.txt'), new File([half], 'b.txt'), new File(['b'], 'c.txt')]);
+
+  assert.deepEqual(
+    [...window.document.querySelectorAll('.attachment-chip__name')].map((node) => node.textContent),
+    ['a.txt', 'b.txt'],
+  );
+  assert.deepEqual(problemTexts(window), [
+    'c.txt eklenemedi. Bir mesajdaki belgelerin toplamı en fazla 1 MB metin olabilir.',
+  ]);
+});

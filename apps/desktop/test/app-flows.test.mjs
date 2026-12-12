@@ -622,3 +622,100 @@ test('without an injected environment a new message still gets an id and a send 
   assert.equal(titles(window).length, 1);
   assert.ok(window.document.querySelector('.message__body--error'));
 });
+
+// --- review fixes: races and stored data ------------------------------------
+
+test('a new chat deleted while its first reply streams is deleted on the backend once the reply names it', async () => {
+  let finish;
+  const backendChats = new Set();
+  const deleted = [];
+  const bridge = {
+    backendMode: 'live',
+    streamMessage: () => new Promise((resolve) => { finish = resolve; }),
+    listChats: async () => ({
+      ok: true,
+      data: [...backendChats].map((chat_id) => ({ chat_id, title: 'Selam', updated_at: hoursAgo(1) })),
+    }),
+    deleteChat: async (chatId) => {
+      deleted.push(chatId);
+      backendChats.delete(chatId);
+      return { ok: true, data: undefined };
+    },
+  };
+  const { window, remount } = mountApp(bridge);
+  await flush();
+  await send(window, 'Selam');
+
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+  backendChats.add('r1'); // the backend persists the chat while it streams
+  finish({ ok: true, data: { chat_id: 'r1', message_id: 'm1', message: 'Yanıt' } });
+  await flush();
+
+  assert.deepEqual(deleted, ['r1']);
+  assert.deepEqual(titles(window), []);
+  const restarted = remount();
+  await flush();
+  assert.deepEqual(titles(restarted.window), []);
+});
+
+test('a failed reply for a deleted chat does not call the backend', async () => {
+  let finish;
+  const { window, calls } = mountApp({
+    backendMode: 'live',
+    streamMessage: () => new Promise((resolve) => { finish = resolve; }),
+  });
+  await send(window, 'Selam');
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  finish(failure('offline'));
+  await flush();
+
+  assert.deepEqual(calls.deleted, []);
+});
+
+test('a slow history load does not overwrite a turn that finished while it loaded', async () => {
+  let release;
+  const { window, remount } = mountApp(
+    {
+      backendMode: 'live',
+      getChatMessages: () => new Promise((resolve) => { release = resolve; }),
+    },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  await send(window, 'Yeni soru');
+
+  release({ ok: true, data: [] });
+  await flush();
+
+  assert.match(messages(window), /Yeni soru/);
+  assert.match(messages(window), /Yanıt/);
+  const restarted = remount();
+  restarted.window.document.querySelector('.chat-item__title').click();
+  assert.match(messages(restarted.window), /Yeni soru/);
+});
+
+test('stored messages that are malformed are dropped instead of breaking the chat', async () => {
+  const valid = { id: 'm1', role: 'user', content: 'Sağlam', createdAt: hoursAgo(1), attachments: [] };
+  const { window } = mountApp({}, {
+    storage: storedChats(chat('a', {
+      messages: [
+        valid,
+        { id: 'm2', role: 'user', content: 'Eklentisiz', createdAt: hoursAgo(1) },
+        { id: 'm3', role: 'user', content: 42, createdAt: hoursAgo(1), attachments: [] },
+        { id: 'm4', role: 'system', content: 'Rol', createdAt: hoursAgo(1), attachments: [] },
+        null,
+      ],
+    })),
+  });
+
+  window.document.querySelector('.chat-item__title').click();
+  await send(window, 'Devam');
+
+  assert.match(messages(window), /Sağlam/);
+  assert.doesNotMatch(messages(window), /Eklentisiz|Rol/);
+  assert.match(messages(window), /Devam/);
+});

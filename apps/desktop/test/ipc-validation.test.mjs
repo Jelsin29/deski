@@ -79,3 +79,20 @@ test('parses chat ids within bounds only', () => {
   assert.equal(parseChatId(5), null);
   assert.equal(parseChatId('x'.repeat(LIMITS.id + 1)), null);
 });
+
+test('rejects sparse document id lists and more ids than a turn may carry', () => {
+  // eslint-disable-next-line no-sparse-arrays
+  assert.equal(parseChatRequest({ message: 'Selam', document_ids: [, 'a'] }), null);
+  const ids = (count) => Array.from({ length: count }, (_, index) => `d${index}`);
+  assert.equal(parseChatRequest({ message: 'Selam', document_ids: ids(LIMITS.documentIds + 1) }), null);
+  assert.equal(parseChatRequest({ message: 'Selam', document_ids: ids(10) }).document_ids.length, 10);
+  assert.equal(LIMITS.documentIds, 10);
+});
+
+test('treats the whitespace the backend rejects as blank, including U+0085', () => {
+  for (const blank of ['\u0085', '\u001f', ' \u0085  ']) {
+    assert.equal(parseChatRequest({ message: blank }), null, JSON.stringify(blank));
+    assert.equal(parseChatId(blank), null, JSON.stringify(blank));
+  }
+  assert.deepEqual(parseChatRequest({ message: '\u0085a' })?.message, '\u0085a');
+});
