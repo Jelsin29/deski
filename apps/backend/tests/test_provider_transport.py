@@ -10,6 +10,8 @@ import pytest
 
 from app.llm.anthropic import AnthropicChatAdapter
 from app.llm.common import (
+    MAX_COMPLETION_BYTES,
+    MAX_SSE_EVENT_CHARS,
     Budgets,
     ProviderAuthError,
     ProviderError,
@@ -255,7 +257,7 @@ def test_a_completion_that_never_arrives_fails_at_the_operation_budget(provider)
         provider, never_answers, budgets=Budgets(operation=STALL_BUDGET)
     )
 
-    with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
+    with pytest.raises(ProviderTimeoutError, match=SAFE_MESSAGE) as error:
         run_completion(adapter, provider.call())
 
     assert error.value.__context__ is None
@@ -267,7 +269,7 @@ def test_a_stream_that_stalls_fails_at_the_read_budget_and_is_closed(provider):
         provider, event_stream(body), budgets=Budgets(read=STALL_BUDGET)
     )
 
-    with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
+    with pytest.raises(ProviderTimeoutError, match=SAFE_MESSAGE) as error:
         run_stream(adapter, provider.call())
 
     assert error.value.__context__ is None
@@ -277,6 +279,39 @@ def test_a_stream_that_stalls_fails_at_the_read_budget_and_is_closed(provider):
 def test_a_stream_beyond_the_operation_budget_fails_and_is_closed(provider):
     body = FixtureStream([provider.delta()], stall=True)
     adapter, _ = adapter_for(provider, event_stream(body), budgets=Budgets(operation=0))
+
+    with pytest.raises(ProviderTimeoutError, match=SAFE_MESSAGE) as error:
+        run_stream(adapter, provider.call())
+
+    assert error.value.__context__ is None
+    assert body.closed
+
+
+def test_an_oversized_completion_response_fails_without_buffering_all(provider):
+    oversized = b"x" * (MAX_COMPLETION_BYTES + 1)
+    adapter, _ = adapter_for(provider, lambda _: httpx.Response(200, content=oversized))
+
+    with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
+        run_completion(adapter, provider.call())
+
+    assert error.value.__context__ is None
+
+
+def test_an_oversized_sse_line_fails_and_closes_the_stream(provider):
+    body = FixtureStream([b"data: " + b"x" * MAX_SSE_EVENT_CHARS])
+    adapter, _ = adapter_for(provider, event_stream(body))
+
+    with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
+        run_stream(adapter, provider.call())
+
+    assert error.value.__context__ is None
+    assert body.closed
+
+
+def test_an_oversized_multiline_sse_event_fails_and_closes_the_stream(provider):
+    line = b"data: " + b"x" * (MAX_SSE_EVENT_CHARS // 2 + 1) + b"\n"
+    body = FixtureStream([line, line])
+    adapter, _ = adapter_for(provider, event_stream(body))
 
     with pytest.raises(ProviderError, match=SAFE_MESSAGE) as error:
         run_stream(adapter, provider.call())

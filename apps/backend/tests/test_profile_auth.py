@@ -160,3 +160,27 @@ def test_unconfigured_profile_makes_the_route_unavailable(
     response = call(client, method, path, body)
 
     assert (response.status_code, response.json()) == (503, {"detail": unavailable})
+
+
+def test_trailing_slash_and_encoded_slash_never_redirect_or_mutate(local_client):
+    created = local_client.post(
+        "/api/v1/documents", json={"document_name": "a.txt", "content": "secret"}
+    )
+    doc_id = created.json()["document_id"]
+
+    for method, path in [
+        ("GET", "/api/v1/chats/"),
+        ("GET", "/api/v1/settings/"),
+        ("DELETE", f"/api/v1/documents/{doc_id}/"),
+        ("DELETE", f"/api/v1/documents/{doc_id}%2F"),
+        ("DELETE", "/api/v1/chats/c1%2F"),
+    ]:
+        response = local_client.request(
+            method, path, headers={"Host": "evil.example"}, follow_redirects=False
+        )
+        assert response.status_code == 404
+        assert "location" not in response.headers
+
+    # Confirm the document was not deleted via a trailing-slash redirect.
+    still_there = local_client.delete(f"/api/v1/documents/{doc_id}")
+    assert still_there.status_code == 204

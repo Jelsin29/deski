@@ -122,3 +122,36 @@ def test_the_configured_logger_applies_the_environment_level(
 
     assert "warning-line" in output
     assert "info-line" not in output
+
+
+def test_a_key_inside_an_exception_arg_is_redacted(fresh_logging, capsys):
+    get_logger("core-test").error("failed: %s", RuntimeError(f"bad {KEY}"))
+
+    output = emitted(capsys)
+    assert KEY not in output
+    assert REDACTED in output
+
+
+def test_a_key_inside_a_traceback_is_redacted(fresh_logging, capsys):
+    try:
+        raise ValueError(f"upstream rejected {KEY}")
+    except ValueError:
+        get_logger("core-test").exception("call failed")
+
+    output = emitted(capsys)
+    assert KEY not in output
+    assert REDACTED in output
+
+
+def test_bearer_and_api_key_headers_without_sk_prefix_are_redacted(
+    fresh_logging, capsys
+):
+    get_logger("core-test").warning(
+        "Authorization: Bearer arbitrary-secret-token x-api-key: another-secret"
+    )
+
+    output = emitted(capsys)
+    assert "arbitrary-secret-token" not in output
+    assert "another-secret" not in output
+    assert "Bearer REDACTED" in output
+    assert "x-api-key: REDACTED" in output

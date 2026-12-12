@@ -24,8 +24,18 @@ function isText(value: unknown, maxLength: number): value is string {
   return typeof value === 'string' && value.length <= maxLength && !isBlank(value);
 }
 
+function isSafeId(value: unknown): value is string {
+  return (
+    isText(value, LIMITS.id) &&
+    !value.includes('/') &&
+    !value.includes('\\') &&
+    value !== '.' &&
+    value !== '..'
+  );
+}
+
 export function parseChatId(input: unknown): string | null {
-  return isText(input, LIMITS.id) ? input : null;
+  return isSafeId(input) ? input : null;
 }
 
 export const parseDocumentId = parseChatId;
@@ -39,21 +49,21 @@ function isIdList(value: unknown): value is string[] {
   return (
     Array.isArray(value) &&
     value.length <= LIMITS.documentIds &&
-    Array.from(value).every((id) => isText(id, LIMITS.id))
+    Array.from(value).every(isSafeId)
   );
 }
 
 export function parseChatRequest(input: unknown): ChatRequest | null {
   if (!isRecord(input) || !isText(input.message, LIMITS.message)) return null;
   const chatId = input.chat_id ?? null;
-  if (chatId !== null && !isText(chatId, LIMITS.id)) return null;
+  if (chatId !== null && !isSafeId(chatId)) return null;
   const documentIds = input.document_ids === undefined ? [] : input.document_ids;
   if (!isIdList(documentIds)) return null;
   return { message: input.message, chat_id: chatId, document_ids: documentIds };
 }
 
 export function parseChatStreamRequest(input: unknown): ChatStreamRequest | null {
-  if (!isRecord(input) || !isText(input.streamId, LIMITS.id)) return null;
+  if (!isRecord(input) || !isSafeId(input.streamId)) return null;
   const chat = parseChatRequest(input.chat);
   return chat === null ? null : { streamId: input.streamId, chat };
 }

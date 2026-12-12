@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:net';
 import { constants } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { backend, root, uvEnv, reportError, taskkillTree } from './process.mjs';
+import { backend, root, uvEnv, execute, reportError, taskkillTree } from './process.mjs';
 
 // POSIX process groups include npm/uv descendants, not just their wrapper PIDs.
 function signalGroup(pid, signal) {
@@ -107,15 +108,43 @@ export async function runDevelopment(commands, {
   }
 }
 
+export function allocateLoopbackPort(host = '127.0.0.1') {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.unref();
+    server.once('error', reject);
+    server.listen(0, host, () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   // npm's JS entry point avoids npm.cmd / shell quoting on Windows and spaces.
   const npm = process.env.npm_execpath;
   if (!npm) reportError(new Error('Start development with npm run dev (npm_execpath is required).'));
   else {
+    // Build the desktop bundle before generating the profile token so build tools never see it.
+    await execute(process.execPath, [npm, 'run', 'build'], { cwd: root });
+    const port = process.env.DESKI_BACKEND_PORT || String(await allocateLoopbackPort('127.0.0.1'));
     const profileToken = randomBytes(32).toString('base64url');
     process.exitCode = await runDevelopment([
-      { name: 'backend', command: 'uv', args: ['run', '--locked', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8000'], cwd: backend, env: { ...uvEnv, DESKI_PROFILE_TOKEN: profileToken } },
-      { name: 'desktop', command: process.execPath, args: [npm, 'run', 'dev:desktop'], cwd: root, env: { ...process.env, DESKI_PROFILE_TOKEN: profileToken } },
+      {
+        name: 'backend',
+        command: 'uv',
+        args: ['run', '--locked', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', port],
+        cwd: backend,
+        env: { ...uvEnv, DESKI_PROFILE_TOKEN: profileToken },
+      },
+      {
+        name: 'desktop',
+        command: process.execPath,
+        args: [npm, 'exec', '--workspace', '@deski/desktop', '--', 'electron', '.'],
+        cwd: root,
+        env: { ...process.env, DESKI_BACKEND_URL: `http://127.0.0.1:${port}`, DESKI_PROFILE_TOKEN: profileToken },
+      },
     ]);
   }
 }

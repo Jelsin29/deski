@@ -1,6 +1,7 @@
 """Shared transport and SSE handling for outbound chat adapters."""
 
 import asyncio
+import json
 import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import (
@@ -37,6 +38,8 @@ class Budgets:
 
 
 DEFAULT_BUDGETS = Budgets()
+MAX_COMPLETION_BYTES = 2 * 1024 * 1024
+MAX_SSE_EVENT_CHARS = 1_048_576
 
 # Bounded failure categories: fixed details without upstream bodies or
 # credentials. Everything outside these categories stays generic.
@@ -115,14 +118,14 @@ class BoundedDeltas:
             self._deadline = monotonic() + self._budget
         remaining = self._deadline - monotonic()
         if remaining <= 0:
-            raise ProviderError()
+            raise ProviderTimeoutError()
         try:
             async with asyncio.timeout(min(self._idle, remaining)):
                 return await self._stream.__anext__()
         except TimeoutError:
             # Raise outside the handler so the failure stays context-free.
             pass
-        raise ProviderError()
+        raise ProviderTimeoutError()
 
 
 def _https_url(value: str) -> httpx.URL | None:
@@ -173,21 +176,29 @@ async def _sse_lines(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
             pending = ""
             start = boundary.end()
         pending += chunk[start:]
+        if len(pending) > MAX_SSE_EVENT_CHARS:
+            raise ProviderError()
     if pending:
         yield pending
 
 
 async def data_events(response: httpx.Response) -> AsyncIterator[str]:
     data: list[str] = []
+    event_chars = 0
     async for line in _sse_lines(response.aiter_text()):
         if line:
             field, _, value = line.partition(":")
             if field == "data":
-                data.append(value.removeprefix(" "))
+                piece = value.removeprefix(" ")
+                event_chars += len(piece)
+                if event_chars > MAX_SSE_EVENT_CHARS:
+                    raise ProviderError()
+                data.append(piece)
             continue
         if data:
             yield "\n".join(data)
             data.clear()
+            event_chars = 0
 
 
 @asynccontextmanager
@@ -225,6 +236,15 @@ async def request_response(
         yield response
 
 
+async def _read_bounded(response: httpx.Response, max_bytes: int) -> bytes:
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(body) + len(chunk) > max_bytes:
+            raise ProviderError()
+        body.extend(chunk)
+    return bytes(body)
+
+
 async def complete_text(
     response_context: AbstractAsyncContextManager[httpx.Response],
     extract: Callable[[object], str],
@@ -238,15 +258,15 @@ async def complete_text(
             response_context as response,
         ):
             try:
-                await response.aread()
-                return extract(response.json())
+                body = await _read_bounded(response, MAX_COMPLETION_BYTES)
+                return extract(json.loads(body))
             except (httpx.HTTPError, ValueError, RecursionError):
                 pass
             raise ProviderError()
     except TimeoutError:
         # Raise outside the handler so the failure stays context-free.
         pass
-    raise ProviderError()
+    raise ProviderTimeoutError()
 
 
 @asynccontextmanager

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { build, parseVerifyFlag } from '../build-backend.mjs';
-import { runDevelopment } from '../dev.mjs';
+import { allocateLoopbackPort, runDevelopment } from '../dev.mjs';
 import { parseCliArgs } from '../gen-types.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -159,6 +159,11 @@ test('Windows wrapper reports a missing command and still has a live tree root',
   assert.equal(await done, 1);
   assert.match(errors.mock.calls[0].arguments[0], /Unable to start ghost: .*ENOENT/);
   assert.equal(killed[0].alive, true);
+});
+
+test('allocateLoopbackPort yields a valid ephemeral TCP port', async () => {
+  const port = await allocateLoopbackPort('127.0.0.1');
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
 });
 
 test('wheel contains only app modules/metadata and installed health works outside source', { timeout: 120000 }, () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, vi } from 'vitest';
 import { loopbackBackendUrl, startDeski } from '../src/main/startup.ts';
@@ -209,21 +210,34 @@ test.each([
   assert.equal(errors[0][1].message, 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.');
 });
 
-test('live mode calls the configured backend with the profile token', async () => {
+test('live mode verifies the backend, sends the profile token, and scrubs it from env', async () => {
   const requests = [];
+  const token = 'tok';
   const fetchImpl = async (url, init) => {
     requests.push([url, init.headers.Authorization]);
+    if (url.endsWith('/health')) {
+      const proof = createHmac('sha256', token)
+        .update(`deski-server-proof:${init.headers['X-Deski-Challenge']}`)
+        .digest('base64url');
+      return Response.json({ status: 'ok' }, { headers: { 'X-Deski-Server-Proof': proof } });
+    }
     return Response.json({ provider: 'openai', model: 'm' });
   };
+  const env = { DESKI_BACKEND_URL: 'http://127.0.0.1:9999', DESKI_PROFILE_TOKEN: token };
   const { ipcHandlers } = await boot({
-    env: { DESKI_BACKEND_URL: 'http://127.0.0.1:9999', DESKI_PROFILE_TOKEN: 'tok' },
+    env,
     fetchImpl,
   });
+
+  assert.equal('DESKI_PROFILE_TOKEN' in env, false);
 
   const result = await ipcHandlers.get('settings:get')(trusted);
 
   assert.deepEqual(result, { ok: true, data: { provider: 'openai', model: 'm' } });
-  assert.deepEqual(requests, [['http://127.0.0.1:9999/api/v1/settings', 'Bearer tok']]);
+  assert.deepEqual(requests, [
+    ['http://127.0.0.1:9999/api/v1/health', undefined],
+    ['http://127.0.0.1:9999/api/v1/settings', 'Bearer tok'],
+  ]);
 });
 
 test('live mode defaults to the local backend without a token', async () => {
