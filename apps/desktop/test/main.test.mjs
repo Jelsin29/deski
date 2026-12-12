@@ -18,6 +18,8 @@ const electron = vi.hoisted(() => {
 
     once() {}
 
+    on() {}
+
     async loadFile(path) {
       this.loaded = path;
     }
@@ -27,6 +29,7 @@ const electron = vi.hoisted(() => {
     on() {},
     exit: (code) => (state.exitCode = code),
     quit() {},
+    getLocale: () => 'en-US',
     dock: undefined,
   };
   return { registered, windows, state, FakeBrowserWindow, app };
@@ -38,6 +41,13 @@ vi.mock('electron', () => ({
   nativeTheme: { shouldUseDarkColors: false },
   session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
   ipcMain: { handle: (channel) => electron.registered.push(channel) },
+  Tray: class {
+    setToolTip() {}
+
+    on() {}
+  },
+  Menu: { buildFromTemplate: (template) => template },
+  nativeImage: { createFromPath: () => ({ setTemplateImage() {}, resize() { return this; } }) },
 }));
 
 test('main.ts wires the real Electron members into the app and opens the window', async () => {

@@ -12,8 +12,9 @@ const flush = async () => {
  * A fake Electron that owns everything one boot records, so no state is shared
  * between tests: its windows, registered IPC handlers, app handlers and exits.
  */
-function createFakeElectron({ platform, dark, ready, loadFileError }) {
+function createFakeElectron({ platform, dark, ready, loadFileError, locale = 'en-US' }) {
   const state = {
+    trays: [],
     windows: [],
     ipcHandlers: new Map(),
     appHandlers: new Map(),
@@ -37,7 +38,11 @@ function createFakeElectron({ platform, dark, ready, loadFileError }) {
     constructor(options) {
       this.options = options;
       this.shown = false;
+      this.minimized = false;
+      this.focused = 0;
+      this.destroyed = false;
       this.listeners = new Map();
+      this.windowListeners = new Map();
       this.webContents = {
         setWindowOpenHandler: (handler) => (this.openHandler = handler),
         on: (name, handler) => this.listeners.set(name, handler),
@@ -47,6 +52,33 @@ function createFakeElectron({ platform, dark, ready, loadFileError }) {
 
     once(name, handler) {
       this.readyToShow = { name, handler };
+    }
+
+    on(name, handler) {
+      this.windowListeners.set(name, handler);
+    }
+
+    /** Simulates the user closing the window. */
+    close() {
+      this.destroyed = true;
+      state.windows.splice(state.windows.indexOf(this), 1);
+      this.windowListeners.get('closed')?.();
+    }
+
+    isDestroyed() {
+      return this.destroyed;
+    }
+
+    isMinimized() {
+      return this.minimized;
+    }
+
+    restore() {
+      this.minimized = false;
+    }
+
+    focus() {
+      this.focused += 1;
     }
 
     show() {
@@ -74,6 +106,7 @@ function createFakeElectron({ platform, dark, ready, loadFileError }) {
       on: (name, handler) => state.appHandlers.set(name, handler),
       exit: (code) => state.exitCodes.push(code),
       quit: () => (state.quits += 1),
+      getLocale: () => locale,
       dock: platform === 'darwin' ? { setIcon: (icon) => (state.dockIcon = icon) } : undefined,
     },
     BrowserWindow: FakeBrowserWindow,
@@ -85,6 +118,38 @@ function createFakeElectron({ platform, dark, ready, loadFileError }) {
       },
     },
     ipcMain: { handle: (channel, handler) => state.ipcHandlers.set(channel, handler) },
+    Tray: class FakeTray {
+      constructor(icon) {
+        this.icon = icon;
+        this.handlers = new Map();
+        this.destroyed = false;
+        state.trays.push(this);
+      }
+
+      setToolTip(text) {
+        this.tooltip = text;
+      }
+
+      setContextMenu(menu) {
+        this.contextMenu = menu;
+      }
+
+      on(name, handler) {
+        this.handlers.set(name, handler);
+      }
+
+      popUpContextMenu(menu) {
+        this.popup = menu;
+      }
+
+      destroy() {
+        this.destroyed = true;
+      }
+    },
+    Menu: { buildFromTemplate: (template) => ({ template }) },
+    nativeImage: {
+      createFromPath: (path) => ({ path, resize() { return this; }, setTemplateImage() {} }),
+    },
   };
   return { electron, state };
 }
@@ -100,9 +165,10 @@ async function boot({
   env = {},
   fetchImpl = fetch,
   loadFileError,
+  locale,
   ready = () => Promise.resolve(),
 } = {}) {
-  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError });
+  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError, locale });
   const errors = [];
   startDeski(electron, {
     argv: ['node', 'main', ...argv],
@@ -372,14 +438,15 @@ test.each([
 
 // --- lifecycle -----------------------------------------------------------
 
-test('recreates the window on activate when none is open', async () => {
-  const { appHandlers, windows } = await boot();
-  windows.length = 0;
+test('recreates the window on activate once the user closed it', async () => {
+  const { appHandlers, windows, window } = await boot();
+  window.close();
 
   appHandlers.get('activate')();
   await flush();
 
   assert.equal(windows.length, 1);
+  assert.notEqual(windows[0], window);
 });
 
 test('does not open a second window on activate while one is open', async () => {
@@ -394,7 +461,7 @@ test('does not open a second window on activate while one is open', async () => 
 test('exits with code 1 when the window cannot be recreated on activate', async () => {
   const { state, appHandlers, windows, exitCodes, errors } = await boot();
   state.loadFileError = new Error('gone');
-  windows.length = 0;
+  windows[0].close();
 
   appHandlers.get('activate')();
   await flush();
@@ -442,4 +509,88 @@ test.each([
   booted.appHandlers.get('window-all-closed')();
 
   assert.equal(booted.state.quits, quits);
+});
+
+// --- tray ----------------------------------------------------------------
+
+test('creates the tray entry with the localized tooltip', async () => {
+  const { trays } = await boot({ locale: 'es-AR' });
+
+  assert.equal(trays.length, 1);
+  assert.equal(trays[0].tooltip, 'Deski');
+  assert.equal(trays[0].contextMenu, undefined);
+});
+
+test('the tray icon is the template glyph on macOS and the app icon elsewhere', async () => {
+  const mac = await boot({ platform: 'darwin' });
+  const win = await boot({ platform: 'win32' });
+
+  assert.match(mac.trays[0].icon.path, /assets\/tray\/trayTemplate\.png$/);
+  assert.match(win.trays[0].icon.path, /assets\/icon\.png$/);
+});
+
+test('the tray menu is localized', async () => {
+  const { trays } = await boot({ platform: 'linux', locale: 'es-419' });
+
+  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir Deski', undefined, 'Salir de Deski']);
+});
+
+test('activating the tray brings the open window to the front', async () => {
+  const { trays, windows, window } = await boot();
+  window.minimized = true;
+
+  trays[0].handlers.get('click')();
+
+  assert.equal(windows.length, 1);
+  assert.equal(window.minimized, false);
+  assert.equal(window.shown, true);
+  assert.equal(window.focused, 1);
+});
+
+test('activating the tray does not restore a window that is not minimized', async () => {
+  const { trays, window } = await boot();
+
+  trays[0].handlers.get('click')();
+
+  assert.equal(window.minimized, false);
+  assert.equal(window.focused, 1);
+});
+
+test('activating the tray reopens the window the user closed', async () => {
+  const { trays, windows, window } = await boot();
+  window.close();
+
+  trays[0].handlers.get('click')();
+  await flush();
+
+  assert.equal(windows.length, 1);
+  assert.notEqual(windows[0], window);
+});
+
+test('quitting from the tray quits the app', async () => {
+  const { trays, state } = await boot({ platform: 'linux' });
+
+  trays[0].contextMenu.template[2].click();
+
+  assert.equal(state.quits, 1);
+});
+
+test('removes the tray entry when the app is about to quit', async () => {
+  const { appHandlers, trays } = await boot();
+
+  appHandlers.get('will-quit')();
+
+  assert.equal(trays[0].destroyed, true);
+});
+
+test('a window that cannot reopen from the tray is reported and exits', async () => {
+  const { state, trays, windows, exitCodes, errors } = await boot();
+  state.loadFileError = new Error('gone');
+  windows[0].close();
+
+  trays[0].handlers.get('click')();
+  await flush();
+
+  assert.deepEqual(exitCodes, [1]);
+  assert.equal(errors.length, 1);
 });

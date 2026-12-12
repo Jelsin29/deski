@@ -4,11 +4,13 @@ import type { BackendMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createFakeBackendClient } from './fake-backend.ts';
 import { registerIpcHandlers } from './ipc.ts';
+import { mainLabels } from './labels.ts';
+import { createTray } from './tray.ts';
 
 /** The Electron members the main process uses, injected so tests can supply fakes. */
 export type ElectronMain = Pick<
   typeof Electron,
-  'app' | 'BrowserWindow' | 'nativeTheme' | 'session' | 'ipcMain'
+  'app' | 'BrowserWindow' | 'nativeTheme' | 'session' | 'ipcMain' | 'Tray' | 'Menu' | 'nativeImage'
 >;
 
 /** Process-level inputs, injected for the same reason. */
@@ -27,6 +29,7 @@ const resolve = (relativePath: string): string =>
 const RENDERER_PATH = resolve('../renderer/index.html');
 const PRELOAD_PATH = resolve('../preload/index.cjs');
 const ICON_PATH = resolve('../../assets/icon.png');
+const TRAY_TEMPLATE_PATH = resolve('../../assets/tray/trayTemplate.png');
 // The exact URL the renderer document is served from; IPC is bound to it.
 const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
 
@@ -57,6 +60,20 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
   // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
   const backendMode: BackendMode = host.argv.includes('--fake-api') ? 'fake' : 'live';
 
+  // The full window, while the user has it open.
+  let mainWindow: Electron.BrowserWindow | null = null;
+
+  /** Shows the full window, bringing the open one to the front or creating it. */
+  async function openFullWindow(): Promise<void> {
+    if (mainWindow !== null && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      return;
+    }
+    await createWindow();
+  }
+
   async function createWindow(): Promise<void> {
     const window = new BrowserWindow({
       width: 1120,
@@ -79,6 +96,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       },
     });
 
+    mainWindow = window;
+    window.on('closed', () => {
+      mainWindow = null;
+    });
     window.once('ready-to-show', () => window.show());
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     // A reload of the page itself (the language change relies on it) raises
@@ -115,11 +136,16 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     );
     app.dock?.setIcon(ICON_PATH);
     await createWindow();
-    app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
-        void createWindow().catch(failStartup);
-      }
+    const reopen = (): void => void openFullWindow().catch(failStartup);
+    const tray = createTray(electron, {
+      platform: host.platform,
+      templateIconPath: TRAY_TEMPLATE_PATH,
+      appIconPath: ICON_PATH,
+      labels: mainLabels([app.getLocale()]),
+      actions: { activate: reopen, quit: () => app.quit() },
     });
+    app.on('will-quit', () => tray.destroy());
+    app.on('activate', reopen);
   }).catch(failStartup);
 
   app.on('window-all-closed', () => {
