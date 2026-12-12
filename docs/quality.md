@@ -28,7 +28,10 @@ macOS-specific because the scanner token is read from the Keychain.
    `http://localhost:9000/dashboard?id=deski` to see the results.
 
 `sonar-project.properties` excludes generated output and points at the
-coverage reports; SonarQube detects sources and tests by itself and analyzes
-`apps/backend` as its own module. The scanner log prints `Cannot resolve the
-file path '__init__.py'` once: that is the root module, which has no Python
-files; the backend module maps the same report correctly.
+coverage reports; SonarQube detects sources and tests by itself. Depending on
+the server, `apps/backend` is analyzed either as its own module or as part of
+the repository, which changes how paths in the backend coverage report are
+resolved. `scripts/sonar-backend-coverage.mjs` therefore lists both `app` and
+`apps/backend/app` as report sources; the scanner logs a harmless
+`Invalid directory path in 'source' element` warning for the one that does
+not apply.
