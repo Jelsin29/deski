@@ -69,10 +69,10 @@ test('visible summaries keep everything when nothing was deleted', () => {
 });
 
 test.each([
-  ['while a reply is streaming', 'c1', false],
-  ['when no reply is pending', null, true],
-])('a remote chat list may be merged %s', (_name, pendingChatId, expected) => {
-  assert.equal(canMergeRemote(pendingChatId), expected);
+  ['while a reply is streaming', { kind: 'streaming', chatId: 'c1', text: '' }, false],
+  ['when no reply is pending', { kind: 'idle' }, true],
+])('a remote chat list may be merged %s', (_name, turn, expected) => {
+  assert.equal(canMergeRemote(turn), expected);
 });
 
 test.each([

@@ -58,9 +58,15 @@ async function whileBusy(button: HTMLButtonElement, action: () => Promise<void>)
 
 export function createSettingsPage(api: SettingsApi, options: SettingsPageOptions): SettingsPageView {
   let provider: Provider = DEFAULT_PROVIDER;
+  // A provider absent here has an unknown key status: the status was not loaded.
   let tokenStates: Partial<Record<Provider, boolean>> = {};
-  // Set while the token status could not be loaded; shown in place of the key hint.
+  // Set while the token status could not be loaded; shown for unknown providers.
   let tokenError: string | null = null;
+  // The provider save button is enabled only when it is not saving and the page is ready.
+  let loading = false;
+  let savingProvider = false;
+  // Each open() starts a load; only the latest one may apply its result.
+  let loadGeneration = 0;
 
   const backendBadge = h('span', { className: 'status-badge' });
   const providerStatus = h('div', { className: 'form-status' });
@@ -90,15 +96,12 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       h('span', { className: 'choice-card__description', text: tr.settings.provider[option.id] }),
     ]);
 
+  const providerFieldset = h('fieldset', { className: 'choice-grid' }, [
+    h('legend', { className: 'visually-hidden', text: tr.settings.provider.title }),
+    ...PROVIDERS.map((option, index) => providerCard(option, providerInputs[index]!)),
+  ]);
   const providerForm = h('form', { className: 'settings-section__body', on: { submit: saveProvider } }, [
-    h(
-      'fieldset',
-      { className: 'choice-grid' },
-      [
-        h('legend', { className: 'visually-hidden', text: tr.settings.provider.title }),
-        ...PROVIDERS.map((option, index) => providerCard(option, providerInputs[index]!)),
-      ],
-    ),
+    providerFieldset,
     h('div', { className: 'field' }, [
       h('label', { className: 'field__label', text: tr.settings.provider.model, attrs: { for: 'model-input' } }),
       modelInput,
@@ -151,8 +154,27 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     ]),
   ]);
 
+  /** A known status wins; without one the load error explains why it is unknown. */
   function renderTokenStatus(): void {
-    tokenConfigured.textContent = tokenError ?? (tokenStates[provider] ? tr.settings.token.configured : tr.settings.token.missing);
+    const configured = tokenStates[provider];
+    tokenConfigured.textContent =
+      configured === undefined && tokenError !== null
+        ? tokenError
+        : configured
+          ? tr.settings.token.configured
+          : tr.settings.token.missing;
+  }
+
+  /** While the saved settings load, the provider choice cannot be edited or saved. */
+  function setLoading(value: boolean): void {
+    loading = value;
+    providerFieldset.disabled = loading;
+    modelInput.disabled = loading;
+    syncProviderSave();
+  }
+
+  function syncProviderSave(): void {
+    providerSave.disabled = loading || savingProvider;
   }
 
   function renderModels(models: readonly string[], selected: string): void {
@@ -183,12 +205,19 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
 
   function saveProvider(event: SubmitEvent): void {
     event.preventDefault();
-    void whileBusy(providerSave, async () => {
-      const result = await api.updateSettings({ provider, model: modelInput.value.trim() });
-      providerStatus.replaceChildren(
-        result.ok ? notice('success', tr.settings.provider.saved) : notice('error', errorMessage(result.error)),
-      );
-    });
+    void (async () => {
+      savingProvider = true;
+      syncProviderSave();
+      try {
+        const result = await api.updateSettings({ provider, model: modelInput.value.trim() });
+        providerStatus.replaceChildren(
+          result.ok ? notice('success', tr.settings.provider.saved) : notice('error', errorMessage(result.error)),
+        );
+      } finally {
+        savingProvider = false;
+        syncProviderSave();
+      }
+    })();
   }
 
   function saveToken(event: SubmitEvent): void {
@@ -199,7 +228,6 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       if (result.ok) {
         tokenInput.value = '';
         tokenStates[selectedProvider] = result.data.configured;
-        tokenError = null;
         renderTokenStatus();
       }
       const providerName = providerOption(selectedProvider).name;
@@ -210,11 +238,21 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
   }
 
   async function open(): Promise<void> {
+    const generation = ++loadGeneration;
     providerStatus.replaceChildren();
     tokenStatus.replaceChildren();
+    tokenStates = {};
     setBackendBadge('checking');
+    setLoading(true);
 
-    const [health, settings, tokens] = await Promise.all([api.checkHealth(), api.getSettings(), api.getTokenStatus()]);
+    let loaded;
+    try {
+      loaded = await Promise.all([api.checkHealth(), api.getSettings(), api.getTokenStatus()]);
+    } finally {
+      if (generation === loadGeneration) setLoading(false);
+    }
+    if (generation !== loadGeneration) return;
+    const [health, settings, tokens] = loaded;
     if (tokens.ok) {
       tokenStates = Object.fromEntries(tokens.data.map((item) => [item.provider, item.configured]));
       tokenError = null;

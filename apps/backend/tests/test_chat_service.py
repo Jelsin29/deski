@@ -77,3 +77,32 @@ def test_a_streamed_turn_uses_the_injected_ids(chat):
 
     assert start.data.chat_id == "id-1"
     assert done.data.message_id == "id-2"
+
+
+class RecordingTurns:
+    """Delegates to the real store and records whether each turn began a chat."""
+
+    def __init__(self, store):
+        self.store = store
+        self.began_chat = []
+
+    def save_turn(self, chat_id, new_chat, user, assistant):
+        self.began_chat.append(new_chat)
+        self.store.save_turn(chat_id, new_chat, user, assistant)
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_only_a_turn_without_a_chat_id_creates_a_chat(chat, streamed):
+    service, history = chat
+    service.turns = recorder = RecordingTurns(service.turns)
+
+    async def turn(payload):
+        if streamed:
+            return [event async for event in await service.open(payload)]
+        return await service.send(payload)
+
+    asyncio.run(turn(ChatRequest(message="first")))
+    asyncio.run(turn(ChatRequest(chat_id="id-1", message="second")))
+
+    assert recorder.began_chat == [True, False]
+    assert len(asyncio.run(history.messages("id-1"))) == 4

@@ -1,5 +1,6 @@
-import type { ApiResult, ChatResponse, DeskiApi } from '../../../shared/deski-api.js';
+import type { ApiResult, ChatReply, DeskiApi } from '../../../shared/deski-api.js';
 import type { PendingAttachment } from '../documents/attachments.ts';
+import { FAILED_REPLY } from './chat-session.ts';
 
 export interface OutgoingMessage {
   chatId: string | null;
@@ -14,12 +15,13 @@ type ChatApi = Pick<DeskiApi, 'streamMessage' | 'uploadDocument' | 'deleteDocume
  * streams the reply through `onDelta`. Stops at the first failure and reports
  * it, after deleting what this send uploaded: a failed turn must not leave
  * orphan documents behind. Documents from earlier turns are never touched.
+ * A bridge call that throws counts as a failure: this always resolves.
  */
 export async function sendMessage(
   api: ChatApi,
   outgoing: OutgoingMessage,
   onDelta: (delta: string) => void,
-): Promise<ApiResult<ChatResponse>> {
+): Promise<ChatReply> {
   const documentIds: string[] = [];
 
   async function discardUploads<T extends ApiResult<unknown>>(failure: T): Promise<T> {
@@ -28,17 +30,21 @@ export async function sendMessage(
     return failure;
   }
 
-  for (const attachment of outgoing.attachments) {
-    const upload = await api.uploadDocument({
-      document_name: attachment.name,
-      content: attachment.content,
-    });
-    if (!upload.ok) return discardUploads(upload);
-    documentIds.push(upload.data.document_id);
+  try {
+    for (const attachment of outgoing.attachments) {
+      const upload = await api.uploadDocument({
+        document_name: attachment.name,
+        content: attachment.content,
+      });
+      if (!upload.ok) return await discardUploads(upload);
+      documentIds.push(upload.data.document_id);
+    }
+    const reply = await api.streamMessage(
+      { message: outgoing.text, chat_id: outgoing.chatId, document_ids: documentIds },
+      onDelta,
+    );
+    return reply.ok ? reply : await discardUploads(reply);
+  } catch {
+    return discardUploads(FAILED_REPLY);
   }
-  const reply = await api.streamMessage(
-    { message: outgoing.text, chat_id: outgoing.chatId, document_ids: documentIds },
-    onDelta,
-  );
-  return reply.ok ? reply : discardUploads(reply);
 }

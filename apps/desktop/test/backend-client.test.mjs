@@ -211,11 +211,11 @@ test('reports a stream error without accepting a partial reply', async () => {
     .streamMessage({ message: 'Selam' }, (delta) => deltas.push(delta));
 
   assert.deepEqual(deltas, ['Yarım']);
-  assert.deepEqual(result, { ok: false, error: { kind: 'failed', status: null, detail: 'Chat stream failed' } });
+  assert.deepEqual(result, { ok: false, error: { kind: 'failed', status: null, detail: 'Chat stream failed' }, chatId: 'c1' });
 });
 
 test('rejects a stream that ends before done', async () => {
-  assert.deepEqual(await stream(async () => sseResponse(STREAM_START)), FAILED);
+  assert.deepEqual(await stream(async () => sseResponse(STREAM_START)), { ...FAILED, chatId: 'c1' });
 });
 
 test('classifies a streaming endpoint 503 as unavailable', async () => {
@@ -258,14 +258,19 @@ test.each([
   ['an unknown event', 'event: ping\ndata: {}\n\n'],
   ['a start without a chat id', 'event: start\ndata: {}\n\n'],
   ['a start with a non-string chat id', 'event: start\ndata: {"chat_id":1}\n\n'],
-  ['a second start', `${STREAM_START}event: start\ndata: {"chat_id":"c2"}\n\n`],
   ['a delta before start', 'event: delta\ndata: {"text":"x"}\n\n'],
-  ['a delta without text', `${STREAM_START}event: delta\ndata: {}\n\n`],
   ['a done before start', STREAM_DONE],
-  ['a done without a message id', `${STREAM_START}event: done\ndata: {}\n\n`],
   ['an error without a string detail', 'event: error\ndata: {"detail":5}\n\n'],
 ])('rejects a malformed stream: %s', async (_name, body) => {
   assert.deepEqual(await stream(async () => sseResponse(body)), FAILED);
+});
+
+test.each([
+  ['a second start', `${STREAM_START}event: start\ndata: {"chat_id":"c2"}\n\n`],
+  ['a delta without text', `${STREAM_START}event: delta\ndata: {}\n\n`],
+  ['a done without a message id', `${STREAM_START}event: done\ndata: {}\n\n`],
+])('rejects a malformed stream after start: %s', async (_name, body) => {
+  assert.deepEqual(await stream(async () => sseResponse(body)), { ...FAILED, chatId: 'c1' });
 });
 
 test('reports a stream that breaks while reading as offline', async () => {
@@ -276,6 +281,31 @@ test('reports a stream that breaks while reading as offline', async () => {
   });
 
   assert.deepEqual(await stream(async () => sseResponse(broken)), OFFLINE);
+});
+
+// A failure after `start` names the chat the backend already created.
+test.each([
+  ['an error event', `${STREAM_START}event: error\ndata: {"detail":"boom"}\n\n`, 'boom'],
+  ['an unknown event', `${STREAM_START}event: ping\ndata: {}\n\n`, null],
+])('reports the chat id when %s follows start', async (_name, body, detail) => {
+  assert.deepEqual(await stream(async () => sseResponse(body)), {
+    ...FAILED,
+    error: { kind: 'failed', status: null, detail },
+    chatId: 'c1',
+  });
+});
+
+test('reports the chat id when the connection breaks after start', async () => {
+  const broken = new ReadableStream({
+    start(controller) {
+      controller.enqueue(enc.encode(STREAM_START));
+    },
+    pull() {
+      throw new Error('connection reset');
+    },
+  });
+
+  assert.deepEqual(await stream(async () => sseResponse(broken)), { ...OFFLINE, chatId: 'c1' });
 });
 
 test('returns the reply even when cancelling the finished stream fails', async () => {
@@ -409,7 +439,7 @@ test('cuts a stream that stops sending data and reports it as a timeout', async 
 
     await vi.advanceTimersByTimeAsync(DEADLINE);
 
-    assert.deepEqual(await promise, TIMEOUT_FAILURE);
+    assert.deepEqual(await promise, { ...TIMEOUT_FAILURE, chatId: 'c1' });
   });
 });
 
@@ -525,7 +555,7 @@ test('fails the stream when an unterminated frame outgrows the bound', async () 
     },
   });
 
-  assert.deepEqual(await stream(async () => sseResponse(body)), FAILED);
+  assert.deepEqual(await stream(async () => sseResponse(body)), { ...FAILED, chatId: 'c1' });
 });
 
 test('accepts the event-stream media type with parameters and rejects look-alikes', async () => {

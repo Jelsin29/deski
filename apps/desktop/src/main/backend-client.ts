@@ -1,8 +1,9 @@
 import type {
   ApiError,
+  ApiFailure,
   ApiResult,
+  ChatReply,
   ChatRequest,
-  ChatResponse,
   ChatSummary,
   HistoryMessage,
   DocumentRequest,
@@ -40,7 +41,7 @@ type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 export interface BackendClient {
   health(): Promise<ApiResult<HealthStatus>>;
-  streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ApiResult<ChatResponse>>;
+  streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ChatReply>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
   deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;
@@ -114,14 +115,14 @@ export function createBackendClient(
   async function streamMessage(
     chat: ChatRequest,
     onDelta: (delta: string) => void,
-  ): Promise<ApiResult<ChatResponse>> {
+  ): Promise<ChatReply> {
     // The stream restarts its deadline on progress instead of ending the whole
     // reply. One deadline covers the fetch, an error-body read and the wait
     // for the first byte; only received body bytes restart it.
     const deadline = createDeadline(timeoutMs);
     // A deadline we armed ourselves is a timeout; any other error means the
     // backend could not be reached at all.
-    const interrupted = (): ApiResult<never> => (deadline.expired ? timedOut() : unreachable());
+    const interrupted = (): ApiFailure => (deadline.expired ? timedOut() : unreachable());
     deadline.restart();
     try {
       let response: Response;
@@ -147,9 +148,7 @@ export function createBackendClient(
 
       const reader = response.body.getReader();
       try {
-        return await readReply(reader, onDelta, deadline.restart);
-      } catch {
-        return interrupted();
+        return await readReply(reader, onDelta, deadline.restart, interrupted);
       } finally {
         void reader.cancel().catch(() => {});
         reader.releaseLock();
@@ -181,33 +180,40 @@ interface SseEvent {
 }
 
 // Applies the reply protocol: one start, any number of deltas, then done or error.
-// A read error rejects: the connection broke.
+// A read error means the connection broke and is reported through `interrupted`.
+// Once start arrived, every failure names the chat the backend created for it.
 async function readReply(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onDelta: (delta: string) => void,
   restartDeadline: () => void,
-): Promise<ApiResult<ChatResponse>> {
+  interrupted: () => ApiFailure,
+): Promise<ChatReply> {
   let chatId: string | null = null;
   let message = '';
-  for await (const frame of sseEvents(reader, restartDeadline)) {
-    if (frame === null) return streamFailure();
-    const { event, data } = frame;
-    if (event === 'error') return streamFailure(typeof data.detail === 'string' ? data.detail : null);
+  const failed = (failure: ApiFailure): ChatReply => (chatId === null ? failure : { ...failure, chatId });
+  try {
+    for await (const frame of sseEvents(reader, restartDeadline)) {
+      if (frame === null) return failed(streamFailure());
+      const { event, data } = frame;
+      if (event === 'error') return failed(streamFailure(typeof data.detail === 'string' ? data.detail : null));
 
-    if (chatId === null) {
-      if (event !== 'start' || typeof data.chat_id !== 'string') return streamFailure();
-      chatId = data.chat_id;
-    } else if (event === 'delta' && typeof data.text === 'string') {
-      message += data.text;
-      onDelta(data.text);
-    } else if (event === 'done' && typeof data.message_id === 'string') {
-      return { ok: true, data: { chat_id: chatId, message_id: data.message_id, message } };
-    } else {
-      return streamFailure();
+      if (chatId === null) {
+        if (event !== 'start' || typeof data.chat_id !== 'string') return failed(streamFailure());
+        chatId = data.chat_id;
+      } else if (event === 'delta' && typeof data.text === 'string') {
+        message += data.text;
+        onDelta(data.text);
+      } else if (event === 'done' && typeof data.message_id === 'string') {
+        return { ok: true, data: { chat_id: chatId, message_id: data.message_id, message } };
+      } else {
+        return failed(streamFailure());
+      }
     }
+  } catch {
+    return failed(interrupted());
   }
   // The stream ended without done.
-  return streamFailure();
+  return failed(streamFailure());
 }
 
 // Splits the byte stream into SSE events; yields null for a malformed one.
@@ -243,15 +249,15 @@ function parseEvent(frame: string): SseEvent | null {
   }
 }
 
-function streamFailure(detail: string | null = null): ApiResult<never> {
+function streamFailure(detail: string | null = null): ApiFailure {
   return { ok: false, error: { kind: 'failed', status: null, detail } };
 }
 
-function unreachable(): ApiResult<never> {
+function unreachable(): ApiFailure {
   return { ok: false, error: { kind: 'offline', status: null, detail: null } };
 }
 
-function timedOut(): ApiResult<never> {
+function timedOut(): ApiFailure {
   return { ok: false, error: { kind: 'timeout', status: null, detail: null } };
 }
 

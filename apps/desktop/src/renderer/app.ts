@@ -1,4 +1,4 @@
-import type { ApiResult, ChatResponse, DeskiApi } from '../shared/deski-api.js';
+import type { ChatReply, DeskiApi } from '../shared/deski-api.js';
 import { errorMessage } from './api/error-message.ts';
 import { createSidebar } from './components/organisms/sidebar.ts';
 import { h } from './dom.ts';
@@ -15,9 +15,12 @@ import {
   buildUserMessage,
   canMergeRemote,
   deletionOutcome,
+  IDLE,
+  remoteIdOf,
   replyFrom,
   visibleSummaries,
   type Clock,
+  type Turn,
 } from './features/chat/chat-session.ts';
 import { sendMessage } from './features/chat/send-message.ts';
 import type { PendingAttachment } from './features/documents/attachments.ts';
@@ -57,8 +60,7 @@ export function createApp(
   const chatStore = createChatStore(storage);
   let chats: Chat[] = chatStore.load();
   let activeChatId: string | null = null;
-  let pendingChatId: string | null = null;
-  let streamingText = '';
+  let turn: Turn = IDLE;
   let view: View = 'chat';
   // True once backend chat summaries were loaded successfully; the focus
   // retries below stop after that.
@@ -69,6 +71,10 @@ export function createApp(
   // Remote chats deleted in this session: a stale later sync must not
   // reintroduce them.
   const deletedRemoteIds = new Set<string>();
+  // Orphaned remote chats whose backend delete failed: retried after the next
+  // successful sync and whenever the window regains focus, until one succeeds.
+  // They stay in deletedRemoteIds, so they never reappear.
+  const undeletedOrphanIds = new Set<string>();
 
   // Theme
   const systemDark = win.matchMedia('(prefers-color-scheme: dark)');
@@ -112,7 +118,10 @@ export function createApp(
     retryRemoteSync();
     // The backend may start after the app. Each refocus retries once, which
     // is bounded and meaningful (the user returned to the app).
-    win.addEventListener('focus', retryRemoteSync);
+    win.addEventListener('focus', () => {
+      retryRemoteSync();
+      void retryOrphanDeletions();
+    });
   }
 
   function findChat(chatId: string | null): Chat | null {
@@ -129,9 +138,28 @@ export function createApp(
     settingsPage.element.hidden = view !== 'settings';
     chatPage.render({
       chat: findChat(activeChatId),
-      streaming: pendingChatId !== null && pendingChatId === activeChatId ? streamingText : null,
-      busy: pendingChatId !== null,
+      streaming: turn.kind === 'streaming' && isStreamingVisible(turn.chatId) ? turn.text : null,
+      busy: turn.kind === 'streaming',
     });
+  }
+
+  /** Streamed text is only drawn while its chat is open in the chat view. */
+  function isStreamingVisible(chatId: string): boolean {
+    return view === 'chat' && activeChatId === chatId;
+  }
+
+  function startTurn(chatId: string): void {
+    turn = { kind: 'streaming', chatId, text: '' };
+  }
+
+  function settleTurn(): void {
+    turn = IDLE;
+  }
+
+  function appendToTurn(delta: string): void {
+    if (turn.kind !== 'streaming') return;
+    turn = { ...turn, text: turn.text + delta };
+    if (isStreamingVisible(turn.chatId)) chatPage.updateStream(turn.text);
   }
 
   function saveChat(chat: Chat): void {
@@ -145,7 +173,7 @@ export function createApp(
     render();
     chatPage.focusComposer();
     const chat = findChat(chatId);
-    if (chat?.remoteId && pendingChatId !== chat.id) void loadRemoteMessages(chat.id, chat.remoteId);
+    if (chat?.remoteId && !(turn.kind === 'streaming' && turn.chatId === chat.id)) void loadRemoteMessages(chat.id, chat.remoteId);
   }
 
   /** Loads the chat list again until it has loaded successfully once. */
@@ -158,13 +186,29 @@ export function createApp(
     remoteSyncInFlight = true;
     try {
       const result = await api.listChats();
-      if (!result.ok || !canMergeRemote(pendingChatId)) return;
+      if (!result.ok || !canMergeRemote(turn)) return;
       remoteSynced = true;
       chats = mergeRemoteChats(chats, visibleSummaries(result.data, deletedRemoteIds));
       chatStore.save(chats);
       render();
+      void retryOrphanDeletions();
     } finally {
       remoteSyncInFlight = false;
+    }
+  }
+
+  /** One more attempt per orphan the backend could not delete earlier; a failure keeps it pending. */
+  async function retryOrphanDeletions(): Promise<void> {
+    const remoteIds = [...undeletedOrphanIds];
+    undeletedOrphanIds.clear();
+    await Promise.all(remoteIds.map(deleteOrphan));
+  }
+
+  async function deleteOrphan(remoteId: string): Promise<void> {
+    // A bridge call that throws is just another failed attempt: keep the id pending.
+    const result = await api.deleteChat(remoteId).catch(() => null);
+    if (result === null || (!result.ok && deletionOutcome(result) === 'failed')) {
+      undeletedOrphanIds.add(remoteId);
     }
   }
 
@@ -220,20 +264,24 @@ export function createApp(
    * A chat deleted while its first reply streamed had no remote id to delete;
    * the backend persisted it anyway and names it in the reply.
    */
-  async function discardOrphanedChat(result: ApiResult<ChatResponse>): Promise<void> {
-    if (!result.ok || deletedRemoteIds.has(result.data.chat_id)) return;
-    deletedRemoteIds.add(result.data.chat_id);
-    if (api.backendMode === 'live') await api.deleteChat(result.data.chat_id);
+  async function discardOrphanedChat(remoteId: string | null): Promise<void> {
+    if (remoteId === null || deletedRemoteIds.has(remoteId)) return;
+    deletedRemoteIds.add(remoteId);
+    if (api.backendMode !== 'live') return;
+    await deleteOrphan(remoteId);
   }
 
-  function recordReply(chatId: string, result: ApiResult<ChatResponse>): void {
+  /**
+   * Files the reply under its chat. The returned promise settles when an
+   * orphaned chat's cleanup has; everything else is done synchronously.
+   */
+  function recordReply(chatId: string, reply: ChatReply): Promise<void> {
     const chat = findChat(chatId);
-    if (!chat) {
-      void discardOrphanedChat(result);
-      return;
-    }
-    const answered = appendMessage(chat, replyFrom(result, clock));
-    saveChat(result.ok ? withRemoteId(answered, result.data.chat_id) : answered);
+    const remoteId = remoteIdOf(reply);
+    if (!chat) return discardOrphanedChat(remoteId);
+    const answered = appendMessage(chat, replyFrom(reply, clock));
+    saveChat(remoteId === null ? answered : withRemoteId(answered, remoteId));
+    return Promise.resolve();
   }
 
   async function submitMessage(text: string, attachments: PendingAttachment[]): Promise<void> {
@@ -244,18 +292,21 @@ export function createApp(
     );
     saveChat(chat);
     activeChatId = chat.id;
-    pendingChatId = chat.id;
-    streamingText = '';
+    startTurn(chat.id);
     render();
 
-    const result = await sendMessage(api, { chatId: chat.remoteId, text, attachments }, (delta) => {
-      streamingText += delta;
-      if (view === 'chat' && activeChatId === chat.id) chatPage.updateStream(streamingText);
-    });
-    pendingChatId = null;
+    let reply: ChatReply;
+    try {
+      reply = await sendMessage(api, { chatId: chat.remoteId, text, attachments }, appendToTurn);
+    } finally {
+      settleTurn();
+    }
 
-    recordReply(chat.id, result);
+    const cleanedUp = recordReply(chat.id, reply);
     render();
+    // The orphan's delete outcome must be known before the sync below may
+    // retry it.
+    await cleanedUp;
     // A sync that completed while this turn was in flight was discarded;
     // resume the initial load once the turn settles.
     retryRemoteSync();

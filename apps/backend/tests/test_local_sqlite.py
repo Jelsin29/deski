@@ -13,7 +13,7 @@ import pytest
 
 from app.api.v1.contracts import HistoryMessage
 from app.db.history import append_message, create_chat
-from app.db.schema import APPLICATION_ID, SCHEMA_V2, VERSION
+from app.db.schema import APPLICATION_ID, SCHEMA_V1, SCHEMA_V2, VERSION
 from app.db.sqlite import Database, profile_database_path
 
 SETTINGS = "/api/v1/settings"
@@ -120,6 +120,99 @@ def test_an_upgraded_profile_is_stamped_with_the_current_version(
 
     with closing(sqlite3.connect(database_path)) as connection:
         assert connection.execute("PRAGMA user_version").fetchone() == (VERSION,)
+
+
+def legacy_v1_profile(database_path, *, extra=None):
+    database_path.parent.mkdir(mode=0o700)
+    database_path.touch(mode=0o600)
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        for statement in SCHEMA_V1:
+            connection.execute(statement)
+        if extra is not None:
+            connection.execute(extra)
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        connection.execute("PRAGMA user_version = 1")
+
+
+def stored_version(database_path):
+    with closing(sqlite3.connect(database_path)) as connection:
+        return connection.execute("PRAGMA user_version").fetchone()[0]
+
+
+def test_every_shipped_version_has_exactly_one_upgrade_step():
+    assert set(Database._STEPS) == set(range(1, VERSION))
+
+
+def test_a_v1_profile_is_upgraded_to_the_current_version(open_client, database_path):
+    legacy_v1_profile(database_path)
+
+    client = open_client()
+
+    assert outcome(client.get(SETTINGS)) == (200, DEFAULT_SETTINGS)
+    assert stored_version(database_path) == VERSION
+
+
+def test_a_profile_newer_than_this_build_is_refused_untouched(
+    open_client, database_path
+):
+    legacy_v2_profile(database_path)
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.execute(f"PRAGMA user_version = {VERSION + 1}")
+    stored = database_path.read_bytes()
+
+    client = open_client()
+
+    assert outcome(client.get(SETTINGS)) == SETTINGS_UNAVAILABLE
+    assert database_path.read_bytes() == stored
+
+
+def test_a_v1_profile_with_a_mismatching_schema_stays_v1_untouched(
+    open_client, database_path
+):
+    legacy_v1_profile(database_path, extra="CREATE TABLE stray (value TEXT)")
+    stored = database_path.read_bytes()
+
+    client = open_client()
+
+    assert outcome(client.get(SETTINGS)) == SETTINGS_UNAVAILABLE
+    assert stored_version(database_path) == 1
+    assert database_path.read_bytes() == stored
+
+
+def test_a_failing_step_rolls_the_whole_upgrade_back(
+    open_client, database_path, monkeypatch
+):
+    legacy_v1_profile(database_path)
+    stored = database_path.read_bytes()
+
+    def broken(connection):
+        raise sqlite3.OperationalError("step failed")
+
+    monkeypatch.setitem(Database._STEPS, 2, broken)
+
+    client = open_client()
+
+    assert outcome(client.get(SETTINGS)) == SETTINGS_UNAVAILABLE
+    assert stored_version(database_path) == 1
+    assert database_path.read_bytes() == stored
+
+
+def test_a_step_that_does_not_advance_the_version_fails_instead_of_looping(
+    open_client, database_path, monkeypatch
+):
+    legacy_v1_profile(database_path)
+    stored = database_path.read_bytes()
+
+    def forgets_to_stamp(connection):
+        pass
+
+    monkeypatch.setitem(Database._STEPS, 1, forgets_to_stamp)
+
+    client = open_client()
+
+    assert outcome(client.get(SETTINGS)) == SETTINGS_UNAVAILABLE
+    assert stored_version(database_path) == 1
+    assert database_path.read_bytes() == stored
 
 
 # --- history ----------------------------------------------------------------

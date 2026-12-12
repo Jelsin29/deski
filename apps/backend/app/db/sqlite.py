@@ -82,9 +82,14 @@ class Database:
         if identity == (APPLICATION_ID, VERSION):
             return
         application, version = identity
-        if application == APPLICATION_ID and version in self._MIGRATIONS:
-            for migrate in self._MIGRATIONS[version]:
-                migrate(connection)
+        if application == APPLICATION_ID and version in self._STEPS:
+            while version < VERSION:
+                self._STEPS[version](connection)
+                # Each step stamps its own target, so re-read it as the truth;
+                # a step that does not advance it fails instead of looping.
+                previous, (_, version) = version, self._identity(connection)
+                if version <= previous:
+                    raise StorageUnavailable
             return
         has_schema = connection.execute(
             "SELECT 1 FROM sqlite_schema LIMIT 1"
@@ -133,10 +138,10 @@ class Database:
             "INSERT INTO settings SELECT singleton, provider, model FROM settings_v2"
         )
         connection.execute("DROP TABLE settings_v2")
-        connection.execute(f"PRAGMA user_version = {VERSION}")
+        connection.execute("PRAGMA user_version = 3")
 
-    # Upgrade steps to run for each shipped schema version, in order.
-    _MIGRATIONS = {1: (_migrate_v1, _migrate_v2), 2: (_migrate_v2,)}
+    # Step N upgrades schema version N to N + 1 and stamps N + 1 itself.
+    _STEPS = {1: _migrate_v1, 2: _migrate_v2}
 
     @staticmethod
     def _identity(connection: sqlite3.Connection) -> tuple[int, int]:
