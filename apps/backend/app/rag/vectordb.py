@@ -42,7 +42,9 @@ class VectorStore(Protocol):
         document_ids: Sequence[str] | None = None,
     ) -> list[SearchHit]: ...
 
-    async def delete_document(self, document_id: str) -> None: ...
+    async def delete_document(
+        self, document_id: str, *, from_position: int | None = None
+    ) -> None: ...
 
 
 class ChromaVectorStore:
@@ -137,12 +139,15 @@ class ChromaVectorStore:
             raise VectorStoreUnavailable("Could not query vectors") from error
         return parse_query_result(result)
 
-    async def delete_document(self, document_id: str) -> None:
+    async def delete_document(
+        self, document_id: str, *, from_position: int | None = None
+    ) -> None:
         collection = await self._ensure_collection()
+        where: dict[str, Any] = {"document_id": document_id}
+        if from_position is not None:
+            where = {"$and": [where, {"position": {"$gte": from_position}}]}
         try:
-            await asyncio.to_thread(
-                lambda: collection.delete(where={"document_id": document_id})
-            )
+            await asyncio.to_thread(lambda: collection.delete(where=where))
         except Exception as error:  # noqa: BLE001 - reported as unavailable
             raise VectorStoreUnavailable("Could not delete vectors") from error
 

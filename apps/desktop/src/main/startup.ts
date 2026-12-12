@@ -1,5 +1,5 @@
 import type * as Electron from 'electron';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { BackendMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createFakeBackendClient } from './fake-backend.ts';
@@ -25,6 +25,8 @@ const resolve = (relativePath: string): string =>
 const RENDERER_PATH = resolve('../renderer/index.html');
 const PRELOAD_PATH = resolve('../preload/index.cjs');
 const ICON_PATH = resolve('../../assets/icon.png');
+// The exact URL the renderer document is served from; IPC is bound to it.
+const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
 
 export function startDeski(electron: ElectronMain, host: HostEnvironment): void {
   const { app, BrowserWindow, nativeTheme, session, ipcMain } = electron;
@@ -75,6 +77,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         ? createFakeBackendClient()
         : createBackendClient(host.env.DESKI_BACKEND_URL, host.fetch, host.env.DESKI_PROFILE_TOKEN),
       ipcMain,
+      RENDERER_URL,
     );
     app.dock?.setIcon(ICON_PATH);
     await createWindow();

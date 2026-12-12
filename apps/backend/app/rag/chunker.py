@@ -36,7 +36,9 @@ class Chunk:
 
 
 class Chunker(Protocol):
-    def split(self, document: LoadedDocument) -> list[Chunk]: ...
+    def split(self, document: LoadedDocument) -> list[Chunk]:
+        """Return this document's chunks at consecutive positions starting at zero."""
+        ...
 
 
 class RecursiveTextChunker:

@@ -36,22 +36,19 @@ export function composeDemoReply(message: string, documentNames: readonly string
 }
 
 export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions = {}): BackendClient {
-  let settings: Settings = { provider: 'anthropic', model: 'claude-sonnet-5-5' };
+  let settings: Settings = { provider: 'openai', model: 'gpt-5' };
   let documentCount = 0;
   let chatCount = 0;
   const configuredTokens = new Set<string>();
   const documentNames = new Map<string, string>();
   let messageCount = 0;
-  const documentsByChat = new Map<string, string[]>();
 
   function reply(message: string, chatId: string | null | undefined, documentIds: string[] = []): ChatResponse {
     const id = chatId ?? `demo-chat-${++chatCount}`;
-    const documents = [...(documentsByChat.get(id) ?? []),
-      ...documentIds.flatMap((documentId) => {
-        const name = documentNames.get(documentId);
-        return name === undefined ? [] : [name];
-      })];
-    documentsByChat.set(id, documents);
+    const documents = documentIds.flatMap((documentId) => {
+      const name = documentNames.get(documentId);
+      return name === undefined ? [] : [name];
+    });
     return {
       chat_id: id,
       message_id: `demo-message-${++messageCount}`,

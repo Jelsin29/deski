@@ -25,13 +25,20 @@ const INVALID_REQUEST: ApiResult<never> = {
 
 const noPayload = (): undefined => undefined;
 
-// Only our own bundled page (loaded from file://) may call the bridge.
-function isTrustedSender(event: IpcMainInvokeEvent): boolean {
-  const url = event.senderFrame?.url;
-  return url !== undefined && url.startsWith('file://');
-}
+export function registerIpcHandlers(
+  backend: BackendClient,
+  ipcMain: Pick<IpcMain, 'handle'>,
+  rendererUrl: string,
+): void {
+  // Only our own bundled page (loaded from the exact renderer URL startup.ts
+  // passes in), at the top level of its frame tree, may call the bridge.
+  // Other file:// documents and child frames of any page may not.
+  function isTrustedSender(event: IpcMainInvokeEvent): boolean {
+    // senderFrame is absent or null when the frame has navigated or died.
+    const frame: IpcMainInvokeEvent['senderFrame'] | undefined = event.senderFrame;
+    return frame != null && frame.parent === null && frame.url === rendererUrl;
+  }
 
-export function registerIpcHandlers(backend: BackendClient, ipcMain: Pick<IpcMain, 'handle'>): void {
   function handle<C extends IpcChannel>(
     channel: C,
     parse: (input: unknown) => Request<C> | null,

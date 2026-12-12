@@ -1,94 +1,151 @@
+"""Tests for the profile database bootstrap entrypoint.
+
+`app.db.sqlite.Database.initialize` is the single migration authority; the
+`alembic/env.py` entrypoint must only delegate to it so a manual bootstrap
+cannot diverge from the runtime schema, identity, or permission checks.
+"""
+
 import importlib
+import os
 import runpy
 import sqlite3
+import stat
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+from fastapi.testclient import TestClient
+
+from app.db import sqlite as db_sqlite
 from app.db.schema import APPLICATION_ID, VERSION
+from app.main import create_app
+
+PROFILE_TOKEN = "synthetic-profile-token-for-local-tests-only"
+app_config = importlib.import_module("app.core.config")
+ENTRYPOINT = Path(__file__).resolve().parents[1] / "alembic/env.py"
+BOOTSTRAP_DIAGNOSIS = (
+    "Profile database initialization failed; check that the profile data "
+    "directory is owned by the current user and permits owner-only access."
+)
 
 
-def test_schema_entrypoint_creates_versioned_database(tmp_path):
-    backend = Path(__file__).resolve().parents[1]
-    env = runpy.run_path(str(backend / "alembic/env.py"))
-    database = tmp_path / "deski.sqlite3"
+def load_entrypoint() -> dict:
+    return runpy.run_path(str(ENTRYPOINT))
 
-    env["apply_schema"](str(database))
 
-    with sqlite3.connect(database) as conn:
-        assert conn.execute("PRAGMA application_id").fetchone() == (APPLICATION_ID,)
-        assert conn.execute("PRAGMA user_version").fetchone() == (VERSION,)
-        assert conn.execute("SELECT provider, model FROM settings").fetchone() == (
-            "openai",
-            "gpt-5",
+def database_identity(database: Path) -> tuple[int, int]:
+    with sqlite3.connect(database) as connection:
+        application = connection.execute("PRAGMA application_id").fetchone()[0]
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+    return application, version
+
+
+def test_entrypoint_creates_versioned_database_and_repeats(tmp_path):
+    database = tmp_path / "profile" / "deski.sqlite3"
+    database.parent.mkdir(mode=0o700)
+    apply_schema = load_entrypoint()["apply_schema"]
+
+    apply_schema(str(database))
+    apply_schema(str(database))
+
+    assert database_identity(database) == (APPLICATION_ID, VERSION)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_entrypoint_created_database_is_owner_private(tmp_path):
+    database = tmp_path / "profile" / "deski.sqlite3"
+    database.parent.mkdir(mode=0o700)
+
+    load_entrypoint()["apply_schema"](str(database))
+
+    assert stat.S_IMODE(database.stat().st_mode) == 0o600
+    assert stat.S_IMODE(database.parent.stat().st_mode) == 0o700
+
+
+def test_app_serves_entrypoint_created_database(tmp_path):
+    database = tmp_path / "profile" / "deski.sqlite3"
+    headers = {"Authorization": f"Bearer {PROFILE_TOKEN}"}
+    client_arguments = {
+        "app": create_app(database_path=database, profile_token=PROFILE_TOKEN),
+        "headers": headers,
+    }
+
+    load_entrypoint()["apply_schema"](str(database))
+
+    with TestClient(**client_arguments) as client:
+        response = client.get("/api/v1/settings")
+        assert (response.status_code, response.json()) == (
+            200,
+            {"provider": "openai", "model": "gpt-5"},
+        )
+        response = client.post(
+            "/api/v1/documents",
+            json={"document_name": "notes", "content": "entrypoint proof"},
+        )
+        assert response.status_code == 200
+        document = response.json()
+        assert document["document_name"] == "notes" and document["document_id"]
+        response = client.patch("/api/v1/settings", json={"model": "carried"})
+        assert (response.status_code, response.json()) == (
+            200,
+            {"provider": "openai", "model": "carried"},
+        )
+
+    # A second application instance reopens the same database through the
+    # runtime migration authority and reads the persisted change back.
+    with TestClient(**client_arguments) as client:
+        response = client.get("/api/v1/settings")
+        assert (response.status_code, response.json()) == (
+            200,
+            {"provider": "openai", "model": "carried"},
         )
 
 
-def test_initial_migration_creates_and_removes_schema():
-    migration = runpy.run_path(
-        str(
-            Path(__file__).resolve().parents[1]
-            / "alembic/versions/0001_initial_deski_schema.py"
-        )
+def test_entrypoint_defaults_to_runtime_profile_path(tmp_path, monkeypatch):
+    profile = tmp_path / "profile-root" / "Deski" / "deski.sqlite3"
+    config_database = tmp_path / "legacy-config.database"
+    monkeypatch.setattr(db_sqlite, "profile_database_path", lambda: profile)
+    monkeypatch.setattr(
+        app_config, "config", replace(app_config.config, db_path=str(config_database))
     )
-    with sqlite3.connect(":memory:") as conn:
-        migration["upgrade"](conn)
-        table_query = "SELECT name FROM sqlite_master WHERE type = 'table'"
-        tables = {row[0] for row in conn.execute(table_query)}
-        assert {
-            "settings",
-            "chats",
-            "messages",
-            "message_documents",
-            "documents",
-        } <= tables
-        assert conn.execute("SELECT provider, model FROM settings").fetchone() == (
-            "openai",
-            "gpt-5",
-        )
-        assert conn.execute("PRAGMA foreign_keys").fetchone() == (1,)
 
-        migration["downgrade"](conn)
-        assert conn.execute(table_query).fetchall() == []
+    load_entrypoint()["apply_schema"]()
+
+    assert database_identity(profile) == (APPLICATION_ID, VERSION)
+    assert not config_database.exists()
 
 
-def test_deepseek_migration_preserves_existing_settings():
-    backend = Path(__file__).resolve().parents[1]
-    initial = runpy.run_path(
-        str(backend / "alembic/versions/0001_initial_deski_schema.py")
+def test_entrypoint_script_boots_the_runtime_profile_database(tmp_path, monkeypatch):
+    profile = tmp_path / "profile-root" / "Deski" / "deski.sqlite3"
+    config_database = tmp_path / "legacy-config.database"
+    monkeypatch.setattr(db_sqlite, "profile_database_path", lambda: profile)
+    monkeypatch.setattr(
+        app_config, "config", replace(app_config.config, db_path=str(config_database))
     )
-    deepseek = runpy.run_path(
-        str(backend / "alembic/versions/0002_deepseek_provider.py")
-    )
-    with sqlite3.connect(":memory:") as conn:
-        initial["upgrade"](conn)
-        conn.execute("UPDATE settings SET provider = 'anthropic', model = 'legacy'")
-        deepseek["upgrade"](conn)
-        assert conn.execute("SELECT provider, model FROM settings").fetchone() == (
-            "anthropic",
-            "legacy",
-        )
-        conn.execute(
-            "UPDATE settings SET provider = 'deepseek', model = 'deepseek-flash'"
-        )
-        conn.execute("UPDATE settings SET provider = 'openai', model = 'gpt-5'")
-        deepseek["downgrade"](conn)
-        assert conn.execute("SELECT provider, model FROM settings").fetchone() == (
-            "openai",
-            "gpt-5",
-        )
+
+    runpy.run_path(str(ENTRYPOINT), run_name="__main__")
+
+    assert database_identity(profile) == (APPLICATION_ID, VERSION)
+    assert not config_database.exists()
 
 
-def test_running_the_schema_script_applies_it_to_the_configured_database(
+def test_entrypoint_script_fails_safely_without_emitting_the_path(
     tmp_path, monkeypatch
 ):
-    app_config = importlib.import_module("app.core.config")
-    database = tmp_path / "script.sqlite3"
+    blocker = tmp_path / "blocker"
+    blocker.write_bytes(b"not a directory")
+    profile = blocker / "Deski" / "deski.sqlite3"
+    config_database = tmp_path / "legacy-config.database"
+    monkeypatch.setattr(db_sqlite, "profile_database_path", lambda: profile)
     monkeypatch.setattr(
-        app_config, "config", replace(app_config.config, db_path=str(database))
+        app_config, "config", replace(app_config.config, db_path=str(config_database))
     )
-    backend = Path(__file__).resolve().parents[1]
 
-    runpy.run_path(str(backend / "alembic/env.py"), run_name="__main__")
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(ENTRYPOINT), run_name="__main__")
 
-    with sqlite3.connect(database) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (VERSION,)
+    message = str(exit_info.value.code)
+    assert message == BOOTSTRAP_DIAGNOSIS
+    assert str(blocker) not in message
+    assert str(profile) not in message
+    assert str(config_database) not in message

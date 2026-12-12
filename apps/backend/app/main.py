@@ -13,6 +13,7 @@ from app.api.v1.contracts import ErrorResponse, Provider
 from app.api.v1.dependencies import LocalDocumentHTTPService, LocalTokenHTTPService
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
+from app.core.logging import get_logger
 from app.db.documents import DocumentStore
 from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
@@ -25,6 +26,8 @@ from app.services.credentials import ProviderCredentials
 from app.services.documents import LocalDocuments
 from app.services.history import LocalHistory
 from app.services.settings import LocalSettings
+
+logger = get_logger("main")
 
 
 def create_app(
@@ -50,6 +53,14 @@ def create_app(
             await to_thread(database.initialize)
         except (OSError, RuntimeError, StorageUnavailable):
             # Storage failure must not turn a liveness probe into readiness.
+            # Diagnose without echoing the profile path, tokens, or provider
+            # text; storage bodies stay the documented 503 contract.
+            logger.warning(
+                "Profile database initialization failed; check that the "
+                "profile data directory is owned by the current user and "
+                "permits owner-only access, and that no unexpected file "
+                "occupies the database location."
+            )
             yield
             return
 

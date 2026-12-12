@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, vi } from 'vitest';
 import { startDeski } from '../src/main/startup.ts';
 
@@ -87,7 +88,10 @@ async function boot({ argv = [], platform = 'darwin', dark = false, env = {}, fe
   return electron;
 }
 
-const trusted = { senderFrame: { url: 'file:///app/index.html' } };
+// The frame metadata Electron provides for the trusted caller: the bundled
+// renderer document, sitting at the top of its frame tree (no parent).
+const rendererUrl = pathToFileURL(fileURLToPath(new URL('../src/renderer/index.html', import.meta.url))).href;
+const trusted = { senderFrame: { url: rendererUrl, parent: null } };
 
 test('opens a locked-down window on macOS in live mode and denies permissions', async () => {
   const state = await boot({ dark: true });
@@ -138,6 +142,21 @@ test('uses a light background and the default title bar outside macOS', async ()
   assert.equal(state.exitCodes.length, 0);
 });
 
+test('binds IPC to the exact document the window loaded, at the top-level frame', async () => {
+  await boot({ argv: ['--fake-api'] });
+
+  // A different file:// page, even at the top level, may not call the bridge.
+  const foreign = { senderFrame: { url: 'file:///tmp/other.html', parent: null } };
+  await assert.rejects(ipcHandlers.get('settings:get')(foreign), /Rejected IPC call on settings:get/);
+
+  // The window's own loaded document, at its top-level frame, may.
+  const loadedUrl = pathToFileURL(windows[0].loadedFile).href;
+  assert.deepEqual(await ipcHandlers.get('settings:get')({ senderFrame: { url: loadedUrl, parent: null } }), {
+    ok: true,
+    data: { provider: 'openai', model: 'gpt-5' },
+  });
+});
+
 test('live mode calls the configured backend with the profile token', async () => {
   const requests = [];
   const fetchImpl = async (url, init) => {
@@ -171,7 +190,7 @@ test('--fake-api answers from the built-in stand-in and tells the renderer', asy
   assert.deepEqual(windows[0].options.webPreferences.additionalArguments, ['--deski-backend-mode=fake']);
   assert.deepEqual(await ipcHandlers.get('settings:get')(trusted), {
     ok: true,
-    data: { provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    data: { provider: 'openai', model: 'gpt-5' },
   });
 });
 
