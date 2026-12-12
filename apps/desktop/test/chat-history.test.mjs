@@ -83,6 +83,27 @@ test('remote messages become chat messages with attachments of unknown size', ()
   }]);
 });
 
+test('remote messages keep trailing failed turns with the user message they answered', () => {
+  const local = (id, role, failed) => ({ id, role, content: id, createdAt: '2026-11-09T11:00:00Z', attachments: [], ...(failed ? { failed } : {}) });
+  const chat = {
+    ...chatAt('c', '2026-11-09T11:00:00Z'),
+    messages: [local('u1', 'user'), local('r1', 'assistant'), local('u2', 'user'), local('f2', 'assistant', true), local('u3', 'user'), local('f3', 'assistant', true)],
+  };
+
+  const loaded = withRemoteMessages(chat, [
+    { message_id: 'u1', role: 'user', content: 'Hello', created_at: '2026-11-09T10:00:00Z', documents: [] },
+  ]);
+
+  assert.deepEqual(loaded.messages.map(({ id }) => id), ['u1', 'u2', 'f2', 'u3', 'f3']);
+});
+
+test('remote messages replace everything when the last local message did not fail', () => {
+  const local = { id: 'u9', role: 'user', content: 'x', createdAt: '2026-11-09T11:00:00Z', attachments: [] };
+  const chat = { ...chatAt('c', '2026-11-09T11:00:00Z'), messages: [local] };
+
+  assert.deepEqual(withRemoteMessages(chat, []).messages, []);
+});
+
 // --- merging backend chats -----------------------------------------------
 
 test('merging does not duplicate a conversation the user already has locally', () => {

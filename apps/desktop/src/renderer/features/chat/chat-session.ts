@@ -1,4 +1,4 @@
-import type { ApiResult, ChatResponse, ChatSummary } from '../../../shared/deski-api.js';
+import type { ApiFailure, ApiResult, ChatReply, ChatSummary } from '../../../shared/deski-api.js';
 import { errorMessage } from '../../api/error-message.ts';
 import type { PendingAttachment } from '../documents/attachments.ts';
 import type { ChatMessage } from './chat-history.ts';
@@ -27,7 +27,29 @@ export function buildUserMessage(
   };
 }
 
-export function replyFrom(result: ApiResult<ChatResponse>, { now, newId }: Clock): ChatMessage {
+/**
+ * The reply in flight. One owner (the app shell) moves it from idle to
+ * streaming when a message is sent and back to idle once the reply settles.
+ */
+export type Turn = { kind: 'idle' } | { kind: 'streaming'; chatId: string; text: string };
+
+export const IDLE: Turn = { kind: 'idle' };
+
+/**
+ * A list merged while a reply is streaming could duplicate the in-flight chat:
+ * the backend assigns its remote id during the stream.
+ */
+export const canMergeRemote = (turn: Turn): boolean => turn.kind === 'idle';
+
+/** The reply for a turn whose send threw instead of resolving to a result. */
+export const FAILED_REPLY: ApiFailure = { ok: false, error: { kind: 'failed', status: null, detail: null } };
+
+/** The backend chat a reply belongs to, when the backend created one. */
+export function remoteIdOf(reply: ChatReply): string | null {
+  return reply.ok ? reply.data.chat_id : (reply.chatId ?? null);
+}
+
+export function replyFrom(result: ChatReply, { now, newId }: Clock): ChatMessage {
   const reply = { role: 'assistant' as const, createdAt: now().toISOString(), attachments: [] };
   return result.ok
     ? { ...reply, id: result.data.message_id, content: result.data.message }
@@ -42,11 +64,6 @@ export function visibleSummaries(
   return summaries.filter(({ chat_id }) => !deletedRemoteIds.has(chat_id));
 }
 
-/**
- * A list merged while a reply is streaming could duplicate the in-flight chat:
- * the backend assigns its remote id during the stream.
- */
-export const canMergeRemote = (pendingChatId: string | null): boolean => pendingChatId === null;
 
 /** A 404 means the backend no longer has the chat, which is what a delete wants. */
 export function deletionOutcome(result: ApiResult<void>): DeletionOutcome {

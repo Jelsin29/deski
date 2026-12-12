@@ -719,3 +719,261 @@ test('stored messages that are malformed are dropped instead of breaking the cha
   assert.doesNotMatch(messages(window), /Eklentisiz|Rol/);
   assert.match(messages(window), /Devam/);
 });
+
+
+// --- implicit state machines made explicit ----------------------------------
+
+const GENERIC_FAILURE_TEXT = 'Beklenmeyen bir hata oluştu.';
+const errorText = (window) => window.document.querySelector('.message__body--error')?.textContent;
+const okReply = { ok: true, data: { chat_id: 'remote-1', message_id: 'reply-1', message: 'Yanıt' } };
+
+async function attach(window, file) {
+  const fileInput = window.document.querySelector('input[type="file"]');
+  Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+  fileInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await flush();
+}
+
+test('a reply stream that throws is shown as a failed reply and the composer is usable again', async () => {
+  let attempts = 0;
+  const { window, calls } = mountApp({
+    streamMessage: async (request) => {
+      calls.messages.push(request);
+      attempts += 1;
+      if (attempts === 1) throw new Error('ipc closed');
+      return okReply;
+    },
+  });
+
+  await send(window, 'Bir');
+
+  assert.equal(errorText(window), GENERIC_FAILURE_TEXT);
+  await send(window, 'İki');
+  assert.equal(calls.messages.length, 2);
+  assert.match(messages(window), /Yanıt/);
+});
+
+test('an upload that throws is shown as a failed reply and nothing is streamed', async () => {
+  const { window, calls } = mountApp({
+    uploadDocument: async () => { throw new Error('ipc closed'); },
+  });
+  await attach(window, new File(['içerik'], 'a.txt'));
+
+  await send(window, 'Özetle');
+
+  assert.equal(errorText(window), GENERIC_FAILURE_TEXT);
+  assert.equal(calls.messages.length, 0);
+  assert.equal(window.document.querySelector('.composer__send').disabled, true);
+  await send(window, 'Tekrar');
+  assert.equal(calls.messages.length, 1);
+});
+
+test('documents uploaded for a turn whose stream throws are deleted', async () => {
+  const removed = [];
+  const { window } = mountApp({
+    uploadDocument: async () => ({ ok: true, data: { document_id: 'doc-1', document_name: 'a.txt' } }),
+    deleteDocument: async (id) => { removed.push(id); return { ok: true, data: undefined }; },
+    streamMessage: async () => { throw new Error('ipc closed'); },
+  });
+  await attach(window, new File(['içerik'], 'a.txt'));
+
+  await send(window, 'Özetle');
+
+  assert.deepEqual(removed, ['doc-1']);
+});
+
+test('a delta that arrives after the turn failed is ignored', async () => {
+  let deltas;
+  const { window } = mountApp({
+    streamMessage: async (_request, onDelta) => { deltas = onDelta; throw new Error('ipc closed'); },
+  });
+  await send(window, 'Bir');
+
+  deltas('geç');
+
+  assert.doesNotMatch(messages(window), /geç/);
+});
+
+test('the remote sync still retries after a send that threw', async () => {
+  let lists = 0;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: async () => {
+      lists += 1;
+      return lists === 1
+        ? failure('offline')
+        : { ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] };
+    },
+    streamMessage: async () => { throw new Error('ipc closed'); },
+  });
+  await flush();
+  assert.equal(lists, 1);
+
+  await send(window, 'Selam');
+  await flush();
+
+  assert.equal(lists, 2);
+  assert.ok(titles(window).includes('Sunucudan'));
+});
+
+test('a reply that failed after the backend created the chat keeps the next turn in that chat', async () => {
+  const replies = [{ ...failure('failed'), chatId: 'remote-7' }, okReply];
+  const { window, calls } = mountApp({
+    streamMessage: async (request) => { calls.messages.push(request); return replies.shift(); },
+  });
+
+  await send(window, 'Bir');
+  await send(window, 'İki');
+
+  assert.deepEqual(calls.messages.map(({ chat_id }) => chat_id), [null, 'remote-7']);
+  assert.equal(window.document.querySelectorAll('.chat-item').length, 1);
+});
+
+test('a failed turn in a synced chat survives reopening that chat', async () => {
+  const { window } = mountApp(
+    { backendMode: 'live', streamMessage: async () => failure('offline') },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+  await send(window, 'Yeni soru');
+
+  window.document.querySelector('.sidebar__new-chat').click();
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.match(messages(window), /Merhaba[\s\S]*Yanıt[\s\S]*Yeni soru/);
+  assert.ok(errorText(window));
+});
+
+test('an orphan chat whose backend delete failed is deleted again after the next successful sync and never reappears', async () => {
+  let finish;
+  let lists = 0;
+  const deleted = [];
+  const { window } = mountApp({
+    backendMode: 'live',
+    streamMessage: () => new Promise((resolve) => { finish = resolve; }),
+    listChats: async () => {
+      lists += 1;
+      return lists === 1
+        ? failure('offline')
+        : { ok: true, data: [{ chat_id: 'r1', title: 'Selam', updated_at: hoursAgo(1) }] };
+    },
+    deleteChat: async (chatId) => {
+      deleted.push(chatId);
+      return deleted.length === 1 ? failure('offline') : { ok: true, data: undefined };
+    },
+  });
+  await flush();
+  await send(window, 'Selam');
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  finish({ ok: true, data: { chat_id: 'r1', message_id: 'm1', message: 'Yanıt' } });
+  await flush();
+
+  assert.deepEqual(deleted, ['r1', 'r1']);
+  assert.deepEqual(titles(window), []);
+});
+
+test('an orphan delete that fails again on its sync retry stays pending until the next focus', async () => {
+  let finish;
+  let lists = 0;
+  const deleted = [];
+  const { window } = mountApp({
+    backendMode: 'live',
+    streamMessage: () => new Promise((resolve) => { finish = resolve; }),
+    listChats: async () => {
+      lists += 1;
+      return lists === 1 ? failure('offline') : { ok: true, data: [] };
+    },
+    deleteChat: async (chatId) => { deleted.push(chatId); return failure('offline'); },
+  });
+  await flush();
+  await send(window, 'Selam');
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+  finish({ ok: true, data: { chat_id: 'r1', message_id: 'm1', message: 'Yanıt' } });
+  await flush();
+
+  assert.deepEqual(deleted, ['r1', 'r1']);
+  assert.deepEqual(titles(window), []);
+});
+
+test('while a file is being read Enter does not send; once read the send includes the file', async () => {
+  let release;
+  const uploads = [];
+  const { window, calls } = mountApp({
+    uploadDocument: async (request) => {
+      uploads.push(request);
+      return { ok: true, data: { document_id: 'doc-1', document_name: request.document_name } };
+    },
+  });
+  const slow = { name: 'a.txt', size: 6, text: () => new Promise((resolve) => { release = resolve; }) };
+  await attach(window, slow);
+  const input = window.document.querySelector('.composer__input');
+  input.value = 'Özetle';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await flush();
+  assert.equal(calls.messages.length, 0);
+  assert.equal(window.document.querySelector('.composer__send').disabled, true);
+
+  release('içerik');
+  await flush();
+  assert.equal(window.document.querySelector('.composer__send').disabled, false);
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await flush();
+  assert.deepEqual(uploads, [{ document_name: 'a.txt', content: 'içerik' }]);
+  assert.deepEqual(calls.messages[0].document_ids, ['doc-1']);
+});
+
+// --- orphan delete retries on focus ------------------------------------------
+
+/** A live app whose first-turn chat is deleted mid-stream; its backend delete outcomes are scripted. */
+async function orphanedChatApp(deleteOutcomes) {
+  let finish;
+  const deleted = [];
+  const { window } = mountApp({
+    backendMode: 'live',
+    streamMessage: () => new Promise((resolve) => { finish = resolve; }),
+    deleteChat: async (chatId) => {
+      deleted.push(chatId);
+      return deleteOutcomes.shift() ?? { ok: true, data: undefined };
+    },
+    listChats: async () => ({ ok: true, data: [] }),
+  });
+  await flush();
+  await send(window, 'Selam');
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+  finish({ ok: true, data: { chat_id: 'r1', message_id: 'm1', message: 'Yanıt' } });
+  await flush();
+  const refocus = () => { window.dispatchEvent(new window.Event('focus')); return flush(); };
+  return { window, deleted, refocus };
+}
+
+test('an orphan delete that failed is retried when the window regains focus, even after the sync succeeded', async () => {
+  const { window, deleted, refocus } = await orphanedChatApp([failure('offline')]);
+  assert.deepEqual(deleted, ['r1']);
+
+  await refocus();
+  assert.deepEqual(deleted, ['r1', 'r1']);
+  await refocus();
+
+  assert.deepEqual(deleted, ['r1', 'r1']);
+  assert.deepEqual(titles(window), []);
+});
+
+test('an orphan delete that keeps failing is retried once per focus and never reappears', async () => {
+  const { window, deleted, refocus } = await orphanedChatApp([failure('offline'), failure('offline')]);
+
+  await refocus();
+  assert.deepEqual(deleted, ['r1', 'r1']);
+  await refocus();
+
+  assert.deepEqual(deleted, ['r1', 'r1', 'r1']);
+  assert.deepEqual(titles(window), []);
+});

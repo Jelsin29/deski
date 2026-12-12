@@ -5,6 +5,7 @@ import {
   ACCEPTED_FILE_TYPES,
   findAdmissionProblem,
   readAttachment,
+  type AttachmentResult,
   type PendingAttachment,
 } from '../../features/documents/attachments.ts';
 import { tr } from '../../i18n/tr.ts';
@@ -31,6 +32,8 @@ export function createComposer(
 ): ComposerView {
   let attachments: PendingAttachment[] = [];
   let busy = false;
+  // Files being read: sending now would leave them out of the message.
+  let reading = 0;
 
   const textarea = h('textarea', {
     className: 'composer__input',
@@ -70,7 +73,7 @@ export function createComposer(
   );
 
   function canSend(): boolean {
-    return !busy && !isBlank(textarea.value);
+    return !busy && reading === 0 && !isBlank(textarea.value);
   }
 
   function syncSendButton(): void {
@@ -132,9 +135,14 @@ export function createComposer(
   }
 
   async function addFiles(files: Iterable<File>): Promise<void> {
-    const results = await Promise.all(
-      Array.from(files, (file) => readAttachment(file, newId())),
-    );
+    reading += 1;
+    syncSendButton();
+    let results: AttachmentResult[];
+    try {
+      results = await Promise.all(Array.from(files, (file) => readAttachment(file, newId())));
+    } finally {
+      reading -= 1;
+    }
     const messages: string[] = [];
     for (const result of results) {
       const problem = result.ok ? findAdmissionProblem(attachments, result.attachment) : result.problem;
@@ -143,6 +151,7 @@ export function createComposer(
     }
     renderAttachments();
     showProblems(messages);
+    syncSendButton();
   }
 
   function setBusy(value: boolean): void {

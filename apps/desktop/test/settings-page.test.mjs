@@ -258,3 +258,128 @@ test('opening the page again clears the previous save confirmations', async () =
 
   assert.equal(page.element.querySelector('.notice--success'), null);
 });
+
+
+// --- loading and token status as explicit states -----------------------------
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+};
+const settingsOf = (provider, model) => ({ ok: true, data: { provider, model } });
+const providerFieldset = (window) => window.document.querySelector('fieldset');
+const providerSave = (window) => window.document.querySelector('.settings-section__body button[type="submit"]');
+
+test('the provider form is disabled while settings load and enabled once they arrive', async () => {
+  const load = deferred();
+  const { window, page } = mountSettings({ getSettings: () => load.promise });
+
+  const opening = page.open();
+  assert.equal(providerFieldset(window).disabled, true);
+  assert.equal(providerSave(window).disabled, true);
+  assert.equal(window.document.querySelector('#model-input').disabled, true);
+
+  load.resolve(settingsOf('anthropic', modelsOf('anthropic')[0]));
+  await opening;
+  assert.equal(providerFieldset(window).disabled, false);
+  assert.equal(providerSave(window).disabled, false);
+  assert.equal(window.document.querySelector('#model-input').disabled, false);
+});
+
+test('the provider form is usable again when loading the settings throws', async () => {
+  const { window, page } = mountSettings({ getSettings: async () => { throw new Error('ipc closed'); } });
+
+  await assert.rejects(page.open(), /ipc closed/);
+
+  assert.equal(providerFieldset(window).disabled, false);
+});
+
+test('opening twice applies only the latest load', async () => {
+  const first = deferred();
+  const second = deferred();
+  const loads = [first, second];
+  const { window, page } = mountSettings({ getSettings: () => loads.shift().promise });
+
+  const firstOpening = page.open();
+  const secondOpening = page.open();
+  second.resolve(settingsOf('anthropic', modelsOf('anthropic')[1]));
+  await secondOpening;
+  first.resolve(settingsOf('deepseek', modelsOf('deepseek')[0]));
+  await firstOpening;
+
+  assert.equal(providerRadio(window, 'anthropic').checked, true);
+  assert.equal(window.document.querySelector('#model-input').value, modelsOf('anthropic')[1]);
+  assert.equal(providerFieldset(window).disabled, false);
+});
+
+test('a stale load that resolves after the user saved does not overwrite the saved choice', async () => {
+  const stale = deferred();
+  const loads = [stale.promise, Promise.resolve(settingsOf('openai', 'gpt-5'))];
+  const saved = [];
+  const { window, page } = mountSettings({
+    getSettings: () => loads.shift(),
+    updateSettings: async (patch) => { saved.push(patch); return { ok: true, data: patch }; },
+  });
+  const firstOpening = page.open();
+  await page.open();
+  providerRadio(window, 'anthropic').click();
+  submit(window, providerSave(window).closest('form'));
+  await flush();
+  assert.equal(saved[0].provider, 'anthropic');
+
+  stale.resolve(settingsOf('deepseek', modelsOf('deepseek')[0]));
+  await firstOpening;
+
+  assert.equal(providerRadio(window, 'anthropic').checked, true);
+  assert.equal(providerRadio(window, 'deepseek').checked, false);
+});
+
+test('a failed token status load still reports its error for providers other than the one just saved', async () => {
+  const window = await openSettings({ getTokenStatus: async () => failure('offline') });
+  const token = window.document.querySelector('#token-input');
+  token.value = 'sk-test';
+  submit(window, token.closest('form'));
+  await flush();
+  assert.equal(tokenHint(window), 'Anahtar kayıtlı.');
+
+  providerRadio(window, 'anthropic').click();
+
+  assert.equal(tokenHint(window), "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun.");
+});
+
+test('reopening forgets token statuses from the previous load', async () => {
+  const statuses = [
+    { ok: true, data: [{ provider: 'openai', configured: true }] },
+    failure('offline'),
+  ];
+  const { window, page } = mountSettings({ getTokenStatus: async () => statuses.shift() });
+  await page.open();
+  assert.equal(tokenHint(window), 'Anahtar kayıtlı.');
+
+  await page.open();
+
+  assert.equal(tokenHint(window), "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun.");
+});
+
+test('a provider save that finishes during a new load does not re-enable the save button early', async () => {
+  const saving = deferred();
+  const reload = deferred();
+  const loads = [Promise.resolve(settingsOf('openai', 'gpt-5')), reload.promise];
+  const { window, page } = mountSettings({
+    getSettings: () => loads.shift(),
+    updateSettings: () => saving.promise,
+  });
+  await page.open();
+  submit(window, providerSave(window).closest('form'));
+  assert.equal(providerSave(window).disabled, true);
+
+  const reopening = page.open();
+  saving.resolve({ ok: true, data: { provider: 'openai', model: 'gpt-5' } });
+  await flush();
+  assert.equal(providerSave(window).disabled, true);
+
+  reload.resolve(settingsOf('openai', 'gpt-5'));
+  await reopening;
+  assert.equal(providerSave(window).disabled, false);
+});

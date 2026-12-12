@@ -94,17 +94,25 @@ export function mergeRemoteChats(local: readonly Chat[], summaries: readonly Cha
   return sortByRecent(merged);
 }
 
+/**
+ * Turns at the end that failed exist only locally (the backend stored no reply
+ * for them); each is a user message followed by its failed answer.
+ */
+function trailingFailedTurns(messages: readonly ChatMessage[]): ChatMessage[] {
+  let start = messages.length;
+  while (start >= 2 && messages[start - 1]!.failed) start -= 2;
+  return messages.slice(start);
+}
+
 export function withRemoteMessages(chat: Chat, messages: readonly HistoryMessage[]): Chat {
-  return {
-    ...chat,
-    messages: messages.map((message) => ({
-      id: message.message_id,
-      role: message.role,
-      content: message.content,
-      createdAt: message.created_at,
-      attachments: message.documents.map((document) => ({ name: document.document_name, size: 0 })),
-    })),
-  };
+  const remote = messages.map((message) => ({
+    id: message.message_id,
+    role: message.role,
+    content: message.content,
+    createdAt: message.created_at,
+    attachments: message.documents.map((document) => ({ name: document.document_name, size: 0 })),
+  }));
+  return { ...chat, messages: [...remote, ...trailingFailedTurns(chat.messages)] };
 }
 
 export function sortByRecent(chats: readonly Chat[]): Chat[] {

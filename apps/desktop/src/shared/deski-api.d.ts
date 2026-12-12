@@ -54,13 +54,24 @@ export interface ApiError {
   detail: string | null;
 }
 
+export interface ApiFailure {
+  ok: false;
+  error: ApiError;
+}
+
 /** IPC cannot carry rich exceptions, so every call resolves to a result. */
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: ApiError };
+export type ApiResult<T> = { ok: true; data: T } | ApiFailure;
+
+/**
+ * The outcome of a streamed reply. A stream that fails after `start` names the
+ * chat the backend already created, so the next turn can continue in it.
+ */
+export type ChatReply = { ok: true; data: ChatResponse } | (ApiFailure & { chatId?: string });
 
 /** Request and response payload for every IPC channel. */
 export interface IpcContract {
   'backend:health': { request: undefined; response: ApiResult<HealthStatus> };
-  'chat:stream': { request: ChatStreamRequest; response: ApiResult<ChatResponse> };
+  'chat:stream': { request: ChatStreamRequest; response: ChatReply };
   'documents:upload': { request: DocumentRequest; response: ApiResult<DocumentResponse> };
   'documents:delete': { request: string; response: ApiResult<void> };
   'settings:get': { request: undefined; response: ApiResult<Settings> };
@@ -83,7 +94,7 @@ export interface DeskiApi {
   readonly backendMode: BackendMode;
   checkHealth(): Promise<ApiResult<HealthStatus>>;
   /** Calls `onDelta` for every piece of the reply, then resolves with the full reply. */
-  streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ApiResult<ChatResponse>>;
+  streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ChatReply>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
   deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;
