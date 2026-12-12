@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type {
   ApiError,
   ApiFailure,
@@ -72,6 +73,16 @@ function createDeadline(timeoutMs: number) {
   };
 }
 
+/** Verifies the backend's HMAC proof for a fresh challenge without revealing `token`. */
+function hasValidProof(token: string, challenge: string, headerValue: string | null): boolean {
+  if (!headerValue) return false;
+  const expected = Buffer.from(
+    createHmac('sha256', token).update(`deski-server-proof:${challenge}`).digest('base64url'),
+  );
+  const actual = Buffer.from(headerValue);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 /** Talks to the local FastAPI backend; `fetchImpl` is injectable for tests. */
 export function createBackendClient(
   baseUrl: string = DEFAULT_BACKEND_URL,
@@ -82,11 +93,35 @@ export function createBackendClient(
   const authorization: Record<string, string> = profileToken
     ? { Authorization: `Bearer ${profileToken}` }
     : {};
+  let verified = false;
+
+  async function ensureVerified(signal: AbortSignal): Promise<boolean> {
+    if (!profileToken || verified) return true;
+    const challenge = randomBytes(32).toString('base64url');
+    try {
+      const response = await fetchImpl(`${baseUrl}/api/v1/health`, {
+        method: 'GET',
+        headers: { 'X-Deski-Challenge': challenge },
+        redirect: 'error',
+        signal,
+      });
+      if (response.ok && hasValidProof(profileToken, challenge, response.headers.get('x-deski-server-proof'))) {
+        verified = true;
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
 
   async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<ApiResult<T>> {
     const deadline = createDeadline(timeoutMs);
     deadline.restart();
     try {
+      if (path !== '/health' && !(await ensureVerified(deadline.signal))) {
+        return deadline.expired ? timedOut() : unreachable();
+      }
       let response: Response;
       try {
         response = await fetchImpl(`${baseUrl}/api/v1${path}`, {
@@ -96,9 +131,11 @@ export function createBackendClient(
             ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
           },
           body: body === undefined ? undefined : JSON.stringify(body),
+          redirect: 'error',
           signal: deadline.signal,
         });
       } catch {
+        verified = false;
         return deadline.expired ? timedOut() : unreachable();
       }
 
@@ -125,15 +162,18 @@ export function createBackendClient(
     const interrupted = (): ApiFailure => (deadline.expired ? timedOut() : unreachable());
     deadline.restart();
     try {
+      if (!(await ensureVerified(deadline.signal))) return interrupted();
       let response: Response;
       try {
         response = await fetchImpl(`${baseUrl}/api/v1/chat/stream`, {
           method: 'POST',
           headers: { ...authorization, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
           body: JSON.stringify(chat),
+          redirect: 'error',
           signal: deadline.signal,
         });
       } catch {
+        verified = false;
         return interrupted();
       }
       if (!response.ok) {

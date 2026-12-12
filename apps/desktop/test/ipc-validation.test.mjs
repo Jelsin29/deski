@@ -80,6 +80,15 @@ test('parses chat ids within bounds only', () => {
   assert.equal(parseChatId('x'.repeat(LIMITS.id + 1)), null);
 });
 
+test('rejects path-traversal or slash-containing ids across all IPC payloads', () => {
+  for (const bad of ['.', '..', 'id/', 'a/b', 'a\\b']) {
+    assert.equal(parseChatId(bad), null, bad);
+    assert.equal(parseChatRequest({ message: 'Selam', chat_id: bad }), null, bad);
+    assert.equal(parseChatRequest({ message: 'Selam', document_ids: [bad] }), null, bad);
+    assert.equal(parseChatStreamRequest({ streamId: bad, chat: { message: 'Selam' } }), null, bad);
+  }
+});
+
 test('rejects sparse document id lists and more ids than a turn may carry', () => {
   // eslint-disable-next-line no-sparse-arrays
   assert.equal(parseChatRequest({ message: 'Selam', document_ids: [, 'a'] }), null);

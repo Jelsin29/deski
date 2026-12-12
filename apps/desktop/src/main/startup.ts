@@ -15,7 +15,7 @@ export type ElectronMain = Pick<
 export interface HostEnvironment {
   argv: readonly string[];
   platform: NodeJS.Platform;
-  env: Readonly<Record<string, string | undefined>>;
+  env: Record<string, string | undefined>;
   fetch: typeof fetch;
   /** Where startup failures are reported; the console unless a host supplies its own. */
   log?: Pick<Console, 'error'>;
@@ -52,6 +52,8 @@ export function loopbackBackendUrl(value: string | undefined): string | undefine
 
 export function startDeski(electron: ElectronMain, host: HostEnvironment): void {
   const { app, BrowserWindow, nativeTheme, session, ipcMain } = electron;
+  const profileToken = host.env.DESKI_PROFILE_TOKEN;
+  delete host.env.DESKI_PROFILE_TOKEN;
   // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
   const backendMode: BackendMode = host.argv.includes('--fake-api') ? 'fake' : 'live';
 
@@ -97,7 +99,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     registerIpcHandlers(
       backendMode === 'fake'
         ? createFakeBackendClient()
-        : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, host.env.DESKI_PROFILE_TOKEN),
+        : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, profileToken),
       ipcMain,
       RENDERER_URL,
     );

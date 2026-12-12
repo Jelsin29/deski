@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { test, vi } from 'vitest';
 import { createBackendClient, toApiError } from '../src/main/backend-client.ts';
 
@@ -81,24 +82,98 @@ test('streams chat requests as JSON to the versioned API', async () => {
   assert.equal(calls[0].init.body, JSON.stringify({ message: 'Selam', chat_id: null }));
 });
 
-test('sends the local profile bearer to protected API routes but not to health', async () => {
+const serverProofFor = (token, headers) =>
+  createHmac('sha256', token).update(`deski-server-proof:${headers['X-Deski-Challenge']}`).digest('base64url');
+
+test('sends the local profile bearer to protected API routes after verifying the backend, but not to health', async () => {
   const calls = [];
+  const token = 'local-profile-token';
   const fetchImpl = async (url, init) => {
-    calls.push({ url, headers: init.headers });
+    calls.push({ url, headers: init.headers, redirect: init.redirect });
+    if (url.endsWith('/health')) {
+      const challenge = init.headers?.['X-Deski-Challenge'];
+      const headers = challenge ? { 'X-Deski-Server-Proof': serverProofFor(token, init.headers) } : {};
+      return Response.json({ status: 'ok' }, { headers });
+    }
     if (url.endsWith('/chat/stream')) return sseResponse(STREAM_START + STREAM_DONE);
-    return Response.json(url.endsWith('/health') ? { status: 'ok' } : []);
+    return Response.json([]);
   };
-  const authorized = createBackendClient(BASE, fetchImpl, 'local-profile-token');
+  const authorized = createBackendClient(BASE, fetchImpl, token);
 
   await authorized.health();
   await authorized.getSettings();
   await authorized.streamMessage({ message: 'Selam' }, () => {});
 
-  assert.deepEqual(calls.map(({ headers }) => headers.Authorization), [
-    undefined,
-    'Bearer local-profile-token',
-    'Bearer local-profile-token',
-  ]);
+  assert.deepEqual(
+    calls.map(({ url, headers, redirect }) => [url, headers?.Authorization, redirect]),
+    [
+      [`${BASE}/api/v1/health`, undefined, 'error'],
+      [`${BASE}/api/v1/health`, undefined, 'error'],
+      [`${BASE}/api/v1/settings`, `Bearer ${token}`, 'error'],
+      [`${BASE}/api/v1/chat/stream`, `Bearer ${token}`, 'error'],
+    ],
+  );
+});
+
+test('never sends credentials, keys, or chat payloads to an unverified backend', async () => {
+  const scenarios = [
+    ['missing proof', async () => Response.json({ status: 'ok' })],
+    ['wrong proof', async () => Response.json({ status: 'ok' }, { headers: { 'X-Deski-Server-Proof': 'wrong' } })],
+    ['unhealthy status', async () => new Response(null, { status: 503 })],
+    ['network error', unreachable],
+  ];
+
+  for (const [label, reply] of scenarios) {
+    const calls = [];
+    const authorized = createBackendClient(BASE, async (url, init) => {
+      calls.push({ url, init });
+      return reply(url, init);
+    }, 'local-profile-token');
+
+    const saveResult = await authorized.saveToken({ provider: 'openai', apiKey: 'sk-secret' });
+    const streamResult = await authorized.streamMessage({ message: 'secret' }, () => {});
+
+    assert.equal(saveResult.ok, false, label);
+    assert.equal(saveResult.error.kind, 'offline', label);
+    assert.equal(streamResult.ok, false, label);
+    assert.equal(streamResult.error.kind, 'offline', label);
+    assert.ok(calls.every(({ url, init }) => url === `${BASE}/api/v1/health` && !init.headers?.Authorization), label);
+  }
+});
+
+test('reports timeout when backend verification hangs on plain or streaming requests', async () => {
+  const authorized = createBackendClient(BASE, hungFetch, 'local-profile-token', { timeoutMs: 20 });
+
+  assert.deepEqual(await authorized.getSettings(), TIMEOUT_FAILURE);
+  assert.deepEqual(await authorized.streamMessage({ message: 'Selam' }, () => {}), TIMEOUT_FAILURE);
+});
+
+test('re-verifies the backend after a transport error on a protected request', async () => {
+  const token = 'local-profile-token';
+  const calls = [];
+  let failNext = false;
+  const fetchImpl = async (url, init) => {
+    calls.push(url);
+    if (url.endsWith('/health')) {
+      return Response.json({ status: 'ok' }, { headers: { 'X-Deski-Server-Proof': serverProofFor(token, init.headers) } });
+    }
+    if (failNext) {
+      failNext = false;
+      throw new TypeError('connection reset');
+    }
+    if (url.endsWith('/chat/stream')) return sseResponse(STREAM_START + STREAM_DONE);
+    return Response.json({ provider: 'openai', model: 'gpt-5' });
+  };
+  const authorized = createBackendClient(BASE, fetchImpl, token);
+
+  assert.equal((await authorized.getSettings()).ok, true);
+  failNext = true;
+  assert.deepEqual(await authorized.getSettings(), OFFLINE);
+  assert.equal((await authorized.getSettings()).ok, true);
+  failNext = true;
+  assert.deepEqual(await authorized.streamMessage({ message: 'Selam' }, () => {}), OFFLINE);
+  assert.equal((await authorized.streamMessage({ message: 'Selam' }, () => {})).ok, true);
+  assert.equal(calls.filter((url) => url.endsWith('/health')).length, 3);
 });
 
 test('saves tokens under the provider path with the backend field name', async () => {
