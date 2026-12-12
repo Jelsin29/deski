@@ -9,6 +9,7 @@ import httpx
 from app.llm.common import (
     ProviderError,
     data_events,
+    operation_budget,
     request_response,
     stream_response,
 )
@@ -86,20 +87,28 @@ class OpenAIChatAdapter:
     async def complete(
         self, *, model: str, messages: Sequence[Mapping[str, str]], credential: str
     ) -> str:
-        async with self._response(
-            model=model, messages=messages, credential=credential, stream=False
-        ) as response:
-            try:
-                await response.aread()
-                choice = _choice(response.json())
-                message = choice.get("message") if choice is not None else None
-                if isinstance(message, dict) and isinstance(
-                    message.get("content"), str
-                ):
-                    return message["content"]
-            except (httpx.HTTPError, ValueError, RecursionError):
-                pass
-            raise ProviderError()
+        try:
+            async with (
+                operation_budget(),
+                self._response(
+                    model=model, messages=messages, credential=credential, stream=False
+                ) as response,
+            ):
+                try:
+                    await response.aread()
+                    choice = _choice(response.json())
+                    message = choice.get("message") if choice is not None else None
+                    if isinstance(message, dict) and isinstance(
+                        message.get("content"), str
+                    ):
+                        return message["content"]
+                except (httpx.HTTPError, ValueError, RecursionError):
+                    pass
+                raise ProviderError()
+        except TimeoutError:
+            # Raise outside the handler so the failure stays context-free.
+            pass
+        raise ProviderError()
 
     @asynccontextmanager
     async def stream(

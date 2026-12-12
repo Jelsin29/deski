@@ -12,7 +12,7 @@ start both. The desktop does not manage the backend process lifecycle.
 | `apps/desktop/src/preload/` | Narrow typed `window.deski` bridge over IPC |
 | `apps/desktop/src/renderer/` | Framework-free TypeScript chat UI (features, Atomic Design components, pages) |
 | `apps/backend/app/main.py` | FastAPI application composition and router registration |
-| `apps/backend/app/api/v1/` | Versioned HTTP contracts; unwired services return 503 |
+| `apps/backend/app/api/v1/` | Versioned HTTP contracts and routes; unavailable services return 503 |
 | `apps/backend/app/services/` | History, Documents, and Settings use cases with repository ports |
 | `apps/backend/app/db/` | Local SQLite schema, transactions, and repository adapters |
 | `apps/backend/app/rag/` | Document loading, chunking, embedding and vector retrieval behind swappable protocols |
@@ -53,26 +53,29 @@ foreign keys enabled. Initialization does not rewrite an unknown database or
 schema version. A failed initialization leaves History, Documents, and Settings unavailable
 until restart, without affecting Health.
 
-Chat deletion cascades to messages and attachment references, not documents or
-files. SQLite secure deletion is enabled on writes; this is not an encrypted
+Chat deletion removes messages, attachment references, and stored document text
+that loses its last chat reference, all in one transaction. Shared documents,
+unattached uploads, and original files are retained. SQLite secure deletion is
+enabled on writes; this is not an encrypted
 store or a guarantee of erasure from filesystem snapshots or backups. The chat
 writer reuses `create_chat` and `append_message` in one write transaction after
 provider completion. When extending an existing chat it checks for the chat in
 that transaction, so deletion during generation cannot recreate it. Provider
 credentials are never stored in SQLite.
 
-The application factory creates a fresh in-memory OpenAI credential store per
-backend instance and injects it into the token HTTP service independently of
-SQLite. The store starts empty after restart. There are no file, keychain, or
+The application factory creates an in-memory credential store for each provider
+(OpenAI, Anthropic, and DeepSeek) and injects them into the token HTTP service
+independently of SQLite. The store starts empty after restart. There are no file, keychain, or
 environment reads for provider credentials. Tokens exposes only configured
 metadata; it does not validate credentials with a provider. Chat uses the
 store's internal `current()` method to get the latest credential
 without involving the HTTP token service.
 
-Schema v2 adds a standalone documents table. Startup checks the shipped v1
-schema, SQLite integrity, and foreign keys before adding the table and advancing
-the version in the same transaction. Migration preserves attachment snapshots;
-legacy references without stored text are not converted into documents.
+The current SQLite schema is v3. Version 2 added a standalone documents table;
+version 3 allows DeepSeek in settings. Startup checks the existing schema and
+upgrades recognized v1 and v2 profiles without rewriting unknown databases.
+Migration preserves attachment snapshots; legacy references without stored
+text are not converted into documents.
 
 The internal document service resolves explicitly selected IDs in caller order,
 including duplicates; unknown IDs reject the whole selection. Local search filters

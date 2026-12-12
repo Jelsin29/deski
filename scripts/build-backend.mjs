@@ -14,9 +14,16 @@ async function build() {
     const scratch = path.join(root, 'scripts/.test-output');
     await mkdir(scratch, { recursive: true });
     const cwd = await mkdtemp(path.join(scratch, 'installed wheel-'));
+    // Verify the same dependency combination the normal suite locks: export the
+    // uv.lock runtime pins (--locked fails on a stale lock) and install the
+    // wheel together with those exact versions instead of resolving afresh.
+    // Hashes are omitted because the wheel itself is an unhashed local artifact.
+    const lockedRequirements = path.join(cwd, 'locked-requirements.txt');
+    await execute('uv', ['export', '--locked', '--no-dev', '--no-emit-project', '--no-hashes',
+      '-o', lockedRequirements], { cwd: backend, env: uvEnv });
     await execute('uv', ['run', '--isolated', '--no-project', '--python', '3.12',
       '--with', path.join(output, 'deski_backend-0.1.0-py3-none-any.whl'),
-      '--with', 'httpx==0.28.1', 'python', '-I', path.join(root, 'scripts/verify-wheel.py'),
+      '--with-requirements', lockedRequirements, 'python', '-I', path.join(root, 'scripts/verify-wheel.py'),
       path.join(output, 'deski_backend-0.1.0-py3-none-any.whl'), backend], { cwd, env: uvEnv });
   }
 }

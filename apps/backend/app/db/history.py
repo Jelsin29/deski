@@ -111,9 +111,35 @@ class HistoryStore:
     def delete(self, chat_id: str) -> bool:
         try:
             with self.database.transaction(write=True) as connection:
+                # Document text lives only while some chat still references it.
+                # One set-based query finds IDs referenced by this chat that no
+                # other chat references; unattached uploads never appear here.
+                last_references = connection.execute(
+                    """
+                    SELECT DISTINCT md.document_id FROM message_documents AS md
+                    JOIN messages AS m USING (message_id)
+                    WHERE m.chat_id = ? AND NOT EXISTS (
+                        SELECT 1 FROM message_documents AS other
+                        JOIN messages AS other_chat USING (message_id)
+                        WHERE other.document_id = md.document_id
+                        AND other_chat.chat_id != ?
+                    )
+                    """,
+                    (chat_id, chat_id),
+                )
                 cursor = connection.execute(
                     "DELETE FROM chats WHERE chat_id = ?", (chat_id,)
                 )
-                return cursor.rowcount == 1
+                deleted = cursor.rowcount == 1
+                # Drain the selection before the cascade deletes its rows, then
+                # delete only after the chat delete keeps a missing chat (404)
+                # from removing any document text; one transaction rolls both back.
+                if deleted:
+                    last_ids = [row[0] for row in last_references]
+                    connection.executemany(
+                        "DELETE FROM documents WHERE document_id = ?",
+                        ((document_id,) for document_id in last_ids),
+                    )
+                return deleted
         except IntegrityError:
             raise StorageUnavailable from None

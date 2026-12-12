@@ -37,9 +37,19 @@ middleware is enabled. Keep the backend on loopback; do not expose it to a netwo
 
 All routes use `/api/v1`. Health remains exactly HTTP 200 `{"status":"ok"}`.
 Chat uses the current local model setting and an in-memory credential for the
-selected provider (OpenAI, Anthropic, or DeepSeek).
-Missing storage or provider configuration, unsupported providers, and upstream
-failures before streaming begins return the documented Chat 503.
+selected provider (OpenAI, Anthropic, or DeepSeek). Missing storage or provider
+configuration, unsupported providers, and upstream failures before streaming
+begins return the documented Chat 503. Outbound provider calls have explicit
+finite connect, per-read inactivity, write, pool, and whole-operation budgets
+and are never retried automatically; all failures carry fixed safe details
+without provider bodies or credentials. All of these are HTTP 503:
+`{"detail":"Chat service unavailable"}` for storage and other upstream failures,
+`{"detail":"Provider credential not configured"}` when the selected provider has
+no credential, `{"detail":"Provider credential rejected"}` when the provider
+rejected the credential (upstream 401/403), `{"detail":"Provider rate limited"}`
+(upstream 429), and `{"detail":"Provider timed out"}` when a budget expired.
+Once a chat stream has started, failures stay the fixed
+`{"detail":"Chat stream failed"}` error event regardless of category.
 
 | Operation | Input | Success (HTTP 200 unless noted) |
 | --- | --- | --- |
@@ -55,9 +65,13 @@ failures before streaming begins return the documented Chat 503.
 | `PUT /tokens/{provider}` | Secret `api_key` | `provider`, `configured` only |
 
 Providers are `openai`, `anthropic` (Claude), and `deepseek`. Nonblank string bounds are:
-message 1–10,000 characters; IDs/model 1–128; document name 1–255; document
-content 1–1,000,000; API key 1–4,096. Strings are preserved, not trimmed. Request
-objects forbid unknown fields; only optional `chat_id` permits explicit null.
+user message 1–10,000 characters; IDs/model 1–128; document name 1–255; document
+content 1–1,000,000; API key 1–4,096. Assistant replies keep the same nonblank
+validation at a larger 100,000-character ceiling across completion, history,
+and streaming, so normal provider output is accepted consistently; a blank or
+longer reply fails safely without persisting anything. Stream delta frames
+remain individually unbounded by a minimum. Strings are preserved, not trimmed.
+Request objects forbid unknown fields; only optional `chat_id` permits explicit null.
 Settings PATCH rejects empty objects and explicit null; omitted fields stay
 unchanged. Documents have no filesystem-path input.
 
@@ -90,8 +104,10 @@ non-token routing are unchanged.
 History dates are timezone-aware and normalized to UTC ISO8601 by the adapter,
 which also guarantees ordering. Empty titles are allowed (max 80 characters).
 Services own title generation/persistence, unknown-document 422 validation before
-mutation, missing-chat 404, and deletion of messages/associations without removing
-documents/files. `POST /documents` stores the submitted text and label as-is and
+mutation, and missing-chat 404. A successful chat deletion removes its messages
+and deletes stored attachment text only when no other chat references it.
+Unattached uploads and original files are not removed. `POST /documents` stores
+the submitted text and label as-is and
 returns only the label and a new opaque ID. There is no HTTP retrieval endpoint
 or indexing. Chat sends document content only for IDs explicitly attached to
 that request.

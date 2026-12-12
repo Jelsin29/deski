@@ -11,6 +11,7 @@ from anyio.lowlevel import checkpoint
 from pydantic import ValidationError
 
 from app.api.v1.contracts import (
+    MAX_ASSISTANT_CHARS,
     ChatRequest,
     ChatResponse,
     ChatStreamEvent,
@@ -27,7 +28,11 @@ from app.services.settings import LocalSettings
 
 
 class ChatUnavailable(Exception):
-    pass
+    """Chat cannot safely proceed; details stay generic to the client."""
+
+
+class CredentialUnavailable(ChatUnavailable):
+    """The selected provider has no configured credential; safe to act on."""
 
 
 class ChatProvider(Protocol):
@@ -112,7 +117,7 @@ class LocalChat:
     def credential(self, provider: Provider) -> str:
         value = self.credentials[provider].current()
         if value is None:
-            raise ChatUnavailable
+            raise CredentialUnavailable
         return value
 
     async def finish(self, turn: PreparedTurn, content: str) -> ChatResponse:
@@ -178,7 +183,7 @@ class LocalChat:
         ) as deltas:
             yield StreamStart(data={"chat_id": turn.chat_id})
             async for delta in deltas:
-                if len(reply) + len(delta) > 10_000:
+                if len(reply) + len(delta) > MAX_ASSISTANT_CHARS:
                     raise ChatUnavailable
                 reply += delta
                 yield StreamDelta(data={"text": delta})

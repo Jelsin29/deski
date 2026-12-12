@@ -109,14 +109,17 @@ export function createBackendClient(
       clearTimeout(timer);
       return { ok: false, error: toApiError(response.status, payload) };
     }
-    clearTimeout(timer);
+    // 2xx headers alone must not grant a second full wait: the deadline armed
+    // before the fetch keeps running until the first body byte, and only real
+    // progress after that restarts it (see readReply).
     if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      clearTimeout(timer);
       return streamFailure();
     }
 
     const reader = response.body.getReader();
     try {
-      return await readReply(reader, onDelta, controller);
+      return await readReply(reader, onDelta, controller, timer);
     } finally {
       void reader.cancel().catch(() => {});
       reader.releaseLock();
@@ -140,16 +143,18 @@ export function createBackendClient(
 }
 
 // Consumes the SSE frames of one reply. Any read error means the connection broke.
+// `timer` is the deadline armed before the fetch; it keeps running until the
+// first body byte and restarts on every byte after that.
 async function readReply(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onDelta: (delta: string) => void,
   controller: AbortController,
+  timer: ReturnType<typeof setTimeout>,
 ): Promise<ApiResult<ChatResponse>> {
   const decoder = new TextDecoder();
   let buffer = '';
   let chatId: string | null = null;
   let message = '';
-  let timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     while (true) {
       const { done, value } = await reader.read();

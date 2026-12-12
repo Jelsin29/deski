@@ -86,14 +86,17 @@ proof on Python 3.12.16 (uv 0.13.6); no build-backend upgrade range is implicit.
 `uv.lock` locks application/dev dependencies, not isolated build transitive tools.
 Build requirements may need network/cache access. No pip commands are used.
 
-Only app modules and wheel metadata are included. The optional verification checks
-all source app modules are present, rejects unrelated archive roots/caches, then
-uses `uv run --isolated --no-project --with <wheel> --with httpx==0.28.1 python -I`
-in a fresh directory. It asserts the import is from site-packages, not the checkout,
-and checks exact health 200 and missing Settings service 503 through ASGI transport.
-It starts no server. Verification dependencies are separate from the production
-wheel; installing the wheel does not include tests or httpx. Isolated verification
-resolves the wheel's runtime dependency ranges; normal development uses uv.lock.
+Only app modules and wheel metadata are included. The optional verification
+checks all source app modules are present, rejects unrelated archive roots/caches,
+then installs the wheel with exactly the locked runtime versions instead of
+resolving afresh: it exports the uv.lock runtime pins (`uv export --locked --no-dev
+--no-emit-project --no-hashes`; `--locked` fails on a stale lock, hashes are
+omitted because the wheel itself is an unhashed local artifact) and runs
+`uv run --isolated --no-project --with <wheel> --with-requirements <export>
+python -I` in a fresh directory. It asserts the import is from site-packages, not
+the checkout, and checks exact health 200 and missing Settings service 503
+through ASGI transport. It starts no server. The production wheel ships no
+tests; httpx and the other installed versions come from uv.lock.
 
 A wheel still requires Python and dependencies. It is not an executable, Electron
 bundle, installer, or signing/release pipeline. CI runs the tooling checks (see
