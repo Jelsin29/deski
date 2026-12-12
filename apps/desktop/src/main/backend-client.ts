@@ -42,6 +42,7 @@ export interface BackendClient {
   health(): Promise<ApiResult<HealthStatus>>;
   streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ApiResult<ChatResponse>>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
+  deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;
   updateSettings(patch: SettingsPatch): Promise<ApiResult<Settings>>;
   saveToken(update: TokenUpdate): Promise<ApiResult<TokenResponse>>;
@@ -162,6 +163,7 @@ export function createBackendClient(
     health: () => request('GET', '/health'),
     streamMessage,
     uploadDocument: (document) => request('POST', '/documents', document),
+    deleteDocument: (documentId) => request('DELETE', `/documents/${encodeURIComponent(documentId)}`),
     getSettings: () => request('GET', '/settings'),
     updateSettings: (patch) => request('PATCH', '/settings', patch),
     saveToken: ({ provider, apiKey }) =>

@@ -28,6 +28,8 @@ export function parseChatId(input: unknown): string | null {
   return isText(input, LIMITS.id) ? input : null;
 }
 
+export const parseDocumentId = parseChatId;
+
 function isProvider(value: unknown): value is Provider {
   return PROVIDERS.includes(value as Provider);
 }

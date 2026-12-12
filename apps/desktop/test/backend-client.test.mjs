@@ -121,6 +121,27 @@ test('uploads documents with POST', async () => {
   assert.equal(calls[0].init.body, JSON.stringify({ name: 'a.txt', content: 'hi' }));
 });
 
+test('deletes a document with DELETE and accepts the empty 204 answer', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push([url, init.method, init.body]);
+    return new Response(null, { status: 204 });
+  };
+
+  assert.deepEqual(await client(fetchImpl).deleteDocument('doc/1'), { ok: true, data: undefined });
+
+  assert.deepEqual(calls, [[`${BASE}/api/v1/documents/doc%2F1`, 'DELETE', undefined]]);
+});
+
+test('reports a document still attached to a chat as failed with the backend detail', async () => {
+  const { fetchImpl } = fakeFetch(409, { detail: 'Document is attached to a chat' });
+
+  assert.deepEqual(await client(fetchImpl).deleteDocument('d1'), {
+    ok: false,
+    error: { kind: 'failed', status: 409, detail: 'Document is attached to a chat' },
+  });
+});
+
 test('patches settings with PATCH', async () => {
   const { calls, fetchImpl } = fakeFetch(200, { ok: true });
 

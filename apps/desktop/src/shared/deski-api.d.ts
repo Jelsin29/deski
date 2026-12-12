@@ -62,6 +62,7 @@ export interface IpcContract {
   'backend:health': { request: undefined; response: ApiResult<HealthStatus> };
   'chat:stream': { request: ChatStreamRequest; response: ApiResult<ChatResponse> };
   'documents:upload': { request: DocumentRequest; response: ApiResult<DocumentResponse> };
+  'documents:delete': { request: string; response: ApiResult<void> };
   'settings:get': { request: undefined; response: ApiResult<Settings> };
   'settings:update': { request: SettingsPatch; response: ApiResult<Settings> };
   'tokens:save': { request: TokenUpdate; response: ApiResult<TokenResponse> };
@@ -84,6 +85,7 @@ export interface DeskiApi {
   /** Calls `onDelta` for every piece of the reply, then resolves with the full reply. */
   streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ApiResult<ChatResponse>>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
+  deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;
   updateSettings(patch: SettingsPatch): Promise<ApiResult<Settings>>;
   saveToken(update: TokenUpdate): Promise<ApiResult<TokenResponse>>;

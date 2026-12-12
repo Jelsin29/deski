@@ -90,6 +90,9 @@ reintroduced by a later sync. Files
 are read as text in the renderer and sent to `POST /documents` as content (at
 most 1,000,000 characters), because the backend contract never accepts
 filesystem paths. Their returned document IDs are included in the chat request.
+If an upload or the reply fails, the renderer deletes the documents that send
+uploaded (`DELETE /documents/{id}`, best effort); documents from earlier turns are
+kept, and the backend refuses to delete one that is still attached to a chat.
 The real client reads `POST /chat/stream` SSE frames and forwards each delta to
 the renderer. Settings reads token configuration status without exposing keys.
 Live requests can return 503 when local storage, profile authorization, or the

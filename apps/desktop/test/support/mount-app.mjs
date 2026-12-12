@@ -33,6 +33,7 @@ function createBridge(calls, overrides) {
     },
     getTokenStatus: async () => ({ ok: true, data: [] }),
     listChats: async () => ({ ok: true, data: [] }),
+    deleteDocument: async () => ({ ok: true, data: undefined }),
     deleteChat: async (chatId) => {
       calls.deleted.push(chatId);
       return { ok: true, data: undefined };

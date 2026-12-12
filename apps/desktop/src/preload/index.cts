@@ -47,6 +47,7 @@ export function createDeskiApi(
       }
     },
     uploadDocument: (request) => invoke('documents:upload', request),
+    deleteDocument: (documentId) => invoke('documents:delete', documentId),
     getSettings: () => invoke('settings:get'),
     updateSettings: (patch) => invoke('settings:update', patch),
     saveToken: (update) => invoke('tokens:save', update),

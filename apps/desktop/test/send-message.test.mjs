@@ -4,7 +4,10 @@ import { sendMessage } from '../src/renderer/features/chat/send-message.ts';
 
 const attachment = { id: 'a1', name: 'not.txt', size: 7, content: 'Merhaba' };
 
-function fakeApi(uploadResult = { ok: true, data: { document_id: 'd1', document_name: 'not.txt' } }) {
+const STREAM_OK = { ok: true, data: { chat_id: 'c1', message: 'Yanıt' } };
+const OFFLINE = { ok: false, error: { kind: 'offline', status: null, detail: null } };
+
+function fakeApi(uploadResult = { ok: true, data: { document_id: 'd1', document_name: 'not.txt' } }, streamResult = STREAM_OK) {
   const calls = [];
   return {
     calls,
@@ -13,8 +16,20 @@ function fakeApi(uploadResult = { ok: true, data: { document_id: 'd1', document_
       calls.push(['send', request]);
       onDelta('Yan');
       onDelta('ıt');
-      return { ok: true, data: { chat_id: 'c1', message: 'Yanıt' } };
+      return streamResult;
     },
+    deleteDocument: async (id) => { calls.push(['delete', id]); return { ok: false, error: OFFLINE.error }; },
+  };
+}
+
+/** Uploads succeed as d1, d2, ... until `failAt` (1-based), which fails. */
+function numberedUploads(failAt = Infinity) {
+  let count = 0;
+  return async () => {
+    count += 1;
+    return count === failAt
+      ? OFFLINE
+      : { ok: true, data: { document_id: `d${count}`, document_name: 'n.txt' } };
   };
 }
 
@@ -52,4 +67,57 @@ test('does not send the message when an upload fails', async () => {
   await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: [attachment] }, () => {});
 
   assert.deepEqual(api.calls.map(([step]) => step), ['upload']);
+});
+
+const two = [attachment, { ...attachment, id: 'a2' }];
+
+test('deletes every document uploaded in this send when the stream fails', async () => {
+  const api = fakeApi(undefined, OFFLINE);
+  api.uploadDocument = numberedUploads();
+
+  const result = await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: two }, () => {});
+
+  assert.deepEqual(result, OFFLINE);
+  assert.deepEqual(api.calls, [['send', { message: 'Özetle', chat_id: 'c1', document_ids: ['d1', 'd2'] }], ['delete', 'd1'], ['delete', 'd2']]);
+});
+
+test('deletes the documents already uploaded when a later upload fails', async () => {
+  const api = fakeApi();
+  api.uploadDocument = numberedUploads(2);
+
+  const result = await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: two }, () => {});
+
+  assert.deepEqual(result, OFFLINE);
+  assert.deepEqual(api.calls, [['delete', 'd1']]);
+});
+
+test('still reports the failure and deletes the rest when a delete rejects', async () => {
+  const api = fakeApi(undefined, OFFLINE);
+  api.uploadDocument = numberedUploads();
+  const deleted = [];
+  api.deleteDocument = async (id) => {
+    deleted.push(id);
+    throw new Error('ipc closed');
+  };
+
+  const result = await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: two }, () => {});
+
+  assert.deepEqual(result, OFFLINE);
+  assert.deepEqual(deleted, ['d1', 'd2']);
+});
+
+test('deletes nothing when the reply succeeds', async () => {
+  const api = fakeApi();
+
+  await sendMessage(api, { chatId: 'c1', text: 'Özetle', attachments: [attachment] }, () => {});
+
+  assert.deepEqual(api.calls.map(([step]) => step), ['upload', 'send']);
+});
+
+test('deletes nothing when a failed send had no uploads', async () => {
+  const api = fakeApi(undefined, OFFLINE);
+
+  assert.deepEqual(await sendMessage(api, { chatId: 'c1', text: 'Selam', attachments: [] }, () => {}), OFFLINE);
+
+  assert.deepEqual(api.calls.map(([step]) => step), ['send']);
 });
