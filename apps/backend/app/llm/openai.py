@@ -10,6 +10,7 @@ from app.llm.common import (
     ProviderError,
     complete_text,
     data_events,
+    optional_text,
     request_response,
     stream_response,
 )
@@ -19,14 +20,16 @@ from app.llm.common import (
 
 
 def _choice(payload: object) -> dict | None:
-    if isinstance(payload, dict) and "error" not in payload:
-        choices = payload.get("choices")
-        if isinstance(choices, list):
-            if not choices:
-                return None
-            if isinstance(choices[0], dict):
-                return choices[0]
-    raise ProviderError()
+    if not isinstance(payload, dict) or "error" in payload:
+        raise ProviderError()
+    choices = payload.get("choices")
+    if not isinstance(choices, list):
+        raise ProviderError()
+    if not choices:
+        return None
+    if not isinstance(choices[0], dict):
+        raise ProviderError()
+    return choices[0]
 
 
 def _message_content(payload: object) -> str:
@@ -37,22 +40,23 @@ def _message_content(payload: object) -> str:
     raise ProviderError()
 
 
+def _delta_text(event: str) -> str:
+    choice = _choice(json.loads(event))
+    if choice is None:
+        return ""
+    delta = choice.get("delta")
+    if not isinstance(delta, dict):
+        raise ProviderError()
+    return optional_text(delta.get("content"))
+
+
 async def _deltas(response: httpx.Response) -> AsyncIterator[str]:
     try:
         async for event in data_events(response):
             if event == "[DONE]":
                 return
-            choice = _choice(json.loads(event))
-            if choice is None:
-                continue
-            delta = choice.get("delta")
-            if not isinstance(delta, dict):
-                raise ProviderError()
-            content = delta.get("content")
-            if content is not None and not isinstance(content, str):
-                raise ProviderError()
-            if content:
-                yield content
+            if text := _delta_text(event):
+                yield text
     except (httpx.HTTPError, ValueError, RecursionError):
         pass
     raise ProviderError()

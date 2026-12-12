@@ -5,8 +5,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
 
 from app.api.v1.contracts import ChatSummary, ErrorResponse, HistoryMessage, OpaqueId
-from app.api.v1.dependencies import HistoryService, get_history_service
-from app.services import StorageUnavailable
+from app.api.v1.dependencies import (
+    HistoryService,
+    get_history_service,
+    storage_errors,
+)
 from app.services.history import ChatNotFound
 
 router = APIRouter(
@@ -19,12 +22,11 @@ ChatId = Annotated[OpaqueId, Path()]
 
 @contextmanager
 def history_errors() -> Iterator[None]:
-    try:
-        yield
-    except ChatNotFound:
-        raise HTTPException(404, "Chat not found") from None
-    except StorageUnavailable:
-        raise HTTPException(503, "History service unavailable") from None
+    with storage_errors("History service unavailable"):
+        try:
+            yield
+        except ChatNotFound:
+            raise HTTPException(404, "Chat not found") from None
 
 
 @router.get("/chats", response_model=list[ChatSummary])

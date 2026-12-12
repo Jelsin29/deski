@@ -31,6 +31,12 @@ from app.services.settings import LocalSettings
 logger = get_logger("main")
 
 
+def _valid_profile_token(token: str | None) -> str | None:
+    if token and fullmatch(r"[A-Za-z0-9_-]{43,}", token):
+        return token
+    return None
+
+
 def create_app(
     *,
     database_path: Path | None = None,
@@ -69,24 +75,26 @@ def create_app(
         turns = HistoryStore(database)
         history = LocalHistory(turns)
         settings = LocalSettings(SettingsStore(database))
-        application.state.chat_service = LocalChat(
-            history=history,
-            turns=turns,
-            settings=settings,
-            documents=documents,
-            credentials=credentials,
-            providers=providers,
-        )
-        application.state.document_service = documents
-        application.state.history_service = history
-        application.state.settings_service = settings
+        services = {
+            "chat_service": LocalChat(
+                history=history,
+                turns=turns,
+                settings=settings,
+                documents=documents,
+                credentials=credentials,
+                providers=providers,
+            ),
+            "document_service": documents,
+            "history_service": history,
+            "settings_service": settings,
+        }
+        for name, service in services.items():
+            setattr(application.state, name, service)
         try:
             yield
         finally:
-            del application.state.chat_service
-            del application.state.document_service
-            del application.state.history_service
-            del application.state.settings_service
+            for name in services:
+                delattr(application.state, name)
 
     application = FastAPI(
         title="Deski backend",
@@ -100,11 +108,7 @@ def create_app(
         },
     )
     application.add_middleware(BodyLimitMiddleware)
-    application.state.profile_token = (
-        profile_token
-        if profile_token and fullmatch(r"[A-Za-z0-9_-]{43,}", profile_token)
-        else None
-    )
+    application.state.profile_token = _valid_profile_token(profile_token)
     application.state.token_service = LocalTokenHTTPService(credentials)
     application.include_router(api_router, prefix="/api/v1")
     return application

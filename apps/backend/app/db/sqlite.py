@@ -30,61 +30,68 @@ def profile_database_path() -> Path:
     return root / "Deski" / "deski.sqlite3"
 
 
+def _not_private(info: os.stat_result) -> bool:
+    """True when a POSIX entry is foreign-owned or reachable by group/others."""
+
+    return os.name == "posix" and (
+        info.st_uid != os.getuid() or bool(info.st_mode & 0o077)
+    )
+
+
 class Database:
     def __init__(self, path: Path) -> None:
         self.path = path.absolute()
 
     def _check_directory(self) -> None:
         directory = self.path.parent.lstat()
-        if not stat.S_ISDIR(directory.st_mode):
-            raise StorageUnavailable
-        if os.name == "posix" and (
-            directory.st_uid != os.getuid() or directory.st_mode & 0o077
-        ):
+        if not stat.S_ISDIR(directory.st_mode) or _not_private(directory):
             raise StorageUnavailable
 
     def _check_file(self) -> None:
         self._check_directory()
         info = self.path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise StorageUnavailable
-        if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or _not_private(info):
             raise StorageUnavailable
 
     def initialize(self) -> None:
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             self._check_directory()
-            try:
-                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            except FileExistsError:
-                pass
-            else:
-                os.close(fd)
+            self._ensure_file()
             with self._open_transaction(write=True) as connection:
-                identity = self._identity(connection)
-                if identity == (APPLICATION_ID, VERSION):
-                    return
-                if identity == (APPLICATION_ID, 1):
-                    self._migrate_v1(connection)
-                    self._migrate_v2(connection)
-                    return
-                if identity == (APPLICATION_ID, 2):
-                    self._migrate_v2(connection)
-                    return
-                if (
-                    identity != (0, 0)
-                    or connection.execute(
-                        "SELECT 1 FROM sqlite_schema LIMIT 1"
-                    ).fetchone()
-                ):
-                    raise StorageUnavailable
-                for statement in SCHEMA:
-                    connection.execute(statement)
-                connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
-                connection.execute(f"PRAGMA user_version = {VERSION}")
+                self._bring_to_current(connection)
         except OSError:
             raise StorageUnavailable from None
+
+    def _ensure_file(self) -> None:
+        try:
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return
+        os.close(fd)
+
+    def _bring_to_current(self, connection: sqlite3.Connection) -> None:
+        identity = self._identity(connection)
+        if identity == (APPLICATION_ID, VERSION):
+            return
+        application, version = identity
+        if application == APPLICATION_ID and version in self._MIGRATIONS:
+            for migrate in self._MIGRATIONS[version]:
+                migrate(connection)
+            return
+        has_schema = connection.execute(
+            "SELECT 1 FROM sqlite_schema LIMIT 1"
+        ).fetchone()
+        if identity != (0, 0) or has_schema:
+            raise StorageUnavailable
+        self._install_schema(connection)
+
+    @staticmethod
+    def _install_schema(connection: sqlite3.Connection) -> None:
+        for statement in SCHEMA:
+            connection.execute(statement)
+        connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
+        connection.execute(f"PRAGMA user_version = {VERSION}")
 
     @staticmethod
     def _migrate_v1(connection: sqlite3.Connection) -> None:
@@ -120,6 +127,9 @@ class Database:
         )
         connection.execute("DROP TABLE settings_v2")
         connection.execute(f"PRAGMA user_version = {VERSION}")
+
+    # Upgrade steps to run for each shipped schema version, in order.
+    _MIGRATIONS = {1: (_migrate_v1, _migrate_v2), 2: (_migrate_v2,)}
 
     @staticmethod
     def _identity(connection: sqlite3.Connection) -> tuple[int, int]:

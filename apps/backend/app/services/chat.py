@@ -65,6 +65,34 @@ class PreparedTurn:
     provider: Provider
 
 
+def _with_attachments(message: str, documents: list[Document]) -> str:
+    if not documents:
+        return message
+    attachments = [
+        {"document_name": document.document_name, "content": document.content}
+        for document in documents
+    ]
+    return (
+        message
+        + "\n\nAttached documents (JSON):\n"
+        + dumps(attachments, ensure_ascii=False)
+    )
+
+
+def _history_messages(history: list[HistoryMessage]) -> list[dict[str, str]]:
+    return [
+        {"role": item.role, "content": item.content}
+        for item in sorted(history, key=lambda item: item.created_at)
+    ]
+
+
+def _turn_messages(
+    history: list[HistoryMessage], message: str, documents: list[Document]
+) -> list[dict[str, str]]:
+    user = {"role": "user", "content": _with_attachments(message, documents)}
+    return [*_history_messages(history), user]
+
+
 class LocalChat:
     def __init__(
         self,
@@ -91,27 +119,13 @@ class LocalChat:
             else []
         )
         settings = await self.settings.get()
-        messages = [
-            {"role": item.role, "content": item.content}
-            for item in sorted(history, key=lambda item: item.created_at)
-        ]
-        content = payload.message
-        if documents:
-            attachments = [
-                {"document_name": document.document_name, "content": document.content}
-                for document in documents
-            ]
-            content += "\n\nAttached documents (JSON):\n" + dumps(
-                attachments, ensure_ascii=False
-            )
-        messages.append({"role": "user", "content": content})
         return PreparedTurn(
-            payload.chat_id or uuid4().hex,
-            payload,
-            documents,
-            messages,
-            settings.model,
-            settings.provider,
+            chat_id=payload.chat_id or uuid4().hex,
+            request=payload,
+            documents=documents,
+            messages=_turn_messages(history, payload.message, documents),
+            model=settings.model,
+            provider=settings.provider,
         )
 
     def credential(self, provider: Provider) -> str:
