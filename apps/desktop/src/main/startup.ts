@@ -38,12 +38,13 @@ function loopbackBackendUrl(value: string | undefined): string | undefined {
   } catch {
     throw new Error(invalid);
   }
+  // Only a bare address is accepted: no credentials, path, query or fragment.
   if (!['http:', 'https:'].includes(url.protocol) ||
       !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) ||
-      [url.username, url.password, url.search, url.hash].some(Boolean)) {
+      url.href !== `${url.origin}/`) {
     throw new Error(invalid);
   }
-  return url.href.replace(/\/+$/, '');
+  return url.origin;
 }
 
 export function startDeski(electron: ElectronMain, host: HostEnvironment): void {

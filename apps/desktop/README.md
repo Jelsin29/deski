@@ -20,8 +20,8 @@ npm run build
 ```
 
 Set `DESKI_BACKEND_URL` to use another HTTP(S) loopback backend address
-(`127.0.0.1`, `localhost`, or `[::1]`). Embedded credentials, query strings,
-and fragments are not accepted. The pinned Electron package downloads its
+(`127.0.0.1`, `localhost`, or `[::1]`, with an optional port). Embedded
+credentials, paths, query strings, and fragments are not accepted. The pinned Electron package downloads its
 native binary on first launch. There is no hot
 reload: close the app and run the command again after changes. `npm run build`
 emits code and assets into `apps/desktop/dist/`; it does not produce an installer.
