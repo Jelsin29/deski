@@ -1,39 +1,121 @@
+"""Behavior of the ``deski`` logger as seen on its output stream."""
+
 import logging
 
-from app.core.logging import SensitiveDataFilter, get_logger
+import pytest
+
+from app.core import logging as deski_logging
+from app.core.logging import get_logger
+
+KEY = "sk-abcdefgh123"
+REDACTED = "sk-REDACTED"
 
 
-def test_logging_redacts_key_in_message_and_arguments():
-    record = logging.LogRecord(
-        "deski", logging.INFO, __file__, 1, "key=%s", ("sk-abcdefgh123",), None
+@pytest.fixture
+def fresh_logging(monkeypatch):
+    """Configure ``deski`` from scratch, then restore whatever was configured."""
+    deski = logging.getLogger("deski")
+    saved = (list(deski.handlers), deski.level, deski.propagate)
+    deski.handlers.clear()
+    deski_logging._configure_deski_logger.cache_clear()
+    monkeypatch.delenv("DESKI_LOG_LEVEL", raising=False)
+    yield
+    deski.handlers[:] = saved[0]
+    deski.setLevel(saved[1])
+    deski.propagate = saved[2]
+    deski_logging._configure_deski_logger.cache_clear()
+
+
+def emitted(capsys):
+    return capsys.readouterr().out
+
+
+def test_lines_carry_time_level_logger_name_and_message(fresh_logging, capsys):
+    get_logger("core-test").warning("hello")
+
+    line = emitted(capsys)
+
+    assert line.endswith("| WARNING  | deski.core-test | hello\n")
+    assert line[:4].isdigit() and line[10] == "T" and line[19] == "Z"
+
+
+def test_a_key_in_the_message_is_redacted(fresh_logging, capsys):
+    get_logger("core-test").info(f"key={KEY}")
+
+    assert emitted(capsys).endswith(f"key={REDACTED}\n")
+
+
+def test_a_key_in_positional_arguments_is_redacted(fresh_logging, capsys):
+    get_logger("core-test").info("key=%s count=%d", KEY, 3)
+
+    assert emitted(capsys).endswith(f"key={REDACTED} count=3\n")
+
+
+def test_a_key_in_mapping_arguments_is_redacted_and_still_formatted(
+    fresh_logging, capsys
+):
+    get_logger("core-test").info(
+        "key=%(key)s count=%(count)d", {"key": KEY, "count": 3}
     )
-    assert SensitiveDataFilter().filter(record)
-    assert record.getMessage() == "key=sk-REDACTED"
-    assert SensitiveDataFilter().filter(
-        logging.LogRecord(
-            "deski", logging.INFO, __file__, 1, "sk-abcdefgh123", (), None
-        )
-    )
+
+    assert emitted(capsys).endswith(f"key={REDACTED} count=3\n")
 
 
-def test_get_logger_returns_named_child_with_redacting_handler_once():
+def test_a_message_that_is_not_text_is_logged_as_is(fresh_logging, capsys):
+    get_logger("core-test").info(42)
+
+    assert emitted(capsys).endswith("| deski.core-test | 42\n")
+
+
+def test_configuring_twice_never_duplicates_lines(fresh_logging, capsys):
+    get_logger("first")
+    get_logger("second").info("once")
+
+    assert emitted(capsys).count("once") == 1
+
+
+class RecordingHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def emit(self, record):
+        self.records.append(record)
+
+
+def test_deski_records_do_not_reach_the_root_logger(fresh_logging):
+    root = logging.getLogger()
+    root_handler = RecordingHandler()
+    root.addHandler(root_handler)
+    try:
+        get_logger("core-test").info("private")
+    finally:
+        root.removeHandler(root_handler)
+
+    assert root_handler.records == []
+
+
+@pytest.mark.parametrize(
+    ("level_name", "shown", "hidden"),
+    [
+        ("DEBUG", "debug", None),
+        ("debug", "debug", None),
+        ("WARNING", "warning", "info"),
+        ("LOUD", "info", "debug"),
+        (None, "info", "debug"),
+    ],
+    ids=["debug", "lowercase", "warning", "invalid-falls-back-to-info", "default"],
+)
+def test_log_level_comes_from_the_environment(
+    fresh_logging, capsys, monkeypatch, level_name, shown, hidden
+):
+    if level_name is not None:
+        monkeypatch.setenv("DESKI_LOG_LEVEL", level_name)
     logger = get_logger("core-test")
-    get_logger("another")
-    parent = logging.getLogger("deski")
 
-    assert logger.name == "deski.core-test"
-    assert not parent.propagate
-    redacting = [
-        h
-        for h in parent.handlers
-        if any(isinstance(f, SensitiveDataFilter) for f in h.filters)
-    ]
-    assert len(redacting) == 1
+    for name in ("debug", "info", "warning"):
+        getattr(logger, name)(f"{name}-line")
+    output = emitted(capsys)
 
-
-def test_logging_filter_keeps_non_string_messages_untouched():
-    message = {"key": "sk-abcdefgh123"}
-    record = logging.LogRecord("deski", logging.INFO, __file__, 1, message, (), None)
-
-    assert SensitiveDataFilter().filter(record)
-    assert record.msg is message
+    assert f"{shown}-line" in output
+    assert hidden is None or f"{hidden}-line" not in output
