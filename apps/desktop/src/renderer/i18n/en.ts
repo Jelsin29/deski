@@ -1,0 +1,91 @@
+import type { Messages } from './tr.ts';
+
+export const en: Messages = {
+  app: {
+    name: 'Deski',
+  },
+  sidebar: {
+    newChat: 'New chat',
+    settings: 'Settings',
+    empty: 'No chats yet.',
+    deleteChat: 'Delete chat',
+    confirmDelete: (title: string) => `Delete the chat “${title}”?`,
+    toggle: 'Show or hide the sidebar',
+    groups: {
+      today: 'Today',
+      yesterday: 'Yesterday',
+      previous7Days: 'Previous 7 days',
+      older: 'Older',
+    },
+  },
+  chat: {
+    greeting: 'How can I help you?',
+    greetingHint: 'Ask a question, or attach documents to use in the answers.',
+    placeholder: 'Type a message…',
+    send: 'Send',
+    attach: 'Attach file',
+    removeAttachment: (name: string) => `Remove ${name}`,
+    dropFiles: 'Drop to attach files',
+    thinking: 'Preparing a reply',
+    demoBadge: 'Demo',
+    demoHint: 'Replies are produced by a fake API.',
+    disclaimer: 'Press Enter to send, Shift + Enter for a new line.',
+  },
+  attachments: {
+    tooLarge: (name: string) => `${name} is too large. You can attach at most 1 MB of text.`,
+    notText: (name: string) => `${name} is not a text file.`,
+    empty: (name: string) => `${name} is empty.`,
+    unreadable: (name: string) => `${name} could not be read.`,
+    tooMany: (name: string) => `${name} could not be attached. A message can have at most 10 files.`,
+    messageTooLarge: (name: string) =>
+      `${name} could not be attached. The documents in one message can total at most 1 MB of text.`,
+  },
+  settings: {
+    title: 'Settings',
+    back: 'Back to chat',
+    backend: {
+      label: 'Backend',
+      connected: 'Connected',
+      disconnected: 'Not connected',
+      checking: 'Checking',
+      fake: 'Demo (fake API)',
+    },
+    provider: {
+      title: 'AI provider',
+      description: 'Choose the provider and model used to answer your chats.',
+      anthropic: 'Claude models',
+      openai: 'GPT models',
+      deepseek: 'DeepSeek models',
+      model: 'Model',
+      modelHint: 'Choose a model from the list.',
+      save: 'Save',
+      saved: 'Provider settings saved.',
+    },
+    token: {
+      title: 'API key',
+      description: (provider: string) =>
+        `Enter your API key for ${provider}. The key is only sent to the local backend; it is not stored in the interface.`,
+      label: 'API key',
+      save: 'Save key',
+      saved: (provider: string) => `${provider} key saved.`,
+      configured: 'Key saved.',
+      missing: 'No key saved yet.',
+    },
+    appearance: {
+      title: 'Appearance',
+      description: 'Choose the color theme and language of the app.',
+      theme: 'Theme',
+      language: 'Language',
+      system: 'System',
+      light: 'Light',
+      dark: 'Dark',
+    },
+  },
+  errors: {
+    offline: 'Cannot reach the backend. Make sure the server is running.',
+    timeout: 'The Backend stopped responding. Check the connection and try again.',
+    unavailable: 'This service is not ready yet.',
+    invalid: 'The request is invalid.',
+    failed: 'An unexpected error occurred.',
+  },
+};

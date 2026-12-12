@@ -1,6 +1,6 @@
 import { h } from '../../dom.ts';
 import { formatFileSize } from '../../features/documents/attachments.ts';
-import { tr } from '../../i18n/tr.ts';
+import { t } from '../../i18n/index.ts';
 import { iconButton } from '../atoms/icon-button.ts';
 import { icon } from '../atoms/icon.ts';
 
@@ -21,7 +21,7 @@ export function attachmentChip(options: AttachmentChipOptions): HTMLElement {
     options.onRemove &&
       iconButton({
         icon: 'close',
-        label: tr.chat.removeAttachment(options.name),
+        label: t.chat.removeAttachment(options.name),
         className: 'attachment-chip__remove',
         onClick: options.onRemove,
       }),

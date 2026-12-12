@@ -30,7 +30,13 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from './features/settings/theme.ts';
-import { tr } from './i18n/tr.ts';
+import {
+  loadLanguagePreference,
+  resolveLocale,
+  saveLanguagePreference,
+  type LanguagePreference,
+} from './features/settings/language.ts';
+import { setLocale, t } from './i18n/index.ts';
 import { createChatPage } from './pages/chat-page.ts';
 import { createSettingsPage } from './pages/settings-page.ts';
 
@@ -40,6 +46,10 @@ type View = 'chat' | 'settings';
 export interface AppEnvironment extends Partial<Clock> {
   confirm?(message: string): boolean;
   alert?(message: string): void;
+  /** System language tags, most preferred first. */
+  languages?: readonly string[];
+  /** Rebuilds every view; called after the language changes. */
+  reload?(): void;
 }
 
 /** Owns application state and connects the pages to the bridge API. */
@@ -57,10 +67,18 @@ export function createApp(
   };
   const confirm = environment.confirm ?? ((message: string) => win.confirm(message));
   const alert = environment.alert ?? ((message: string) => win.alert(message));
+  const reload = environment.reload ?? (() => win.location.reload());
+  const languagePreference = loadLanguagePreference(storage);
+  // The locale must be set before any view is built: views read it on creation.
+  const locale = resolveLocale(languagePreference, environment.languages ?? win.navigator.languages);
+  setLocale(locale);
+  document.documentElement.lang = locale;
   const chatStore = createChatStore(storage);
   let chats: Chat[] = chatStore.load();
   let activeChatId: string | null = null;
   let turn: Turn = IDLE;
+  // A language change made mid-reply reloads once that turn has settled.
+  let reloadPending = false;
   let view: View = 'chat';
   // True once backend chat summaries were loaded successfully; the focus
   // retries below stop after that.
@@ -105,8 +123,10 @@ export function createApp(
   );
   const settingsPage = createSettingsPage(api, {
     theme: themePreference,
+    language: languagePreference,
     onBack: () => showChat(activeChatId),
     onThemeChange: changeTheme,
+    onLanguageChange: changeLanguage,
   });
   const shell = h('div', { className: 'app' }, [
     sidebar.element,
@@ -235,6 +255,17 @@ export function createApp(
     applyTheme();
   }
 
+  function changeLanguage(language: LanguagePreference): void {
+    saveLanguagePreference(storage, language);
+    reloadPending = true;
+    reloadWhenIdle();
+  }
+
+  /** Reloading mid-reply would drop the streamed text, so it waits for the turn. */
+  function reloadWhenIdle(): void {
+    if (reloadPending && turn.kind !== 'streaming') reload();
+  }
+
   /**
    * Removing only the local copy without backend confirmation would let the
    * next sync reimport the chat, so a failure keeps it and says why. A 404
@@ -252,7 +283,7 @@ export function createApp(
 
   async function deleteChat(chatId: string): Promise<void> {
     const chat = findChat(chatId);
-    if (!chat || !confirm(tr.sidebar.confirmDelete(chat.title))) return;
+    if (!chat || !confirm(t.sidebar.confirmDelete(chat.title))) return;
     if (chat.remoteId && api.backendMode === 'live' && !(await confirmRemoteDeletion(chat.remoteId))) return;
     chats = chats.filter(({ id }) => id !== chatId);
     chatStore.save(chats);
@@ -307,6 +338,7 @@ export function createApp(
     // The orphan's delete outcome must be known before the sync below may
     // retry it.
     await cleanedUp;
+    reloadWhenIdle();
     // A sync that completed while this turn was in flight was discarded;
     // resume the initial load once the turn settles.
     retryRemoteSync();

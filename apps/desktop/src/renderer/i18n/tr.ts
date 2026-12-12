@@ -72,7 +72,9 @@ export const tr = {
     },
     appearance: {
       title: 'Görünüm',
-      description: 'Uygulamanın renk temasını seçin.',
+      description: 'Uygulamanın renk temasını ve dilini seçin.',
+      theme: 'Tema',
+      language: 'Dil',
       system: 'Sistem',
       light: 'Açık',
       dark: 'Koyu',
@@ -85,4 +87,6 @@ export const tr = {
     invalid: 'İstek geçersiz.',
     failed: 'Beklenmeyen bir hata oluştu.',
   },
-} as const;
+};
+
+export type Messages = typeof tr;
