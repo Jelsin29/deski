@@ -1,200 +1,223 @@
+"""History routes over fake services, and the history service over a real store."""
+
+import asyncio
+
 import pytest
-from fastapi import HTTPException
-from test_contracts import request
 
+from app.api.v1.contracts import HistoryMessage
 from app.api.v1.dependencies import get_history_service
-from app.main import app
+from app.db.history import HistoryStore, append_message, create_chat
+from app.db.sqlite import Database
+from app.services.history import ChatNotFound, LocalHistory
+
+SUMMARY = {
+    "chat_id": "c",
+    "title": "",
+    "created_at": "2026-11-10T09:00:00Z",
+    "updated_at": "2026-11-10T09:30:00Z",
+}
+USER_MESSAGE = {
+    "message_id": "m1",
+    "role": "user",
+    "content": "Question",
+    "created_at": "2026-11-10T09:29:00Z",
+    "documents": [{"document_id": "d7", "document_name": "notlar.md"}],
+}
 
 
-@pytest.fixture(autouse=True)
-def overrides():
-    yield
-    app.dependency_overrides.clear()
+class History:
+    def __init__(self, chats=(), messages=()):
+        self._chats = list(chats)
+        self._messages = list(messages)
+
+    async def list_chats(self):
+        return self._chats
+
+    async def messages(self, chat_id):
+        return self._messages
+
+    async def delete(self, chat_id):
+        return None
 
 
-def test_history_contract():
-    calls = []
-    chats = [
-        {
-            "chat_id": "old",
-            "title": "",
-            "created_at": "2026-11-10T09:00:00-05:00",
-            "updated_at": "2026-11-10T09:29:00Z",
-        },
-        {
-            "chat_id": "new",
-            "title": "t" * 80,
-            "created_at": "2026-11-10T09:30:00+02:00",
-            "updated_at": "2026-11-10T11:30:00+02:00",
-        },
-    ]
-    messages = [
-        {
-            "message_id": "m2",
-            "role": "assistant",
-            "content": "Reply",
-            "created_at": "2026-11-10T09:30:00Z",
-            "documents": [],
-        },
-        {
-            "message_id": "m1",
-            "role": "user",
-            "content": "Question",
-            "created_at": "2026-11-10T09:29:00Z",
-            "documents": [{"document_id": "d7", "document_name": "notlar.md"}],
-        },
-    ]
-
-    class History:
-        async def list_chats(self):
-            return chats
-
-        async def messages(self, chat_id):
-            calls.append(("messages", chat_id))
-            if chat_id == "missing":
-                raise HTTPException(404, "Chat not found")
-            return messages
-
-        async def delete(self, chat_id):
-            calls.append(("delete", chat_id))
-            if chat_id == "missing":
-                raise HTTPException(404, "Chat not found")
-
-    app.dependency_overrides[get_history_service] = lambda: History()
-    response = request("GET", "/chats")
-    assert response.status_code == 200
-    assert response.json() == [
-        dict(chats[0], created_at="2026-11-10T14:00:00Z"),
-        dict(
-            chats[1],
-            created_at="2026-11-10T07:30:00Z",
-            updated_at="2026-11-10T09:30:00Z",
-        ),
-    ]
-    response = request("GET", "/chats/c42/messages")
-    assert response.status_code == 200
-    assert response.json() == messages
-    response = request("DELETE", "/chats/c42")
-    assert response.status_code == 204
-    assert response.content == b""
-    assert "content-type" not in response.headers
-    assert calls == [("messages", "c42"), ("delete", "c42")]
-    for method, suffix in [("GET", "/messages"), ("DELETE", "")]:
-        response = request(method, f"/chats/missing{suffix}")
-        assert response.status_code == 404
-        assert response.json() == {"detail": "Chat not found"}
-        before = calls.copy()
-        response = request(method, f"/chats/{'x' * 129}{suffix}")
-        assert response.status_code == 422
-        assert response.json() == {"detail": "Invalid request"}
-        assert calls == before
-    chats.clear()
-    messages.clear()
-    assert request("GET", "/chats").json() == []
-    assert request("GET", "/chats/c42/messages").json() == []
+# --- HTTP mapping -----------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "patch",
-    [
-        {"title": "t" * 81},
-        {"updated_at": "2026-11-10T09:30:00"},
-        {"chat_id": " "},
-        {"created_at": None},
-    ],
+    ("method", "path"),
+    [("GET", "/chats"), ("GET", "/chats/c/messages"), ("DELETE", "/chats/c")],
+    ids=["list", "messages", "delete"],
 )
-def test_invalid_history_response_is_safe(patch):
-    from test_errors import request as safe_request
+def test_unwired_history_is_unavailable(api, method, path):
+    response = api(method, f"/api/v1{path}")
 
-    class History:
-        async def list_chats(self):
-            return [
-                dict(
-                    chat_id="c",
-                    title="",
-                    created_at="2026-11-10T09:00:00Z",
-                    updated_at="2026-11-10T09:30:00Z",
-                )
-                | patch
-            ]
-
-    app.dependency_overrides[get_history_service] = lambda: History()
-    response = safe_request("GET", "/api/v1/chats")
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Internal server error"}
+    assert response.status_code == 503
+    assert response.json() == {"detail": "History service unavailable"}
 
 
-def test_chat_summary_requires_created_at():
-    from test_errors import request as safe_request
-
-    class History:
-        async def list_chats(self):
-            return [{"chat_id": "c", "title": "", "updated_at": "2026-11-10T09:30:00Z"}]
-
-    app.dependency_overrides[get_history_service] = lambda: History()
-    response = safe_request("GET", "/api/v1/chats")
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Internal server error"}
-
-
-def test_history_unwired():
-    for method, path in [
-        ("GET", "/chats"),
-        ("GET", "/chats/c/messages"),
-        ("DELETE", "/chats/c"),
-    ]:
-        response = request(method, path)
-        assert response.status_code == 503
-        assert response.json() == {"detail": "History service unavailable"}
-
-
-def test_local_history_lists_most_recently_updated_chat_first():
-    from asyncio import run
-    from unittest.mock import Mock
-
-    from app.services.history import HistoryRepository, LocalHistory
-
-    repository = Mock(spec=HistoryRepository)
-    repository.list_chats.return_value = [
-        {
-            "chat_id": chat_id,
-            "title": "",
-            "created_at": "2026-11-10T00:00:00Z",
-            "updated_at": updated_at,
+def test_chats_are_listed_with_utc_timestamps(api, override):
+    chats = [
+        SUMMARY
+        | {
+            "created_at": "2026-11-10T09:00:00-05:00",
+            "updated_at": "2026-11-10T11:30:00+02:00",
         }
+    ]
+    override(get_history_service, History(chats=chats))
+
+    response = api("GET", "/api/v1/chats")
+
+    assert (response.status_code, response.json()) == (
+        200,
+        [
+            SUMMARY
+            | {
+                "created_at": "2026-11-10T14:00:00Z",
+                "updated_at": "2026-11-10T09:30:00Z",
+            }
+        ],
+    )
+
+
+def test_chat_title_may_use_all_eighty_characters(api, override):
+    override(get_history_service, History(chats=[SUMMARY | {"title": "t" * 80}]))
+
+    response = api("GET", "/api/v1/chats")
+
+    assert response.json()[0]["title"] == "t" * 80
+
+
+def test_messages_are_returned_with_their_documents(api, override):
+    override(get_history_service, History(messages=[USER_MESSAGE]))
+
+    response = api("GET", "/api/v1/chats/c42/messages")
+
+    assert (response.status_code, response.json()) == (200, [USER_MESSAGE])
+
+
+@pytest.mark.parametrize("path", ["/api/v1/chats", "/api/v1/chats/c42/messages"])
+def test_empty_history_is_an_empty_list(api, override, path):
+    override(get_history_service, History())
+
+    response = api("GET", path)
+
+    assert (response.status_code, response.json()) == (200, [])
+
+
+def test_deleting_a_chat_answers_without_a_body(api, override):
+    override(get_history_service, History())
+
+    response = api("DELETE", "/api/v1/chats/c42")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert "content-type" not in response.headers
+
+
+@pytest.mark.parametrize(("method", "suffix"), [("GET", "/messages"), ("DELETE", "")])
+def test_missing_chat_is_not_found(api, override, failing_service, method, suffix):
+    override(get_history_service, failing_service(ChatNotFound()))
+
+    response = api(method, f"/api/v1/chats/missing{suffix}")
+
+    assert (response.status_code, response.json()) == (
+        404,
+        {"detail": "Chat not found"},
+    )
+
+
+@pytest.mark.parametrize(("method", "suffix"), [("GET", "/messages"), ("DELETE", "")])
+def test_overlong_chat_id_is_rejected_before_reaching_the_service(
+    api, override, unreachable_service, method, suffix
+):
+    override(get_history_service, unreachable_service)
+
+    response = api(method, f"/api/v1/chats/{'x' * 129}{suffix}")
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid request"}
+
+
+INVALID_SUMMARIES = {
+    "title-too-long": SUMMARY | {"title": "t" * 81},
+    "naive-timestamp": SUMMARY | {"updated_at": "2026-11-10T09:30:00"},
+    "blank-chat-id": SUMMARY | {"chat_id": " "},
+    "null-created-at": SUMMARY | {"created_at": None},
+    "missing-created-at": {k: v for k, v in SUMMARY.items() if k != "created_at"},
+}
+
+
+@pytest.mark.parametrize(
+    "summary", INVALID_SUMMARIES.values(), ids=INVALID_SUMMARIES.keys()
+)
+def test_invalid_stored_history_becomes_a_safe_server_error(api, override, summary):
+    override(get_history_service, History(chats=[summary]))
+
+    response = api("GET", "/api/v1/chats")
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error"}
+
+
+# --- history service over the real store ------------------------------------
+
+
+def message(message_id, created_at):
+    return HistoryMessage(
+        message_id=message_id,
+        role="user",
+        content="text",
+        created_at=created_at,
+        documents=[],
+    )
+
+
+@pytest.fixture
+def database(database_path):
+    database = Database(database_path)
+    database.initialize()
+    return database
+
+
+@pytest.fixture
+def history(database):
+    return LocalHistory(HistoryStore(database))
+
+
+def test_chats_are_listed_most_recently_updated_first(database, history):
+    with database.transaction(write=True) as connection:
         for chat_id, updated_at in [
-            ("old", "2026-11-10T09:29:00Z"),
-            ("new", "2026-11-10T11:30:00+02:00"),
+            ("middle", "2026-11-10T11:30:00+02:00"),
+            ("oldest", "2026-11-10T09:29:00Z"),
             ("newest", "2026-11-10T10:00:00Z"),
-        ]
-    ]
+        ]:
+            create_chat(connection, chat_id, message(chat_id, updated_at))
 
-    chats = run(LocalHistory(repository).list_chats())
+    chats = asyncio.run(history.list_chats())
 
-    assert [chat.chat_id for chat in chats] == ["newest", "new", "old"]
+    assert [chat.chat_id for chat in chats] == ["newest", "middle", "oldest"]
 
 
-def test_local_history_returns_messages_oldest_first():
-    from asyncio import run
-    from unittest.mock import Mock
+def test_messages_are_returned_oldest_first_whatever_the_insertion_order(
+    database, history
+):
+    with database.transaction(write=True) as connection:
+        create_chat(connection, "c1", message("second", "2026-11-10T10:00:00Z"))
+        append_message(connection, "c1", message("first", "2026-11-10T11:30:00+02:00"))
 
-    from app.services.history import HistoryRepository, LocalHistory
+    messages = asyncio.run(history.messages("c1"))
 
-    repository = Mock(spec=HistoryRepository)
-    repository.messages.return_value = [
-        {
-            "message_id": message_id,
-            "role": "user",
-            "content": "text",
-            "created_at": created_at,
-            "documents": [],
-        }
-        for message_id, created_at in [
-            ("second", "2026-11-10T10:00:00Z"),
-            ("first", "2026-11-10T11:30:00+02:00"),
-        ]
-    ]
+    assert [item.message_id for item in messages] == ["first", "second"]
 
-    messages = run(LocalHistory(repository).messages("c1"))
 
-    assert [message.message_id for message in messages] == ["first", "second"]
+def test_a_chat_without_messages_is_empty_not_missing(database, history):
+    with database.transaction(write=True) as connection:
+        create_chat(connection, "empty", message("only", "2026-11-10T10:00:00Z"))
+        connection.execute("DELETE FROM messages WHERE chat_id = 'empty'")
+
+    assert asyncio.run(history.messages("empty")) == []
+
+
+def test_an_unknown_chat_is_missing(history):
+    with pytest.raises(ChatNotFound):
+        asyncio.run(history.messages("missing"))

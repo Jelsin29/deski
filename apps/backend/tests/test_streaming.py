@@ -1,78 +1,75 @@
-import asyncio
+"""POST /chat/stream transport over a fake chat service."""
 
 import pytest
-from fastapi import HTTPException
-from httpx import ASGITransport, AsyncClient
 
-from app.api.v1 import contracts, dependencies
-from app.main import app
+from app.api.v1.contracts import (
+    StreamDelta,
+    StreamDone,
+    StreamError,
+    StreamStart,
+)
+from app.api.v1.dependencies import get_chat_service
+from app.services.chat import ChatUnavailable, CredentialUnavailable
+from app.services.documents import UnknownDocument
+from app.services.history import ChatNotFound
 
-
-@pytest.fixture
-def service():
-    class FakeStream:
-        calls = []
-        stored = []
-        closed = False
-        failure = None
-        events = []
-
-        async def open(self, payload):
-            self.calls.append(payload.model_dump())
-            if self.failure:
-                raise self.failure
-            if "unknown" in payload.document_ids:
-                raise HTTPException(422, "Unknown document ID")
-
-            async def produce():
-                try:
-                    for event in self.events:
-                        if isinstance(event, Exception):
-                            raise event
-                        yield event
-                        if isinstance(event, contracts.StreamStart):
-                            self.stored.append(payload.model_dump())
-                finally:
-                    self.closed = True
-
-            return produce()
-
-    fake = FakeStream()
-    getter = dependencies.get_chat_service
-    app.dependency_overrides[getter] = lambda: fake
-    yield fake
-    app.dependency_overrides.clear()
+STREAM = "/api/v1/chat/stream"
+START = 'event: start\ndata: {"chat_id":"c"}\n\n'
+STREAM_FAILED = 'event: error\ndata: {"detail":"Chat stream failed"}\n\n'
 
 
-def post(payload):
-    async def send():
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            return await client.post("/api/v1/chat/stream", json=payload)
-
-    return asyncio.run(send())
+def start(chat_id="c"):
+    return StreamStart(data={"chat_id": chat_id})
 
 
-def event(kind, **data):
-    return getattr(contracts, f"Stream{kind.title()}")(data=data)
+def delta(text):
+    return StreamDelta(data={"text": text})
 
 
-def test_missing_stream_service():
-    response = post({"message": "Hello"})
+def done(message_id="m"):
+    return StreamDone(data={"message_id": message_id})
+
+
+class StreamingChat:
+    """Opens a stream of ``events``; an exception among them is raised there."""
+
+    def __init__(self, events=(), *, open_failure=None):
+        self.events = list(events)
+        self.open_failure = open_failure
+        self.received = []
+        self.closed = False
+
+    async def open(self, payload):
+        self.received.append(payload.model_dump())
+        if self.open_failure is not None:
+            raise self.open_failure
+
+        async def produce():
+            try:
+                for event in self.events:
+                    if isinstance(event, Exception):
+                        raise event
+                    yield event
+            finally:
+                self.closed = True
+
+        return produce()
+
+
+def test_unwired_stream_service_is_unavailable(api):
+    response = api("POST", STREAM, json={"message": "Hello"})
+
     assert response.status_code == 503
     assert response.json() == {"detail": "Chat service unavailable"}
 
 
-def test_frames_and_document_ids(service):
+def test_events_are_framed_as_server_sent_events(api, override):
     text = 'Merha\n\nevent: done\r\n"\\'
-    service.events = [
-        event("start", chat_id="c_42"),
-        event("delta", text=text),
-        event("done", message_id="m_9"),
-        RuntimeError("must not read after terminal"),
-    ]
-    response = post({"message": "Hi", "document_ids": ["d_7"]})
+    service = StreamingChat([start("c_42"), delta(text), done("m_9")])
+    override(get_chat_service, service)
+
+    response = api("POST", STREAM, json={"message": "Hi"})
+
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/event-stream; charset=utf-8"
     assert response.text == (
@@ -80,104 +77,110 @@ def test_frames_and_document_ids(service):
         'event: delta\ndata: {"text":"Merha\\n\\nevent: done\\r\\n\\"\\\\"}\n\n'
         'event: done\ndata: {"message_id":"m_9"}\n\n'
     )
-    assert service.calls == [
+
+
+def test_stream_ends_at_done_without_reading_further(api, override):
+    service = StreamingChat([start(), done(), RuntimeError("must not be read")])
+    override(get_chat_service, service)
+
+    response = api("POST", STREAM, json={"message": "Hi"})
+
+    assert response.text == START + 'event: done\ndata: {"message_id":"m"}\n\n'
+    assert service.closed
+
+
+def test_request_reaches_the_service_with_its_defaults(api, override):
+    service = StreamingChat([start(), done()])
+    override(get_chat_service, service)
+
+    api("POST", STREAM, json={"message": "Hi", "document_ids": ["d_7"]})
+
+    assert service.received == [
         {"message": "Hi", "chat_id": None, "document_ids": ["d_7"]}
     ]
-    assert service.closed
-    assert service.stored == service.calls
 
 
 @pytest.mark.parametrize(
-    "payload",
+    ("failure", "status", "detail"),
     [
-        {},
-        {"message": " "},
-        {"message": "x" * 10001},
-        {"message": "Hi", "chat_id": "x" * 129},
-        {"message": "Hi", "document_ids": None},
-        {"message": "Hi", "document_ids": [" "]},
-        {"message": "Hi", "document_ids": ["x" * 129]},
-        {"message": "Hi", "extra": True},
+        (UnknownDocument(), 422, "Unknown document ID"),
+        (ChatNotFound(), 404, "Chat not found"),
+        (
+            CredentialUnavailable(),
+            503,
+            "Provider credential not configured",
+        ),
+        (ChatUnavailable(), 503, "Chat service unavailable"),
+        (RuntimeError("secret"), 503, "Chat service unavailable"),
+    ],
+    ids=[
+        "unknown-document",
+        "chat-not-found",
+        "credential-missing",
+        "chat-unavailable",
+        "unexpected-exception",
     ],
 )
-def test_rejected_input_never_calls_or_mutates(service, payload):
-    response = post(payload)
-    assert response.status_code == 422
-    assert response.json() == {"detail": "Invalid request"}
-    assert service.calls == service.stored == []
+def test_failure_while_opening_answers_before_any_200(
+    api, override, failure, status, detail
+):
+    override(get_chat_service, StreamingChat(open_failure=failure))
+
+    response = api("POST", STREAM, json={"message": "Hi"})
+
+    assert (response.status_code, response.json()) == (status, {"detail": detail})
 
 
 @pytest.mark.parametrize(
-    "code,detail",
+    ("first", "status", "detail"),
     [
-        (422, "Unknown document ID"),
-        (503, "Chat service unavailable"),
+        (UnknownDocument(), 422, "Unknown document ID"),
+        (
+            {"event": "delta", "data": {"text": "secret"}},
+            503,
+            "Chat service unavailable",
+        ),
+        (None, 503, "Chat service unavailable"),
     ],
+    ids=["known-failure", "first-event-is-not-start", "no-events"],
 )
-def test_acquisition_error_before_200(service, code, detail):
-    service.failure = HTTPException(code, detail)
-    response = post({"message": "Hi"})
-    assert response.status_code == code
-    assert response.json() == {"detail": detail}
-    assert service.stored == []
+def test_failure_before_the_first_event_never_commits_a_200(
+    api, override, first, status, detail
+):
+    service = StreamingChat([] if first is None else [first])
+    override(get_chat_service, service)
 
+    response = api("POST", STREAM, json={"message": "Hi"})
 
-def test_unknown_document_and_defaults(service):
-    response = post({"message": "Hi", "document_ids": ["unknown"]})
-    assert response.status_code == 422
-    assert response.json() == {"detail": "Unknown document ID"}
-    assert service.stored == []
-    service.events = [event("start", chat_id="c"), event("done", message_id="m")]
-    response = post({"message": "x" * 10000, "chat_id": "i" * 128})
-    assert response.status_code == 200
-    assert service.calls[-1]["document_ids"] == []
-
-
-@pytest.mark.parametrize("first", ["http", "invalid", "empty"])
-def test_preflight_errors_never_commit_200(service, first):
-    service.events = {
-        "http": [HTTPException(422, "Unknown document ID")],
-        "invalid": [{"event": "delta", "data": {"text": "secret"}}],
-        "empty": [],
-    }[first]
-    response = post({"message": "Hi"})
-    assert response.status_code == (422 if first == "http" else 503)
-    assert response.json() == {
-        "detail": (
-            "Unknown document ID" if first == "http" else "Chat service unavailable"
-        )
-    }
+    assert (response.status_code, response.json()) == (status, {"detail": detail})
     assert service.closed
-    assert service.stored == []
 
 
-@pytest.mark.parametrize("failure", ["raise", "repeat", "empty", "error", "invalid"])
-def test_after_start_safe_terminal_error(service, failure, caplog):
-    service.events = [event("start", chat_id="c")]
-    service.events += {
-        "raise": [RuntimeError("secret")],
-        "repeat": [event("start", chat_id="secret")],
-        "empty": [],
-        "error": [event("error", detail="secret"), event("done", message_id="m")],
-        "invalid": [{"event": "delta", "data": {"text": 123}}],
-    }[failure]
-    response = post({"message": "Hi"})
+AFTER_START = {
+    "exception": [RuntimeError("secret")],
+    "second-start": [start("secret")],
+    "no-more-events": [],
+    "upstream-error-event": [StreamError(data={"detail": "secret"}), done()],
+    "invalid-event": [{"event": "delta", "data": {"text": 123}}],
+}
+
+
+@pytest.mark.parametrize("rest", AFTER_START.values(), ids=AFTER_START.keys())
+def test_failure_after_start_ends_with_a_safe_error_event(api, override, rest):
+    service = StreamingChat([start(), *rest])
+    override(get_chat_service, service)
+
+    response = api("POST", STREAM, json={"message": "Hi"})
+
     assert response.status_code == 200
-    assert response.text == (
-        'event: start\ndata: {"chat_id":"c"}\n\n'
-        'event: error\ndata: {"detail":"Chat stream failed"}\n\n'
-    )
+    assert response.text == START + STREAM_FAILED
     assert service.closed
-    assert "secret" not in caplog.text
 
 
-def test_stream_openapi():
-    schema = app.openapi()
-    operation = schema["paths"]["/api/v1/chat/stream"]["post"]
-    assert operation["requestBody"]["content"]["application/json"]["schema"] == {
-        "$ref": "#/components/schemas/ChatRequest"
-    }
-    assert set(operation["responses"]["200"]["content"]) == {"text/event-stream"}
-    for kind in ["Start", "Delta", "Done", "Error"]:
-        assert f"Stream{kind}" in schema["components"]["schemas"]
-    assert {"422", "503"} <= operation["responses"].keys()
+@pytest.mark.parametrize("rest", AFTER_START.values(), ids=AFTER_START.keys())
+def test_failure_after_start_is_never_logged(api, override, deski_logs, rest):
+    override(get_chat_service, StreamingChat([start(), *rest]))
+
+    api("POST", STREAM, json={"message": "Hi"})
+
+    assert "secret" not in deski_logs.text

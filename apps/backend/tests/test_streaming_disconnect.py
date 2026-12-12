@@ -1,181 +1,227 @@
+"""A client that goes away must release the provider and persist nothing."""
+
 import asyncio
-import json
 
 import httpx
 import pytest
-from test_local_chat import PROVIDER_KEY, TOKEN
 
 from app.api.v1 import contracts, dependencies
 from app.main import app, create_app
 
+STREAM_PATH = "/api/v1/chat/stream"
+START_FRAME = b'event: start\ndata: {"chat_id":"c"}\n\n'
+# These bound how long a hung test may take; a healthy run never waits for them.
+HANG_GUARD_SECONDS = 2
 
-@pytest.mark.parametrize("disconnect", [True, False])
-def test_live_disconnect_and_cancellation_close_upstream(disconnect):
-    async def run():
-        started = asyncio.Event()
-        waiting = asyncio.Event()
-        closed = asyncio.Event()
-        sent = []
 
-        class Service:
-            async def open(self, payload):
-                async def produce():
-                    try:
-                        yield contracts.StreamStart(data={"chat_id": "c"})
-                        waiting.set()
-                        await asyncio.Event().wait()
-                    finally:
-                        await asyncio.sleep(0)
-                        closed.set()
+class AsgiClient:
+    """The client side of one ASGI request: sends its body, then waits to be told."""
 
-                return produce()
-
-        getter = dependencies.get_chat_service
-        app.dependency_overrides[getter] = lambda: Service()
-        body = json.dumps({"message": "Hi"}).encode()
-        delivered = False
-
-        async def receive():
-            nonlocal delivered
-            if not delivered:
-                delivered = True
-                return {"type": "http.request", "body": body}
-            await started.wait()
-            await waiting.wait()
-            if disconnect:
-                return {"type": "http.disconnect"}
-            await asyncio.Event().wait()
-
-        async def send(message):
-            sent.append(message)
-            if message["type"] == "http.response.body" and message.get("body"):
-                started.set()
-
-        scope = {
+    def __init__(self, *, body=b'{"message":"hello"}', headers=(), spec_version="2.4"):
+        self.body = body
+        self.disconnect = asyncio.Event()
+        self.sent = []
+        self._delivered = False
+        self.scope = {
             "type": "http",
-            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "asgi": {"version": "3.0", "spec_version": spec_version},
             "http_version": "1.1",
             "method": "POST",
             "scheme": "http",
-            "path": "/api/v1/chat/stream",
-            "raw_path": b"/api/v1/chat/stream",
+            "path": STREAM_PATH,
+            "raw_path": STREAM_PATH.encode(),
             "query_string": b"",
-            "headers": [(b"content-type", b"application/json")],
+            "headers": [(b"content-type", b"application/json"), *headers],
             "server": ("test", 80),
             "client": ("test", 123),
             "root_path": "",
         }
-        task = asyncio.create_task(app(scope, receive, send))
-        try:
-            if not disconnect:
-                await asyncio.wait_for(waiting.wait(), 1)
-                task.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, 1)
-            else:
-                await asyncio.wait_for(task, 1)
-            assert closed.is_set()
-            assert sent[0]["status"] == 200
-            assert b"".join(m.get("body", b"") for m in sent) == (
-                b'event: start\ndata: {"chat_id":"c"}\n\n'
-            )
-        finally:
-            if not task.done():
-                task.cancel()
-            app.dependency_overrides.clear()
 
-    asyncio.run(run())
+    async def receive(self):
+        if not self._delivered:
+            self._delivered = True
+            return {"type": "http.request", "body": self.body}
+        await self.disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(self, message):
+        self.sent.append(message)
+
+    def call(self, application):
+        return asyncio.create_task(application(self.scope, self.receive, self.send))
+
+    @property
+    def status(self):
+        return self.sent[0]["status"] if self.sent else None
+
+    @property
+    def response_body(self):
+        return b"".join(message.get("body", b"") for message in self.sent)
 
 
-@pytest.mark.parametrize("during_headers", [True, False])
-def test_local_chat_disconnect_closes_provider_without_persisting(
-    tmp_path, during_headers
-):
-    async def run():
-        waiting = asyncio.Event()
-        closed = asyncio.Event()
-        sent = []
+class StalledChat:
+    """A chat service whose stream starts, then waits forever for its provider."""
 
-        class ProviderStream(httpx.AsyncByteStream):
+    def __init__(self):
+        self.waiting = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    async def open(self, payload):
+        async def produce():
+            try:
+                yield contracts.StreamStart(data={"chat_id": "c"})
+                self.waiting.set()
+                await asyncio.Future()
+            finally:
+                # Cleanup that awaits must still finish once the request is gone.
+                await asyncio.sleep(0)
+                self.closed.set()
+
+        return produce()
+
+
+@pytest.fixture
+def stalled_chat(override):
+    chat = StalledChat()
+    override(dependencies.get_chat_service, chat)
+    return chat
+
+
+def test_a_client_disconnect_closes_the_upstream_stream(stalled_chat):
+    async def scenario():
+        client = AsgiClient(spec_version="2.3")
+        request = client.call(app)
+        await asyncio.wait_for(stalled_chat.waiting.wait(), HANG_GUARD_SECONDS)
+
+        client.disconnect.set()
+        await asyncio.wait_for(request, HANG_GUARD_SECONDS)
+
+        return client
+
+    client = asyncio.run(scenario())
+
+    assert stalled_chat.closed.is_set()
+    assert client.status == 200
+    assert client.response_body == START_FRAME
+
+
+def test_cancelling_the_request_closes_the_upstream_stream(stalled_chat):
+    async def scenario():
+        client = AsgiClient(spec_version="2.3")
+        request = client.call(app)
+        await asyncio.wait_for(stalled_chat.waiting.wait(), HANG_GUARD_SECONDS)
+
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(request, HANG_GUARD_SECONDS)
+
+        return client
+
+    client = asyncio.run(scenario())
+
+    assert stalled_chat.closed.is_set()
+    assert client.response_body == START_FRAME
+
+
+class StalledProvider:
+    """A provider endpoint that stalls, optionally after sending one delta."""
+
+    def __init__(self, *, send_delta):
+        self.send_delta = send_delta
+        self.waiting = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    def transport(self):
+        return httpx.MockTransport(self._respond)
+
+    async def _respond(self, request):
+        if not self.send_delta:
+            try:
+                self.waiting.set()
+                await asyncio.Future()
+            finally:
+                self.closed.set()
+        return httpx.Response(
+            200,
+            stream=self._body(),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    def _body(self):
+        provider = self
+
+        class Body(httpx.AsyncByteStream):
             async def __aiter__(self):
                 yield b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
-                waiting.set()
-                await asyncio.Event().wait()
+                provider.waiting.set()
+                await asyncio.Future()
 
             async def aclose(self):
-                closed.set()
+                provider.closed.set()
 
-        async def provider(request):
-            if during_headers:
-                try:
-                    waiting.set()
-                    await asyncio.Event().wait()
-                finally:
-                    closed.set()
-            return httpx.Response(
-                200,
-                stream=ProviderStream(),
-                headers={"content-type": "text/event-stream"},
+        return Body()
+
+
+async def disconnect_while_provider_stalls(
+    provider, database_path, profile_token, provider_key
+):
+    """Run one stream through the real app and drop the client mid-flight."""
+    application = create_app(
+        database_path=database_path,
+        profile_token=profile_token,
+        provider_transport=provider.transport(),
+    )
+    bearer = {"Authorization": f"Bearer {profile_token}"}
+    async with application.router.lifespan_context(application):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=application),
+            base_url="http://test",
+            headers=bearer,
+        ) as api:
+            (
+                await api.put("/api/v1/tokens/openai", json={"api_key": provider_key})
+            ).raise_for_status()
+            client = AsgiClient(
+                headers=[(b"authorization", bearer["Authorization"].encode())]
             )
+            request = client.call(application)
+            await asyncio.wait_for(provider.waiting.wait(), HANG_GUARD_SECONDS)
 
-        application = create_app(
-            database_path=tmp_path / "profile" / "deski.sqlite3",
-            profile_token=TOKEN,
-            provider_transport=httpx.MockTransport(provider),
+            client.disconnect.set()
+            await asyncio.wait_for(request, HANG_GUARD_SECONDS)
+
+            return client, await api.get("/api/v1/chats")
+
+
+def test_a_disconnect_while_the_provider_stalls_mid_stream_closes_it_and_saves_nothing(
+    database_path, profile_token, provider_key
+):
+    provider = StalledProvider(send_delta=True)
+
+    client, chats = asyncio.run(
+        disconnect_while_provider_stalls(
+            provider, database_path, profile_token, provider_key
         )
-        async with application.router.lifespan_context(application):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=application),
-                base_url="http://test",
-                headers={"Authorization": f"Bearer {TOKEN}"},
-            ) as client:
-                (
-                    await client.put(
-                        "/api/v1/tokens/openai", json={"api_key": PROVIDER_KEY}
-                    )
-                ).raise_for_status()
-                delivered = False
+    )
 
-                async def receive():
-                    nonlocal delivered
-                    if not delivered:
-                        delivered = True
-                        return {"type": "http.request", "body": b'{"message":"hello"}'}
-                    await waiting.wait()
-                    return {"type": "http.disconnect"}
+    assert provider.closed.is_set()
+    assert client.status == 200
+    assert client.response_body.startswith(b'event: start\ndata: {"chat_id":')
+    assert client.response_body.endswith(b'event: delta\ndata: {"text":"partial"}\n\n')
+    assert (chats.status_code, chats.json()) == (200, [])
 
-                async def send(message):
-                    sent.append(message)
 
-                scope = {
-                    "type": "http",
-                    "asgi": {"version": "3.0", "spec_version": "2.4"},
-                    "http_version": "1.1",
-                    "method": "POST",
-                    "scheme": "http",
-                    "path": "/api/v1/chat/stream",
-                    "raw_path": b"/api/v1/chat/stream",
-                    "query_string": b"",
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"authorization", f"Bearer {TOKEN}".encode()),
-                    ],
-                    "server": ("test", 80),
-                    "client": ("test", 123),
-                    "root_path": "",
-                }
-                await asyncio.wait_for(application(scope, receive, send), 2)
-                assert closed.is_set()
-                if during_headers:
-                    assert sent == []
-                else:
-                    assert sent[0]["status"] == 200
-                    bodies = b"".join(message.get("body", b"") for message in sent)
-                    assert bodies.startswith(b'event: start\ndata: {"chat_id":')
-                    assert bodies.endswith(
-                        b'event: delta\ndata: {"text":"partial"}\n\n'
-                    )
-                response = await client.get("/api/v1/chats")
-                assert (response.status_code, response.json()) == (200, [])
+def test_a_disconnect_before_the_provider_answers_closes_it_and_sends_nothing(
+    database_path, profile_token, provider_key
+):
+    provider = StalledProvider(send_delta=False)
 
-    asyncio.run(run())
+    client, chats = asyncio.run(
+        disconnect_while_provider_stalls(
+            provider, database_path, profile_token, provider_key
+        )
+    )
+
+    assert provider.closed.is_set()
+    assert client.sent == []
+    assert (chats.status_code, chats.json()) == (200, [])

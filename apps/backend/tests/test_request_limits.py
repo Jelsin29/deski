@@ -87,3 +87,30 @@ def test_default_cap_admits_a_full_document_and_rejects_beyond_it(database_path)
         {"detail": "Request too large"},
     )
     assert stored_documents(database_path) == 1
+
+
+def chunked_body(size):
+    """A generator body: sent chunked, so it declares no Content-Length."""
+    for _ in range(size // 100):
+        yield b"x" * 100
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [JSON_HEADERS, {**JSON_HEADERS, "Content-Length": "10"}],
+    ids=["no-content-length", "understated-content-length"],
+)
+def test_declared_length_is_not_trusted_when_the_body_exceeds_the_cap(
+    database_path, headers
+):
+    with make_client(database_path, SMALL_CAP) as client:
+        response = client.post(
+            "/api/v1/documents",
+            content=chunked_body(2 * SMALL_CAP),
+            headers=headers,
+        )
+    assert (response.status_code, response.json()) == (
+        413,
+        {"detail": "Request too large"},
+    )
+    assert stored_documents(database_path) == 0
