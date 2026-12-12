@@ -70,6 +70,18 @@ test('error messages follow the locale', async () => {
   );
 });
 
+test.each([
+  ['en', ['en-GB'], {}],
+  ['es', ['tr'], { 'deski.language': 'es' }],
+  ['tr', ['en'], { 'deski.language': 'tr' }],
+])('asks the backend to reply in the active UI language (%s)', async (locale, languages, storage) => {
+  const { window, calls } = mountApp({}, { languages, storage });
+
+  await send(window, 'Hello');
+
+  assert.deepEqual(calls.locales, [locale]);
+});
+
 test('the language picker lists each language by its own name and marks the current choice', async () => {
   const { window } = mountApp({}, { languages: ['es'] });
   window.document.querySelector('.nav-button').click();

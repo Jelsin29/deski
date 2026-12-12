@@ -49,8 +49,13 @@ function createBridge(calls, overrides) {
       calls.tokens.push(value);
       return { ok: true, data: { provider: value.provider, configured: true } };
     },
-    streamMessage: async (request, onDelta) => {
+    moveWindow: async (position) => {
+      calls.moves.push(position);
+      return { ok: true, data: undefined };
+    },
+    streamMessage: async (request, onDelta, locale) => {
       calls.messages.push(request);
+      calls.locales.push(locale);
       onDelta('Yanıt');
       return { ok: true, data: { chat_id: 'remote-1', message_id: 'reply-1', message: 'Yanıt' } };
     },
@@ -72,7 +77,7 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true, n
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
 
   const alerts = [];
-  const calls = { messages: [], settings: [], tokens: [], deleted: [], alerts };
+  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts };
   createApp(window.document.getElementById('app'), createBridge(calls, overrides), window.localStorage, {
     confirm,
     alert: (message) => alerts.push(message),

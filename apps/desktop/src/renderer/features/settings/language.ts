@@ -1,9 +1,10 @@
+import { LOCALES, type Locale } from '../../../shared/locale.ts';
+
 // Language is a per-device UI preference, stored locally like the theme.
-export type Locale = 'tr' | 'en' | 'es';
+export { LOCALES, type Locale };
 export type LanguagePreference = 'system' | Locale;
 
 const STORAGE_KEY = 'deski.language';
-export const LOCALES: readonly Locale[] = ['tr', 'en', 'es'];
 export const LANGUAGE_PREFERENCES: readonly LanguagePreference[] = ['system', ...LOCALES];
 /** Each language is labelled in its own name so it can be found from any locale. */
 export const LANGUAGE_NAMES: Record<Locale, string> = { tr: 'Türkçe', en: 'English', es: 'Español' };

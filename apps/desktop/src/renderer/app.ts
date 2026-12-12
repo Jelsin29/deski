@@ -36,6 +36,7 @@ import {
   saveLanguagePreference,
   type LanguagePreference,
 } from './features/settings/language.ts';
+import { enableWindowDrag } from './features/window/window-drag.ts';
 import { setLocale, t } from './i18n/index.ts';
 import { createChatPage } from './pages/chat-page.ts';
 import { createSettingsPage } from './pages/settings-page.ts';
@@ -103,6 +104,8 @@ export function createApp(
   systemDark.addEventListener('change', applyTheme);
   document.documentElement.dataset.platform = api.platform;
   applyTheme();
+  // Only macOS hides the native title bar, so only there do the headers move the window.
+  if (api.platform === 'darwin') enableWindowDrag(document, api);
 
   // Views
   const sidebar = createSidebar(
@@ -328,7 +331,7 @@ export function createApp(
 
     let reply: ChatReply;
     try {
-      reply = await sendMessage(api, { chatId: chat.remoteId, text, attachments }, appendToTurn);
+      reply = await sendMessage(api, { chatId: chat.remoteId, text, attachments, locale }, appendToTurn);
     } finally {
       settleTurn();
     }

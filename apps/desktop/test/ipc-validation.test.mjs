@@ -5,6 +5,7 @@ import {
   parseChatId,
   parseChatRequest,
   parseChatStreamRequest,
+  parseWindowOffset,
   parseDocumentRequest,
   parseSettingsPatch,
   parseTokenUpdate,
@@ -28,12 +29,25 @@ test('rejects blank, oversized or malformed chat requests', () => {
 });
 
 test('requires a stream id around a valid chat request', () => {
-  assert.deepEqual(parseChatStreamRequest({ streamId: 's1', chat: { message: 'Selam' } }), {
+  assert.deepEqual(parseChatStreamRequest({ streamId: 's1', chat: { message: 'Selam' }, locale: 'es' }), {
     streamId: 's1',
     chat: { message: 'Selam', chat_id: null, document_ids: [] },
+    locale: 'es',
   });
-  assert.equal(parseChatStreamRequest({ chat: { message: 'Selam' } }), null);
-  assert.equal(parseChatStreamRequest({ streamId: 's1', chat: { message: '' } }), null);
+  assert.equal(parseChatStreamRequest({ chat: { message: 'Selam' }, locale: 'es' }), null);
+  assert.equal(parseChatStreamRequest({ streamId: 's1', chat: { message: '' }, locale: 'es' }), null);
+});
+
+test.each([undefined, null, 'de', 'EN', 7])('rejects a chat stream request whose locale is %s', (locale) => {
+  assert.equal(parseChatStreamRequest({ streamId: 's1', chat: { message: 'Selam' }, locale }), null);
+});
+
+test.each([[{ dx: 10, dy: -20 }, { dx: 10, dy: -20 }], [{ dx: 0, dy: 0, extra: 1 }, { dx: 0, dy: 0 }]])('accepts the window offset %j', (input, expected) => {
+  assert.deepEqual(parseWindowOffset(input), expected);
+});
+
+test.each([undefined, null, 'x', [], {}, { dx: 1 }, { dx: 1.5, dy: 0 }, { dx: NaN, dy: 0 }, { dx: '1', dy: 0 }, { dx: 0, dy: 10_001 }, { dx: -10_001, dy: 0 }])('rejects the window offset %j', (input) => {
+  assert.equal(parseWindowOffset(input), null);
 });
 
 test('drops unknown fields so they never reach the backend', () => {
@@ -85,7 +99,7 @@ test('rejects path-traversal or slash-containing ids across all IPC payloads', (
     assert.equal(parseChatId(bad), null, bad);
     assert.equal(parseChatRequest({ message: 'Selam', chat_id: bad }), null, bad);
     assert.equal(parseChatRequest({ message: 'Selam', document_ids: [bad] }), null, bad);
-    assert.equal(parseChatStreamRequest({ streamId: bad, chat: { message: 'Selam' } }), null, bad);
+    assert.equal(parseChatStreamRequest({ streamId: bad, chat: { message: 'Selam' }, locale: 'en' }), null, bad);
   }
 });
 

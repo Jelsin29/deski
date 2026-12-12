@@ -1,6 +1,7 @@
 // Contract between the Electron main process, the preload bridge and the
 // renderer. Types only: every process imports it, none of them bundles it.
 import type { components } from '@deski/api-types';
+import type { Locale } from './locale.ts';
 
 type Schemas = components['schemas'];
 
@@ -19,10 +20,20 @@ export interface HealthStatus {
   status: string;
 }
 
-/** Asks the main process to stream a reply; chunks carry the same stream id. */
+/**
+ * Asks the main process to stream a reply; chunks carry the same stream id.
+ * `locale` is the UI language, so the demo backend can answer in it.
+ */
 export interface ChatStreamRequest {
   streamId: string;
   chat: ChatRequest;
+  locale: Locale;
+}
+
+/** How far to shift the window from where it is now, in screen pixels. */
+export interface WindowOffset {
+  dx: number;
+  dy: number;
 }
 
 export interface ChatStreamChunk {
@@ -81,6 +92,7 @@ export interface IpcContract {
   'chats:list': { request: undefined; response: ApiResult<ChatSummary[]> };
   'chats:messages': { request: string; response: ApiResult<HistoryMessage[]> };
   'chats:delete': { request: string; response: ApiResult<void> };
+  'window:move': { request: WindowOffset; response: ApiResult<void> };
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -94,7 +106,7 @@ export interface DeskiApi {
   readonly backendMode: BackendMode;
   checkHealth(): Promise<ApiResult<HealthStatus>>;
   /** Calls `onDelta` for every piece of the reply, then resolves with the full reply. */
-  streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ChatReply>;
+  streamMessage(request: ChatRequest, onDelta: (delta: string) => void, locale: Locale): Promise<ChatReply>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
   deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;
@@ -104,4 +116,6 @@ export interface DeskiApi {
   listChats(): Promise<ApiResult<ChatSummary[]>>;
   getChatMessages(chatId: string): Promise<ApiResult<HistoryMessage[]>>;
   deleteChat(chatId: string): Promise<ApiResult<void>>;
+  /** Shifts the window; used by the macOS headers, whose native drag regions do not work. */
+  moveWindow(offset: WindowOffset): Promise<ApiResult<void>>;
 }

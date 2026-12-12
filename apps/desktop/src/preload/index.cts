@@ -34,14 +34,14 @@ export function createDeskiApi(
     platform,
     backendMode: argv.includes('--deski-backend-mode=fake') ? 'fake' : 'live',
     checkHealth: () => invoke('backend:health'),
-    async streamMessage(chat, onDelta) {
+    async streamMessage(chat, onDelta, locale) {
       const streamId = newStreamId();
       const onChunk = (_event: IpcRendererEvent, chunk: ChatStreamChunk): void => {
         if (chunk.streamId === streamId) onDelta(chunk.delta);
       };
       ipc.on(CHAT_CHUNK, onChunk);
       try {
-        return await invoke('chat:stream', { streamId, chat });
+        return await invoke('chat:stream', { streamId, chat, locale });
       } finally {
         ipc.removeListener(CHAT_CHUNK, onChunk);
       }
@@ -55,6 +55,7 @@ export function createDeskiApi(
     listChats: () => invoke('chats:list'),
     getChatMessages: (chatId) => invoke('chats:messages', chatId),
     deleteChat: (chatId) => invoke('chats:delete', chatId),
+    moveWindow: (offset) => invoke('window:move', offset),
   };
 }
 

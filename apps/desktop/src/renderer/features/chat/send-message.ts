@@ -1,4 +1,5 @@
 import type { ApiResult, ChatReply, DeskiApi } from '../../../shared/deski-api.js';
+import type { Locale } from '../../../shared/locale.ts';
 import type { PendingAttachment } from '../documents/attachments.ts';
 import { FAILED_REPLY } from './chat-session.ts';
 
@@ -6,6 +7,8 @@ export interface OutgoingMessage {
   chatId: string | null;
   text: string;
   attachments: readonly PendingAttachment[];
+  /** The UI language, so the demo backend answers in it. */
+  locale: Locale;
 }
 
 type ChatApi = Pick<DeskiApi, 'streamMessage' | 'uploadDocument' | 'deleteDocument'>;
@@ -42,6 +45,7 @@ export async function sendMessage(
     const reply = await api.streamMessage(
       { message: outgoing.text, chat_id: outgoing.chatId, document_ids: documentIds },
       onDelta,
+      outgoing.locale,
     );
     return reply.ok ? reply : await discardUploads(reply);
   } catch {
