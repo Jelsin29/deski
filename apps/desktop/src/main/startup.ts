@@ -28,6 +28,24 @@ const ICON_PATH = resolve('../../assets/icon.png');
 // The exact URL the renderer document is served from; IPC is bound to it.
 const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
 
+function loopbackBackendUrl(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  // Never include the raw setting in startup diagnostics.
+  const invalid = 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.';
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(invalid);
+  }
+  if (!['http:', 'https:'].includes(url.protocol) ||
+      !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) ||
+      [url.username, url.password, url.search, url.hash].some(Boolean)) {
+    throw new Error(invalid);
+  }
+  return url.href.replace(/\/+$/, '');
+}
+
 export function startDeski(electron: ElectronMain, host: HostEnvironment): void {
   const { app, BrowserWindow, nativeTheme, session, ipcMain } = electron;
   // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
@@ -75,7 +93,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     registerIpcHandlers(
       backendMode === 'fake'
         ? createFakeBackendClient()
-        : createBackendClient(host.env.DESKI_BACKEND_URL, host.fetch, host.env.DESKI_PROFILE_TOKEN),
+        : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, host.env.DESKI_PROFILE_TOKEN),
       ipcMain,
       RENDERER_URL,
     );

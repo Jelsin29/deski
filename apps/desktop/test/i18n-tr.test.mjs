@@ -8,3 +8,7 @@ test('formats attachment problems with the file name', () => {
   assert.equal(tr.attachments.empty('e.txt'), 'e.txt boş.');
   assert.equal(tr.attachments.unreadable('u.txt'), 'u.txt okunamadı.');
 });
+
+test('explains a reply stream that went silent', () => {
+  assert.equal(tr.errors.streamTimeout, 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.');
+});

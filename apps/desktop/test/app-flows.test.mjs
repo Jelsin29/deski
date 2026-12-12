@@ -24,6 +24,17 @@ test('a failed reply is shown as an error message, kept in history and not tied 
   assert.equal(saved[0].messages[1].failed, true);
 });
 
+test('a reply stream that went silent is reported as a timeout, not a generic failure', async () => {
+  const { window } = mountApp({ streamMessage: async () => failure('failed', null, 'stream-idle-timeout') });
+
+  await send(window, 'Merhaba');
+
+  const error = window.document.querySelector('.message__body--error');
+  assert.equal(error.textContent, 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.');
+  const saved = JSON.parse(window.localStorage.getItem('deski.chats.v1'));
+  assert.equal(saved[0].messages[1].failed, true);
+});
+
 test('a successful reply links the local chat to its remote id and answers follow-ups in that chat', async () => {
   const { window, calls } = mountApp();
 
@@ -163,10 +174,17 @@ test('deleting a synced chat deletes it on the backend too', async () => {
   assert.deepEqual(titles(window), []);
 });
 
-test('a chat the backend cannot delete right now is removed locally when it is offline or unavailable', async () => {
+test('a remote-backed chat stays when the backend cannot confirm the delete', async () => {
   for (const kind of ['offline', 'unavailable']) {
-    const { window } = mountApp(
-      { backendMode: 'live', deleteChat: async () => failure(kind) },
+    const deleted = [];
+    const { window, calls } = mountApp(
+      {
+        backendMode: 'live',
+        deleteChat: async (chatId) => {
+          deleted.push(chatId);
+          return failure(kind);
+        },
+      },
       { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
     );
     await flush();
@@ -174,8 +192,37 @@ test('a chat the backend cannot delete right now is removed locally when it is o
     window.document.querySelector('.chat-item__delete').click();
     await flush();
 
-    assert.deepEqual(titles(window), [], kind);
+    // Removing only the local copy would let the next sync reimport the chat.
+    assert.deepEqual(deleted, ['remote-a'], kind);
+    assert.deepEqual(calls.alerts, [kind === 'offline'
+      ? "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun."
+      : 'Bu servis henüz hazır değil.'], kind);
+    assert.deepEqual(titles(window), ['Sohbet a'], kind);
+    assert.equal(JSON.parse(window.localStorage.getItem('deski.chats.v1'))[0].remoteId, 'remote-a', kind);
   }
+});
+
+test('a remote-backed chat the backend reports as already deleted (404) is removed locally', async () => {
+  const deleted = [];
+  const { window, calls } = mountApp(
+    {
+      backendMode: 'live',
+      deleteChat: async (chatId) => {
+        deleted.push(chatId);
+        return failure('failed', 404);
+      },
+    },
+    { storage: storedChats(chat('a', { remoteId: 'remote-a' })) },
+  );
+  await flush();
+
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+
+  assert.deepEqual(deleted, ['remote-a']);
+  assert.deepEqual(calls.alerts, []);
+  assert.deepEqual(titles(window), []);
+  assert.deepEqual(JSON.parse(window.localStorage.getItem('deski.chats.v1')), []);
 });
 
 test('a backend rejection of the delete keeps the chat and tells the user', async () => {
@@ -241,6 +288,91 @@ test('demo mode never asks the backend for chats', async () => {
   await flush();
 
   assert.deepEqual(titles(window), ['Sohbet a']);
+});
+
+test('live mode retries the backend chat list when the window regains focus', async () => {
+  let attempts = 0;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: async () => {
+      attempts += 1;
+      return attempts === 1
+        ? failure('offline')
+        : { ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] };
+    },
+  }, { storage: storedChats(chat('a')) });
+  await flush();
+  assert.deepEqual(titles(window), ['Sohbet a']);
+
+  window.dispatchEvent(new window.Event('focus'));
+  await flush();
+
+  assert.deepEqual(titles(window), ['Sunucudan', 'Sohbet a']);
+});
+
+test('a successful sync stops the focus retries', async () => {
+  let attempts = 0;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: async () => {
+      attempts += 1;
+      assert.equal(attempts, 1, 'must not sync again after a successful load');
+      return { ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] };
+    },
+  }, { storage: storedChats(chat('a')) });
+  await flush();
+  assert.deepEqual(titles(window), ['Sunucudan', 'Sohbet a']);
+
+  window.dispatchEvent(new window.Event('focus'));
+  await flush();
+
+  assert.equal(attempts, 1);
+});
+
+test('a focus-triggered reload does not merge while a reply is streaming', async () => {
+  let attempts = 0;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: async () => {
+      attempts += 1;
+      return attempts === 1
+        ? failure('offline')
+        : { ok: true, data: [{ chat_id: 'r9', title: 'Sunucudan', updated_at: hoursAgo(0.5) }] };
+    },
+    streamMessage: () => new Promise(() => {}),
+  }, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+  await flush();
+  window.document.querySelector('.chat-item__title').click();
+  await send(window, 'Selam');
+  assert.deepEqual(titles(window), ['Sohbet a']);
+
+  window.dispatchEvent(new window.Event('focus'));
+  await flush();
+
+  assert.equal(attempts, 2);
+  assert.deepEqual(titles(window), ['Sohbet a']);
+});
+
+test('a chat deleted this session is not reintroduced by a later focus sync', async () => {
+  let attempts = 0;
+  const { window } = mountApp({
+    backendMode: 'live',
+    listChats: async () => {
+      attempts += 1;
+      return attempts === 1
+        ? failure('offline')
+        : { ok: true, data: [{ chat_id: 'remote-a', title: 'Sohbet a', updated_at: hoursAgo(0.5) }] };
+    },
+  }, { storage: storedChats(chat('a', { remoteId: 'remote-a' })) });
+  await flush();
+  window.document.querySelector('.chat-item__delete').click();
+  await flush();
+  assert.deepEqual(titles(window), []);
+
+  window.dispatchEvent(new window.Event('focus'));
+  await flush();
+
+  assert.deepEqual(titles(window), []);
 });
 
 test('opening a synced chat loads its messages from the backend', async () => {

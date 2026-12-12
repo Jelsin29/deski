@@ -2,8 +2,8 @@
 
 An Electron chat client for the Deski backend, inspired by Ollama's desktop UI:
 a chat history sidebar, a composer that accepts files, streamed replies and a
-settings page for choosing the AI provider (Anthropic or OpenAI), model, API key
-and theme. The renderer is framework-free TypeScript.
+settings page for choosing the AI provider (OpenAI, Anthropic, or DeepSeek),
+model, API key and theme. The renderer is framework-free TypeScript.
 
 ## Requirements and commands
 
@@ -19,8 +19,10 @@ npm test
 npm run build
 ```
 
-Set `DESKI_BACKEND_URL` to use another loopback backend address. The pinned
-Electron package downloads its native binary on first launch. There is no hot
+Set `DESKI_BACKEND_URL` to use another HTTP(S) loopback backend address
+(`127.0.0.1`, `localhost`, or `[::1]`). Embedded credentials, query strings,
+and fragments are not accepted. The pinned Electron package downloads its
+native binary on first launch. There is no hot
 reload: close the app and run the command again after changes. `npm run build`
 emits code and assets into `apps/desktop/dist/`; it does not produce an installer.
 
@@ -31,11 +33,11 @@ Launch with `npm run dev:desktop` when the backend is running, or
 
 ### Fake API (`dev:fake`)
 
-The backend services still return 503 until teammates wire them. To build and
-demonstrate the UI meanwhile, `npm run dev:fake` starts the app with
+To demonstrate the UI without running a backend or configuring a provider key,
+`npm run dev:fake` starts the app with
 `--fake-api`, which swaps the HTTP client for `src/main/fake-backend.ts`. It
 implements the same `BackendClient` interface, streams a canned Markdown reply
-word by word, mentions uploaded documents and keeps settings in memory. The app
+word by word, mentions documents attached to the current turn and keeps settings in memory. The app
 shows a **Demo** badge in this mode so its answers are never mistaken for real
 ones. Without the flag the fake API is never used.
 
@@ -65,18 +67,28 @@ Data flows one way: the renderer calls `window.deski`, the preload forwards the
 call over IPC, the main process validates the payload and calls the backend.
 Every call resolves to an `ApiResult` (`ok` or a typed error) instead of throwing,
 because exceptions lose their details across IPC. Streamed replies arrive as
-`chat:chunk` events tagged with a stream id.
+`chat:chunk` events tagged with a stream id. The streaming client bounds the
+time to the first byte and, restarting on every received chunk, the silence
+between chunks at 120 s each, so a progressing reply may run as long as the
+backend keeps sending data while a silent connection is cut and reported as a
+timeout rather than as an unreachable backend.
 
 The UI keeps local history in `localStorage` and loads backend chat summaries
-when available. Selecting a remote chat loads its messages; deleting it calls
-the backend before removing it locally. If history is offline or returns 503,
-local chats remain usable. Files
+when available. Selecting a remote chat loads its messages. Deleting a
+remote-backed chat requires backend confirmation: only a success or a 404
+(already gone) removes it locally; while the backend is unreachable or not
+ready the chat stays and the user sees why. If history is offline or returns
+503, local chats remain usable and the backend list is retried when the window
+regains focus until the first successful sync. A reload never merges while a
+reply is streaming, and chats deleted in the same session are not
+reintroduced by a later sync. Files
 are read as text in the renderer and sent to `POST /documents` as content (at
 most 1,000,000 characters), because the backend contract never accepts
 filesystem paths. Their returned document IDs are included in the chat request.
 The real client reads `POST /chat/stream` SSE frames and forwards each delta to
 the renderer. Settings reads token configuration status without exposing keys.
-Backend services still return 503 until they are wired.
+Live requests can return 503 when local storage, profile authorization, or the
+selected chat provider is unavailable. The health check reports process liveness only.
 
 ## Design system
 

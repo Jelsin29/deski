@@ -34,6 +34,12 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   let pendingChatId: string | null = null;
   let streamingText = '';
   let view: View = 'chat';
+  // True once backend chat summaries were loaded successfully; the focus
+  // retries below stop after that.
+  let remoteSynced = false;
+  // Remote chats deleted in this session: a stale later sync must not
+  // reintroduce them.
+  const deletedRemoteIds = new Set<string>();
 
   // Theme
   const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -70,7 +76,15 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   ]);
   root.replaceChildren(shell);
   render();
-  if (api.backendMode === 'live') void loadRemoteChats();
+  if (api.backendMode === 'live') {
+    void loadRemoteChats();
+    // The backend may start after the app. Each refocus retries once, which
+    // is bounded and meaningful (the user returned to the app), and stops
+    // once the history loaded successfully.
+    window.addEventListener('focus', () => {
+      if (!remoteSynced) void loadRemoteChats();
+    });
+  }
 
   function findChat(chatId: string | null): Chat | null {
     return chats.find((chat) => chat.id === chatId) ?? null;
@@ -107,8 +121,12 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
 
   async function loadRemoteChats(): Promise<void> {
     const result = await api.listChats();
-    if (!result.ok) return;
-    chats = mergeRemoteChats(chats, result.data);
+    // A stale list merged while a reply is streaming could duplicate the
+    // in-flight chat: the backend assigns its remote id during the stream.
+    if (!result.ok || pendingChatId !== null) return;
+    remoteSynced = true;
+    const summaries = result.data.filter(({ chat_id }) => !deletedRemoteIds.has(chat_id));
+    chats = mergeRemoteChats(chats, summaries);
     chatStore.save(chats);
     render();
   }
@@ -141,10 +159,14 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     if (!chat || !window.confirm(tr.sidebar.confirmDelete(chat.title))) return;
     if (chat.remoteId && api.backendMode === 'live') {
       const result = await api.deleteChat(chat.remoteId);
-      if (!result.ok && result.error.kind !== 'offline' && result.error.kind !== 'unavailable') {
+      if (!result.ok && !(result.error.kind === 'failed' && result.error.status === 404)) {
+        // Removing only the local copy without backend confirmation would let
+        // the next sync reimport the chat, so keep it and say why. 404 means
+        // the chat is already gone.
         window.alert(errorMessage(result.error));
         return;
       }
+      deletedRemoteIds.add(chat.remoteId);
     }
     chats = chats.filter(({ id }) => id !== chatId);
     chatStore.save(chats);
