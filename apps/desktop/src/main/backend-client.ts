@@ -137,49 +137,69 @@ export function createBackendClient(
   };
 }
 
-// Consumes the SSE frames of one reply. A read error rejects: the connection broke.
+interface SseEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+// Applies the reply protocol: one start, any number of deltas, then done or error.
+// A read error rejects: the connection broke.
 async function readReply(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onDelta: (delta: string) => void,
   restartDeadline: () => void,
 ): Promise<ApiResult<ChatResponse>> {
-  const decoder = new TextDecoder();
-  let buffer = '';
   let chatId: string | null = null;
   let message = '';
+  for await (const frame of sseEvents(reader, restartDeadline)) {
+    if (frame === null) return streamFailure();
+    const { event, data } = frame;
+    if (event === 'error') return streamFailure(typeof data.detail === 'string' ? data.detail : null);
+
+    if (chatId === null) {
+      if (event !== 'start' || typeof data.chat_id !== 'string') return streamFailure();
+      chatId = data.chat_id;
+    } else if (event === 'delta' && typeof data.text === 'string') {
+      message += data.text;
+      onDelta(data.text);
+    } else if (event === 'done' && typeof data.message_id === 'string') {
+      return { ok: true, data: { chat_id: chatId, message_id: data.message_id, message } };
+    } else {
+      return streamFailure();
+    }
+  }
+  // The stream ended without done.
+  return streamFailure();
+}
+
+// Splits the byte stream into SSE events; yields null for a malformed one.
+// Every received chunk is progress, so it restarts the idle deadline.
+async function* sseEvents(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  onProgress: () => void,
+): AsyncGenerator<SseEvent | null> {
+  const decoder = new TextDecoder();
+  let buffer = '';
   while (true) {
     const { done, value } = await reader.read();
-    // Any received byte is progress: restart the idle clock.
-    if (!done) restartDeadline();
-    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-    let boundary = buffer.indexOf('\n\n');
-    while (boundary !== -1) {
-      const frame = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + 2);
-      const [eventLine, dataLine] = frame.split('\n');
-      if (!eventLine?.startsWith('event: ') || !dataLine?.startsWith('data: ')) return streamFailure();
-      let data: unknown;
-      try {
-        data = JSON.parse(dataLine.slice(6));
-      } catch {
-        return streamFailure();
-      }
-      if (typeof data !== 'object' || data === null) return streamFailure();
-      if (eventLine === 'event: start' && chatId === null && 'chat_id' in data && typeof data.chat_id === 'string') {
-        chatId = data.chat_id;
-      } else if (eventLine === 'event: delta' && chatId !== null && 'text' in data && typeof data.text === 'string') {
-        message += data.text;
-        onDelta(data.text);
-      } else if (eventLine === 'event: done' && chatId !== null && 'message_id' in data && typeof data.message_id === 'string') {
-        return { ok: true, data: { chat_id: chatId, message_id: data.message_id, message } };
-      } else if (eventLine === 'event: error' && 'detail' in data && typeof data.detail === 'string') {
-        return streamFailure(data.detail);
-      } else {
-        return streamFailure();
-      }
-      boundary = buffer.indexOf('\n\n');
-    }
-    if (done) return streamFailure();
+    if (done) return;
+    onProgress();
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split('\n\n');
+    buffer = frames.pop()!; // the last piece is incomplete until its blank line arrives
+    for (const frame of frames) yield parseEvent(frame);
+  }
+}
+
+function parseEvent(frame: string): SseEvent | null {
+  const [eventLine, dataLine] = frame.split('\n');
+  if (!eventLine?.startsWith('event: ') || !dataLine?.startsWith('data: ')) return null;
+  try {
+    const data: unknown = JSON.parse(dataLine.slice('data: '.length));
+    if (typeof data !== 'object' || data === null) return null;
+    return { event: eventLine.slice('event: '.length), data: data as Record<string, unknown> };
+  } catch {
+    return null;
   }
 }
 
