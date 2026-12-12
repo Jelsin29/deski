@@ -1,16 +1,12 @@
-import { JSDOM } from 'jsdom';
 import { createApp } from '../../src/renderer/app.ts';
+import { installDom } from './dom.mjs';
 
-/**
- * Mounts the renderer in a fresh jsdom window with a scriptable bridge API.
- * `overrides` replaces bridge methods; `storage` pre-fills localStorage.
- */
-export function mountApp(overrides = {}, { storage = {}, confirm = () => true } = {}) {
-  const dom = new JSDOM('<!doctype html><html><body><div id="app"></div></body></html>', {
-    url: 'http://localhost',
-  });
-  const { window } = dom;
-  const systemTheme = {
+/** The clock every mounted app sees unless a test passes its own. */
+export const FIXED_NOW = new Date('2026-11-10T12:00:00Z');
+
+/** Stand-in for the OS color scheme query the app subscribes to. */
+function createSystemTheme() {
+  return {
     matches: false,
     listeners: [],
     addEventListener(_type, listener) {
@@ -22,17 +18,11 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true } 
       this.listeners.forEach((listener) => listener());
     },
   };
-  window.matchMedia = () => systemTheme;
-  window.confirm = confirm;
-  const alerts = [];
-  window.alert = (message) => alerts.push(message);
-  for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
-  globalThis.window = window;
-  globalThis.document = window.document;
-  globalThis.Node = window.Node;
+}
 
-  const calls = { messages: [], settings: [], tokens: [], deleted: [], alerts };
-  const api = {
+/** A scriptable bridge that records what the app asked of it. */
+function createBridge(calls, overrides) {
+  return {
     platform: 'darwin',
     backendMode: 'fake',
     checkHealth: async () => ({ ok: true, data: { status: 'ok' } }),
@@ -50,8 +40,8 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true } 
     getChatMessages: async () => ({
       ok: true,
       data: [
-        { message_id: 'user-1', role: 'user', content: 'Merhaba', created_at: new Date().toISOString(), documents: [] },
-        { message_id: 'reply-1', role: 'assistant', content: 'Yanıt', created_at: new Date().toISOString(), documents: [] },
+        { message_id: 'user-1', role: 'user', content: 'Merhaba', created_at: FIXED_NOW.toISOString(), documents: [] },
+        { message_id: 'reply-1', role: 'assistant', content: 'Yanıt', created_at: FIXED_NOW.toISOString(), documents: [] },
       ],
     }),
     saveToken: async (value) => {
@@ -65,8 +55,34 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true } 
     },
     ...overrides,
   };
-  createApp(window.document.getElementById('app'), api, window.localStorage);
-  return { window, calls, systemTheme };
+}
+
+/**
+ * Mounts the whole renderer in a fresh jsdom window with a scriptable bridge.
+ * `overrides` replaces bridge methods; `storage` pre-fills localStorage;
+ * `now` fixes the clock the sidebar groups chats by. `remount` starts a new
+ * app instance that finds the data the first one persisted.
+ */
+export function mountApp(overrides = {}, { storage = {}, confirm = () => true, now = () => FIXED_NOW } = {}) {
+  const window = installDom();
+  const systemTheme = createSystemTheme();
+  window.matchMedia = () => systemTheme;
+  for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
+
+  const alerts = [];
+  const calls = { messages: [], settings: [], tokens: [], deleted: [], alerts };
+  createApp(window.document.getElementById('app'), createBridge(calls, overrides), window.localStorage, {
+    confirm,
+    alert: (message) => alerts.push(message),
+    now,
+  });
+  const persisted = () => Object.fromEntries(Object.entries(window.localStorage));
+  return {
+    window,
+    calls,
+    systemTheme,
+    remount: (nextOverrides = overrides) => mountApp(nextOverrides, { storage: persisted(), confirm, now }),
+  };
 }
 
 export const flush = () => new Promise((resolve) => setImmediate(resolve));

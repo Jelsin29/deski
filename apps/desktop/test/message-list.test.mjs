@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { JSDOM } from 'jsdom';
 import { createMessageList } from '../src/renderer/components/organisms/message-list.ts';
+import { installDom } from './support/dom.mjs';
 
 function mount() {
-  const { window } = new JSDOM('<!doctype html><body></body>');
-  globalThis.document = window.document;
-  globalThis.Node = window.Node;
+  installDom();
   return createMessageList();
 }
 

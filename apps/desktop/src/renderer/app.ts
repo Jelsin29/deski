@@ -1,4 +1,4 @@
-import type { ApiError, ApiResult, ChatResponse, DeskiApi } from '../shared/deski-api.js';
+import type { ApiResult, ChatResponse, DeskiApi } from '../shared/deski-api.js';
 import { errorMessage } from './api/error-message.ts';
 import { createSidebar } from './components/organisms/sidebar.ts';
 import { h } from './dom.ts';
@@ -9,9 +9,16 @@ import {
   withRemoteMessages,
   withRemoteId,
   type Chat,
-  type ChatMessage,
 } from './features/chat/chat-history.ts';
 import { createChatStore } from './features/chat/chat-store.ts';
+import {
+  buildUserMessage,
+  canMergeRemote,
+  deletionOutcome,
+  replyFrom,
+  visibleSummaries,
+  type Clock,
+} from './features/chat/chat-session.ts';
 import { sendMessage } from './features/chat/send-message.ts';
 import type { PendingAttachment } from './features/documents/attachments.ts';
 import {
@@ -26,17 +33,27 @@ import { createSettingsPage } from './pages/settings-page.ts';
 
 type View = 'chat' | 'settings';
 
-const isAlreadyGone = (error: ApiError): boolean => error.kind === 'failed' && error.status === 404;
-
-function replyFrom(result: ApiResult<ChatResponse>): ChatMessage {
-  const reply = { role: 'assistant' as const, createdAt: new Date().toISOString(), attachments: [] };
-  return result.ok
-    ? { ...reply, id: result.data.message_id, content: result.data.message }
-    : { ...reply, id: crypto.randomUUID(), content: errorMessage(result.error), failed: true };
+/** Environment the app reaches for; each member defaults to the browser's own. */
+export interface AppEnvironment extends Partial<Clock> {
+  confirm?(message: string): boolean;
+  alert?(message: string): void;
 }
 
 /** Owns application state and connects the pages to the bridge API. */
-export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): void {
+export function createApp(
+  root: HTMLElement,
+  api: DeskiApi,
+  storage: Storage,
+  environment: AppEnvironment = {},
+): void {
+  const document = root.ownerDocument;
+  const win = document.defaultView!;
+  const clock: Clock = {
+    now: environment.now ?? (() => new Date()),
+    newId: environment.newId ?? (() => crypto.randomUUID()),
+  };
+  const confirm = environment.confirm ?? ((message: string) => win.confirm(message));
+  const alert = environment.alert ?? ((message: string) => win.alert(message));
   const chatStore = createChatStore(storage);
   let chats: Chat[] = chatStore.load();
   let activeChatId: string | null = null;
@@ -54,7 +71,7 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   const deletedRemoteIds = new Set<string>();
 
   // Theme
-  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const systemDark = win.matchMedia('(prefers-color-scheme: dark)');
   let themePreference = loadThemePreference(storage);
   const applyTheme = (): void => {
     document.documentElement.dataset.theme = resolveTheme(themePreference, systemDark.matches);
@@ -64,12 +81,15 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   applyTheme();
 
   // Views
-  const sidebar = createSidebar({
-    onNewChat: () => showChat(null),
-    onSelectChat: (chatId) => showChat(chatId),
-    onDeleteChat: (chatId) => void deleteChat(chatId),
-    onOpenSettings: openSettings,
-  });
+  const sidebar = createSidebar(
+    {
+      onNewChat: () => showChat(null),
+      onSelectChat: (chatId) => showChat(chatId),
+      onDeleteChat: (chatId) => void deleteChat(chatId),
+      onOpenSettings: openSettings,
+    },
+    clock.now,
+  );
   const chatPage = createChatPage(
     {
       onSubmit: (text, attachments) => void submitMessage(text, attachments),
@@ -92,7 +112,7 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     retryRemoteSync();
     // The backend may start after the app. Each refocus retries once, which
     // is bounded and meaningful (the user returned to the app).
-    window.addEventListener('focus', retryRemoteSync);
+    win.addEventListener('focus', retryRemoteSync);
   }
 
   function findChat(chatId: string | null): Chat | null {
@@ -138,12 +158,9 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     remoteSyncInFlight = true;
     try {
       const result = await api.listChats();
-      // A stale list merged while a reply is streaming could duplicate the
-      // in-flight chat: the backend assigns its remote id during the stream.
-      if (!result.ok || pendingChatId !== null) return;
+      if (!result.ok || !canMergeRemote(pendingChatId)) return;
       remoteSynced = true;
-      const summaries = result.data.filter(({ chat_id }) => !deletedRemoteIds.has(chat_id));
-      chats = mergeRemoteChats(chats, summaries);
+      chats = mergeRemoteChats(chats, visibleSummaries(result.data, deletedRemoteIds));
       chatStore.save(chats);
       render();
     } finally {
@@ -179,8 +196,8 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
    */
   async function confirmRemoteDeletion(remoteId: string): Promise<boolean> {
     const result = await api.deleteChat(remoteId);
-    if (!result.ok && !isAlreadyGone(result.error)) {
-      window.alert(errorMessage(result.error));
+    if (!result.ok && deletionOutcome(result) === 'failed') {
+      alert(errorMessage(result.error));
       return false;
     }
     deletedRemoteIds.add(remoteId);
@@ -189,7 +206,7 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
 
   async function deleteChat(chatId: string): Promise<void> {
     const chat = findChat(chatId);
-    if (!chat || !window.confirm(tr.sidebar.confirmDelete(chat.title))) return;
+    if (!chat || !confirm(tr.sidebar.confirmDelete(chat.title))) return;
     if (chat.remoteId && api.backendMode === 'live' && !(await confirmRemoteDeletion(chat.remoteId))) return;
     chats = chats.filter(({ id }) => id !== chatId);
     chatStore.save(chats);
@@ -200,20 +217,16 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   function recordReply(chatId: string, result: ApiResult<ChatResponse>): void {
     const chat = findChat(chatId);
     if (!chat) return; // deleted while waiting for the reply
-    const answered = appendMessage(chat, replyFrom(result));
+    const answered = appendMessage(chat, replyFrom(result, clock));
     saveChat(result.ok ? withRemoteId(answered, result.data.chat_id) : answered);
   }
 
   async function submitMessage(text: string, attachments: PendingAttachment[]): Promise<void> {
-    const sentAt = new Date();
-    const userMessage: ChatMessage = {
-      id: crypto.randomUUID(),
-      role: 'user',
-      content: text,
-      createdAt: sentAt.toISOString(),
-      attachments: attachments.map(({ name, size }) => ({ name, size })),
-    };
-    const chat = appendMessage(findChat(activeChatId) ?? createChat(crypto.randomUUID(), text, sentAt), userMessage);
+    const userMessage = buildUserMessage(text, attachments, clock);
+    const chat = appendMessage(
+      findChat(activeChatId) ?? createChat(clock.newId(), text, new Date(userMessage.createdAt)),
+      userMessage,
+    );
     saveChat(chat);
     activeChatId = chat.id;
     pendingChatId = chat.id;

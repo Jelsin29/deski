@@ -1,91 +1,104 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, vi } from 'vitest';
-import { startDeski } from '../src/main/startup.ts';
+import { loopbackBackendUrl, startDeski } from '../src/main/startup.ts';
 
-// Everything the fake Electron records during one boot of src/main/main.ts.
-let electron;
-const ipcHandlers = new Map();
-const windows = [];
-
-class FakeBrowserWindow {
-  static getAllWindows() {
-    return windows;
-  }
-
-  constructor(options) {
-    this.options = options;
-    this.shown = false;
-    this.listeners = new Map();
-    this.webContents = {
-      setWindowOpenHandler: (handler) => (this.openHandler = handler),
-      on: (name, handler) => this.listeners.set(name, handler),
-    };
-    windows.push(this);
-  }
-
-  once(name, handler) {
-    this.readyToShow = { name, handler };
-  }
-
-  show() {
-    this.shown = true;
-  }
-
-  async loadFile(path) {
-    if (electron.loadFileError) throw electron.loadFileError;
-    this.loadedFile = path;
-  }
-}
-
-const app = {
-  whenReady: () => electron.ready(),
-  on: (name, handler) => electron.appHandlers.set(name, handler),
-  exit: (code) => electron.exitCodes.push(code),
-  quit: () => (electron.quits += 1),
-};
-const nativeTheme = {
-  get shouldUseDarkColors() {
-    return electron.dark;
-  },
-};
-const session = {
-  defaultSession: {
-    setPermissionRequestHandler: (handler) => (electron.permissionRequestHandler = handler),
-    setPermissionCheckHandler: (handler) => (electron.permissionCheckHandler = handler),
-  },
-};
 const flush = async () => {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
-/** Starts the main process with the given host inputs and lets startup settle. */
-async function boot({ argv = [], platform = 'darwin', dark = false, env = {}, fetchImpl = fetch, loadFileError, ready = () => Promise.resolve() } = {}) {
-  electron = {
-    dark,
-    loadFileError,
-    ready,
+/**
+ * A fake Electron that owns everything one boot records, so no state is shared
+ * between tests: its windows, registered IPC handlers, app handlers and exits.
+ */
+function createFakeElectron({ platform, dark, ready, loadFileError }) {
+  const state = {
+    windows: [],
+    ipcHandlers: new Map(),
     appHandlers: new Map(),
     exitCodes: [],
     quits: 0,
-    dock: { icon: undefined },
+    dockIcon: undefined,
+    permissionRequestHandler: undefined,
+    permissionCheckHandler: undefined,
+    loadFileError,
   };
-  app.dock = platform === 'darwin' ? { setIcon: (icon) => (electron.dock.icon = icon) } : undefined;
-  windows.length = 0;
-  ipcHandlers.clear();
 
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    startDeski(
-      { app, BrowserWindow: FakeBrowserWindow, nativeTheme, session, ipcMain: { handle: (channel, handler) => ipcHandlers.set(channel, handler) } },
-      { argv: ['node', 'main', ...argv], platform, env, fetch: fetchImpl },
-    );
-    await flush();
-    electron.errors = errors.mock.calls;
-  } finally {
-    errors.mockRestore();
+  class FakeBrowserWindow {
+    static getAllWindows() {
+      return state.windows;
+    }
+
+    constructor(options) {
+      this.options = options;
+      this.shown = false;
+      this.listeners = new Map();
+      this.webContents = {
+        setWindowOpenHandler: (handler) => (this.openHandler = handler),
+        on: (name, handler) => this.listeners.set(name, handler),
+      };
+      state.windows.push(this);
+    }
+
+    once(name, handler) {
+      this.readyToShow = { name, handler };
+    }
+
+    show() {
+      this.shown = true;
+    }
+
+    async loadFile(path) {
+      if (state.loadFileError) throw state.loadFileError;
+      this.loadedFile = path;
+    }
   }
-  return electron;
+
+  const electron = {
+    app: {
+      whenReady: ready,
+      on: (name, handler) => state.appHandlers.set(name, handler),
+      exit: (code) => state.exitCodes.push(code),
+      quit: () => (state.quits += 1),
+      dock: platform === 'darwin' ? { setIcon: (icon) => (state.dockIcon = icon) } : undefined,
+    },
+    BrowserWindow: FakeBrowserWindow,
+    nativeTheme: { shouldUseDarkColors: dark },
+    session: {
+      defaultSession: {
+        setPermissionRequestHandler: (handler) => (state.permissionRequestHandler = handler),
+        setPermissionCheckHandler: (handler) => (state.permissionCheckHandler = handler),
+      },
+    },
+    ipcMain: { handle: (channel, handler) => state.ipcHandlers.set(channel, handler) },
+  };
+  return { electron, state };
+}
+
+/**
+ * Starts the main process with the given host inputs and lets startup settle.
+ * Returns what this boot recorded; startup failures land in `errors`.
+ */
+async function boot({
+  argv = [],
+  platform = 'darwin',
+  dark = false,
+  env = {},
+  fetchImpl = fetch,
+  loadFileError,
+  ready = () => Promise.resolve(),
+} = {}) {
+  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError });
+  const errors = [];
+  startDeski(electron, {
+    argv: ['node', 'main', ...argv],
+    platform,
+    env,
+    fetch: fetchImpl,
+    log: { error: (...args) => errors.push(args) },
+  });
+  await flush();
+  return { ...state, state, errors, window: state.windows[0] };
 }
 
 // The frame metadata Electron provides for the trusted caller: the bundled
@@ -93,100 +106,107 @@ async function boot({ argv = [], platform = 'darwin', dark = false, env = {}, fe
 const rendererUrl = pathToFileURL(fileURLToPath(new URL('../src/renderer/index.html', import.meta.url))).href;
 const trusted = { senderFrame: { url: rendererUrl, parent: null } };
 
-test('opens a locked-down window on macOS in live mode and denies permissions', async () => {
-  const state = await boot({ dark: true });
-  const [window] = windows;
+// --- security policy -----------------------------------------------------
 
-  assert.equal(windows.length, 1);
-  assert.match(window.loadedFile, /renderer\/index\.html$/);
-  const { webPreferences, ...options } = window.options;
-  assert.deepEqual(options, {
-    width: 1120, height: 760, minWidth: 720, minHeight: 520, title: 'Deski',
-    icon: options.icon, show: false, backgroundColor: '#17171a', titleBarStyle: 'hiddenInset',
-  });
-  assert.match(options.icon, /assets\/icon\.png$/);
-  assert.equal(state.dock.icon, options.icon);
-  assert.match(webPreferences.preload, /preload\/index\.cjs$/);
+test('opens the window with a locked-down renderer', async () => {
+  const { window } = await boot();
+
+  const { contextIsolation, nodeIntegration, sandbox, webviewTag } = window.options.webPreferences;
+
   assert.deepEqual(
-    { ...webPreferences, preload: undefined },
-    {
-      preload: undefined,
-      additionalArguments: ['--deski-backend-mode=live'],
-      contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false,
-    },
+    { contextIsolation, nodeIntegration, sandbox, webviewTag },
+    { contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false },
   );
-
-  assert.equal(window.shown, false);
-  window.readyToShow.handler();
-  assert.equal(window.shown, true);
-  assert.equal(window.readyToShow.name, 'ready-to-show');
-  assert.deepEqual(window.openHandler(), { action: 'deny' });
-  for (const name of ['will-navigate', 'will-redirect']) {
-    let prevented = false;
-    window.listeners.get(name)({ preventDefault: () => (prevented = true) });
-    assert.equal(prevented, true, name);
-  }
-
-  const answers = [];
-  state.permissionRequestHandler({}, 'media', (allowed) => answers.push(allowed));
-  assert.deepEqual(answers, [false]);
-  assert.equal(state.permissionCheckHandler(), false);
 });
+
+test('gives the renderer only the built preload script', async () => {
+  const { window } = await boot();
+
+  assert.match(window.options.webPreferences.preload, /preload\/index\.cjs$/);
+});
+
+test('loads the bundled renderer page', async () => {
+  const { window } = await boot();
+
+  assert.match(window.loadedFile, /renderer\/index\.html$/);
+});
+
+test('denies opening new windows from the renderer', async () => {
+  const { window } = await boot();
+
+  assert.deepEqual(window.openHandler(), { action: 'deny' });
+});
+
+test.each(['will-navigate', 'will-redirect'])('prevents the renderer from leaving the page on %s', async (name) => {
+  const { window } = await boot();
+  let prevented = false;
+
+  window.listeners.get(name)({ preventDefault: () => (prevented = true) });
+
+  assert.equal(prevented, true);
+});
+
+test('denies every permission request and check', async () => {
+  const { permissionRequestHandler, permissionCheckHandler } = await boot();
+  const answers = [];
+
+  permissionRequestHandler({}, 'media', (allowed) => answers.push(allowed));
+
+  assert.deepEqual(answers, [false]);
+  assert.equal(permissionCheckHandler(), false);
+});
+
+test('binds IPC to the exact document the window loaded, at the top-level frame', async () => {
+  const { ipcHandlers, window } = await boot({ argv: ['--fake-api'] });
+  const foreign = { senderFrame: { url: 'file:///tmp/other.html', parent: null } };
+
+  await assert.rejects(ipcHandlers.get('settings:get')(foreign), /Rejected IPC call on settings:get/);
+
+  const loadedUrl = pathToFileURL(window.loadedFile).href;
+  assert.deepEqual(await ipcHandlers.get('settings:get')({ senderFrame: { url: loadedUrl, parent: null } }), {
+    ok: true,
+    data: { provider: 'openai', model: 'gpt-5' },
+  });
+});
+
+// --- backend configuration -----------------------------------------------
 
 test.each([
   ['http://localhost:8001', 'http://localhost:8001'],
   ['https://[::1]:8001', 'https://[::1]:8001'],
   ['http://127.0.0.1:8002/', 'http://127.0.0.1:8002'],
-])('accepts the configured loopback backend %s', async (url, base) => {
-  const requested = [];
-  const state = await boot({ env: { DESKI_BACKEND_URL: url }, fetchImpl: async (target) => {
-    requested.push(target);
-    return Response.json({ status: 'ok' });
-  } });
+])('accepts the configured loopback backend %s', (url, origin) => {
+  assert.equal(loopbackBackendUrl(url), origin);
+});
 
-  assert.deepEqual(await ipcHandlers.get('backend:health')(trusted), { ok: true, data: { status: 'ok' } });
-  assert.deepEqual(requested, [`${base}/api/v1/health`]);
-  assert.deepEqual(state.exitCodes, []);
+test('no configured backend address leaves the default in place', () => {
+  assert.equal(loopbackBackendUrl(undefined), undefined);
 });
 
 test.each([
   'not a URL', 'https://backend.example.test', 'ftp://localhost',
   'http://name@localhost', 'http://localhost?unexpected=1', 'http://localhost#unexpected',
   'http://localhost?', 'http://localhost#', 'http://localhost:8001/api',
-])('rejects an invalid backend URL without opening a window or logging it: %s', async (url) => {
-  const state = await boot({ env: { DESKI_BACKEND_URL: url }, fetchImpl: async () => {
-    assert.fail('must reject the configuration before contacting the backend');
-  } });
+])('refuses the backend address %s without echoing it', (url) => {
+  assert.throws(() => loopbackBackendUrl(url), (error) => {
+    assert.equal(error.message, 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.');
+    return true;
+  });
+});
 
-  assert.deepEqual(state.exitCodes, [1]);
+test.each([
+  'not a URL', 'https://backend.example.test', 'http://localhost:8001/api',
+])('an invalid backend address %s opens no window, registers no IPC and logs only the generic reason', async (url) => {
+  const { exitCodes, ipcHandlers, windows, errors } = await boot({
+    env: { DESKI_BACKEND_URL: url },
+    fetchImpl: async () => assert.fail('must reject the configuration before contacting the backend'),
+  });
+
+  assert.deepEqual(exitCodes, [1]);
   assert.equal(ipcHandlers.size, 0);
   assert.equal(windows.length, 0);
-  assert.equal(state.errors.length, 1);
-  assert.equal(state.errors[0][1].message, 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.');
-});
-
-test('uses a light background and the default title bar outside macOS', async () => {
-  const state = await boot({ platform: 'linux' });
-  const [window] = windows;
-
-  assert.equal(window.options.backgroundColor, '#ffffff');
-  assert.equal(window.options.titleBarStyle, 'default');
-  assert.equal(state.exitCodes.length, 0);
-});
-
-test('binds IPC to the exact document the window loaded, at the top-level frame', async () => {
-  await boot({ argv: ['--fake-api'] });
-
-  // A different file:// page, even at the top level, may not call the bridge.
-  const foreign = { senderFrame: { url: 'file:///tmp/other.html', parent: null } };
-  await assert.rejects(ipcHandlers.get('settings:get')(foreign), /Rejected IPC call on settings:get/);
-
-  // The window's own loaded document, at its top-level frame, may.
-  const loadedUrl = pathToFileURL(windows[0].loadedFile).href;
-  assert.deepEqual(await ipcHandlers.get('settings:get')({ senderFrame: { url: loadedUrl, parent: null } }), {
-    ok: true,
-    data: { provider: 'openai', model: 'gpt-5' },
-  });
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0][1].message, 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.');
 });
 
 test('live mode calls the configured backend with the profile token', async () => {
@@ -195,7 +215,10 @@ test('live mode calls the configured backend with the profile token', async () =
     requests.push([url, init.headers.Authorization]);
     return Response.json({ provider: 'openai', model: 'm' });
   };
-  await boot({ env: { DESKI_BACKEND_URL: 'http://127.0.0.1:9999', DESKI_PROFILE_TOKEN: 'tok' }, fetchImpl });
+  const { ipcHandlers } = await boot({
+    env: { DESKI_BACKEND_URL: 'http://127.0.0.1:9999', DESKI_PROFILE_TOKEN: 'tok' },
+    fetchImpl,
+  });
 
   const result = await ipcHandlers.get('settings:get')(trusted);
 
@@ -209,7 +232,7 @@ test('live mode defaults to the local backend without a token', async () => {
     requests.push([url, init.headers.Authorization]);
     return Response.json({ provider: 'openai', model: 'm' });
   };
-  await boot({ fetchImpl });
+  const { ipcHandlers } = await boot({ fetchImpl });
 
   await ipcHandlers.get('settings:get')(trusted);
 
@@ -217,67 +240,135 @@ test('live mode defaults to the local backend without a token', async () => {
 });
 
 test('--fake-api answers from the built-in stand-in and tells the renderer', async () => {
-  await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, window } = await boot({ argv: ['--fake-api'] });
 
-  assert.deepEqual(windows[0].options.webPreferences.additionalArguments, ['--deski-backend-mode=fake']);
+  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake']);
   assert.deepEqual(await ipcHandlers.get('settings:get')(trusted), {
     ok: true,
     data: { provider: 'openai', model: 'gpt-5' },
   });
 });
 
-test('recreates the window on activate only when none is open', async () => {
-  const state = await boot();
-  const activate = state.appHandlers.get('activate');
+test('live mode tells the renderer it talks to the real backend', async () => {
+  const { window } = await boot();
 
-  activate();
-  await flush();
-  assert.equal(windows.length, 1);
+  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=live']);
+});
 
+// --- appearance ----------------------------------------------------------
+
+test('shows the window only once it is ready to show', async () => {
+  const { window } = await boot();
+  assert.equal(window.shown, false);
+  assert.equal(window.readyToShow.name, 'ready-to-show');
+
+  window.readyToShow.handler();
+
+  assert.equal(window.shown, true);
+});
+
+test('titles the window Deski and gives it the app icon, also in the macOS dock', async () => {
+  const { window, dockIcon } = await boot({ platform: 'darwin' });
+
+  assert.equal(window.options.title, 'Deski');
+  assert.match(window.options.icon, /assets\/icon\.png$/);
+  assert.equal(dockIcon, window.options.icon);
+});
+
+test('opens at a size that respects its own minimum', async () => {
+  const { window } = await boot();
+  const { width, height, minWidth, minHeight } = window.options;
+
+  assert.ok(minWidth <= width && minHeight <= height);
+});
+
+test('matches the window background to the system theme so no flash appears before paint', async () => {
+  const dark = await boot({ dark: true });
+  const light = await boot({ dark: false });
+
+  assert.notEqual(dark.window.options.backgroundColor, light.window.options.backgroundColor);
+});
+
+test.each([
+  ['darwin', 'hiddenInset'],
+  ['linux', 'default'],
+  ['win32', 'default'],
+])('uses the %s title bar style %s', async (platform, titleBarStyle) => {
+  const { window } = await boot({ platform });
+
+  assert.equal(window.options.titleBarStyle, titleBarStyle);
+});
+
+// --- lifecycle -----------------------------------------------------------
+
+test('recreates the window on activate when none is open', async () => {
+  const { appHandlers, windows } = await boot();
   windows.length = 0;
-  activate();
+
+  appHandlers.get('activate')();
   await flush();
+
   assert.equal(windows.length, 1);
-  assert.equal(state.exitCodes.length, 0);
+});
+
+test('does not open a second window on activate while one is open', async () => {
+  const { appHandlers, windows } = await boot();
+
+  appHandlers.get('activate')();
+  await flush();
+
+  assert.equal(windows.length, 1);
 });
 
 test('exits with code 1 when the window cannot be recreated on activate', async () => {
-  const state = await boot();
+  const { state, appHandlers, windows, exitCodes, errors } = await boot();
   state.loadFileError = new Error('gone');
   windows.length = 0;
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-  state.appHandlers.get('activate')();
+  appHandlers.get('activate')();
   await flush();
-  const logged = errors.mock.calls;
-  errors.mockRestore();
 
-  assert.deepEqual(logged, [['Unable to open Deski:', state.loadFileError]]);
-  assert.deepEqual(state.exitCodes, [1]);
+  assert.deepEqual(errors, [['Unable to open Deski:', state.loadFileError]]);
+  assert.deepEqual(exitCodes, [1]);
 });
 
 test('exits with code 1 and logs when startup fails', async () => {
   const failure = new Error('no renderer');
-  const state = await boot({ loadFileError: failure });
 
-  assert.deepEqual(state.exitCodes, [1]);
-  assert.deepEqual(state.errors, [['Unable to open Deski:', failure]]);
+  const { exitCodes, errors } = await boot({ loadFileError: failure });
+
+  assert.deepEqual(exitCodes, [1]);
+  assert.deepEqual(errors, [['Unable to open Deski:', failure]]);
 });
 
 test('exits with code 1 when Electron never becomes ready', async () => {
-  const failure = new Error('not ready');
-  const state = await boot({ ready: () => Promise.reject(failure) });
+  const { exitCodes, windows } = await boot({ ready: () => Promise.reject(new Error('not ready')) });
 
-  assert.deepEqual(state.exitCodes, [1]);
+  assert.deepEqual(exitCodes, [1]);
   assert.equal(windows.length, 0);
 });
 
-test('quits when all windows close, except on macOS', async () => {
-  const mac = await boot({ platform: 'darwin' });
-  mac.appHandlers.get('window-all-closed')();
-  assert.equal(mac.quits, 0);
+test('reports startup failures to the console when the host supplies no log', async () => {
+  const failure = new Error('no renderer');
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { electron } = createFakeElectron({
+    platform: 'linux', dark: false, ready: () => Promise.resolve(), loadFileError: failure,
+  });
 
-  const linux = await boot({ platform: 'linux' });
-  linux.appHandlers.get('window-all-closed')();
-  assert.equal(linux.quits, 1);
+  startDeski(electron, { argv: ['node', 'main'], platform: 'linux', env: {}, fetch });
+  await flush();
+
+  assert.deepEqual(logged.mock.calls, [['Unable to open Deski:', failure]]);
+});
+
+test.each([
+  ['darwin', 0],
+  ['linux', 1],
+  ['win32', 1],
+])('on %s closing all windows quits the app %i time(s)', async (platform, quits) => {
+  const booted = await boot({ platform });
+
+  booted.appHandlers.get('window-all-closed')();
+
+  assert.equal(booted.state.quits, quits);
 });

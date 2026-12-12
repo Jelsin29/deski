@@ -10,8 +10,8 @@
     "noEmitOnError": true,
     "rewriteRelativeImportExtensions": true,
     "erasableSyntaxOnly": true,
-    "rootDir": "src/renderer",
-    "outDir": "dist/renderer"
+    "rootDir": "src",
+    "outDir": "dist"
   },
-  "include": ["src/renderer/**/*.ts", "src/shared/**/*.d.ts"]
+  "include": ["src/renderer/**/*.ts", "src/shared/**/*.ts"]
 }

@@ -1,5 +1,6 @@
-// Sandboxed preloads must be CommonJS, hence the .cts extension.
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+// Sandboxed preloads must be CommonJS, hence the .cts extension. They also
+// cannot load local modules, so everything lives in this one file.
+import { contextBridge, ipcRenderer, type IpcRenderer, type IpcRendererEvent } from 'electron';
 import type {
   ChatChunkEvent,
   ChatStreamChunk,
@@ -10,38 +11,57 @@ import type {
 
 const CHAT_CHUNK: ChatChunkEvent = 'chat:chunk';
 
-function invoke<C extends IpcChannel>(
-  channel: C,
-  request?: IpcContract[C]['request'],
-): Promise<IpcContract[C]['response']> {
-  return ipcRenderer.invoke(channel, request);
+export interface PreloadEnvironment {
+  argv: readonly string[];
+  platform: NodeJS.Platform;
+  /** Tags one stream so concurrent replies never mix their chunks. */
+  newStreamId(): string;
 }
 
-// Expose named operations only, never ipcRenderer itself.
-const api: DeskiApi = {
-  platform: process.platform,
-  backendMode: process.argv.includes('--deski-backend-mode=fake') ? 'fake' : 'live',
-  checkHealth: () => invoke('backend:health'),
-  async streamMessage(chat, onDelta) {
-    const streamId = crypto.randomUUID();
-    const onChunk = (_event: IpcRendererEvent, chunk: ChatStreamChunk): void => {
-      if (chunk.streamId === streamId) onDelta(chunk.delta);
-    };
-    ipcRenderer.on(CHAT_CHUNK, onChunk);
-    try {
-      return await invoke('chat:stream', { streamId, chat });
-    } finally {
-      ipcRenderer.removeListener(CHAT_CHUNK, onChunk);
-    }
-  },
-  uploadDocument: (request) => invoke('documents:upload', request),
-  getSettings: () => invoke('settings:get'),
-  updateSettings: (patch) => invoke('settings:update', patch),
-  saveToken: (update) => invoke('tokens:save', update),
-  getTokenStatus: () => invoke('tokens:status'),
-  listChats: () => invoke('chats:list'),
-  getChatMessages: (chatId) => invoke('chats:messages', chatId),
-  deleteChat: (chatId) => invoke('chats:delete', chatId),
-};
+/** Builds the bridge from named operations only, never exposing `ipcRenderer` itself. */
+export function createDeskiApi(
+  ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>,
+  { argv, platform, newStreamId }: PreloadEnvironment,
+): DeskiApi {
+  function invoke<C extends IpcChannel>(
+    channel: C,
+    request?: IpcContract[C]['request'],
+  ): Promise<IpcContract[C]['response']> {
+    return ipc.invoke(channel, request);
+  }
 
-contextBridge.exposeInMainWorld('deski', api);
+  return {
+    platform,
+    backendMode: argv.includes('--deski-backend-mode=fake') ? 'fake' : 'live',
+    checkHealth: () => invoke('backend:health'),
+    async streamMessage(chat, onDelta) {
+      const streamId = newStreamId();
+      const onChunk = (_event: IpcRendererEvent, chunk: ChatStreamChunk): void => {
+        if (chunk.streamId === streamId) onDelta(chunk.delta);
+      };
+      ipc.on(CHAT_CHUNK, onChunk);
+      try {
+        return await invoke('chat:stream', { streamId, chat });
+      } finally {
+        ipc.removeListener(CHAT_CHUNK, onChunk);
+      }
+    },
+    uploadDocument: (request) => invoke('documents:upload', request),
+    getSettings: () => invoke('settings:get'),
+    updateSettings: (patch) => invoke('settings:update', patch),
+    saveToken: (update) => invoke('tokens:save', update),
+    getTokenStatus: () => invoke('tokens:status'),
+    listChats: () => invoke('chats:list'),
+    getChatMessages: (chatId) => invoke('chats:messages', chatId),
+    deleteChat: (chatId) => invoke('chats:delete', chatId),
+  };
+}
+
+contextBridge.exposeInMainWorld(
+  'deski',
+  createDeskiApi(ipcRenderer, {
+    argv: process.argv,
+    platform: process.platform,
+    newStreamId: () => crypto.randomUUID(),
+  }),
+);

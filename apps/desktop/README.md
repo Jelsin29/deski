@@ -45,7 +45,8 @@ ones. Without the flag the fake API is never used.
 
 ```
 src/
-├── shared/deski-api.d.ts   IPC contract types shared by every process
+├── shared/                 deski-api.d.ts: IPC contract types; limits.ts: input bounds
+│                           shared at runtime by main validation and renderer inputs
 ├── main/                   privileged Electron process
 │   ├── main.ts             composition root: hands Electron and process globals to startup.ts
 │   ├── startup.ts          window lifecycle and security restrictions (Electron injected)
@@ -53,9 +54,12 @@ src/
 │   ├── ipc-validation.ts   payload validation mirroring the backend bounds
 │   ├── backend-client.ts   typed HTTP client for /api/v1
 │   └── fake-backend.ts     opt-in development stand-in with streaming
-├── preload/index.cts       exposes window.deski; CommonJS for the sandbox
+├── preload/index.cts       createDeskiApi (bridge builder) + the wiring that exposes
+│                           window.deski; one CommonJS file because the sandbox
+│                           cannot load local modules
 └── renderer/               UI, no Node.js access
-    ├── app.ts              application state and view switching
+    ├── app.ts              application state and view switching; clock, ids, confirm
+    │                       and alert are injectable with browser defaults
     ├── features/           pure logic: chat history, Markdown, documents, settings
     ├── components/         atoms → molecules → organisms (Atomic Design)
     ├── pages/              chat and settings pages
@@ -71,7 +75,8 @@ because exceptions lose their details across IPC. Streamed replies arrive as
 time to the first byte and, restarting on every received chunk, the silence
 between chunks at 120 s each, so a progressing reply may run as long as the
 backend keeps sending data while a silent connection is cut and reported as a
-timeout rather than as an unreachable backend.
+timeout rather than as an unreachable backend. A plain request is bounded as a
+whole at the same 120 s and also reports a timeout.
 
 The UI keeps local history in `localStorage` and loads backend chat summaries
 when available. Selecting a remote chat loads its messages. Deleting a
@@ -115,8 +120,12 @@ with `textContent`. API keys are sent to the backend once and never stored by th
 validation, backend client, fake API), the preload bridge, and the renderer
 (pure modules plus the whole UI under jsdom). Electron is not available to the
 tests: `startup.ts` and `ipc.ts` receive their Electron members as arguments,
-and `main.ts` and the preload script run against a faked `electron` module
-(`vi.mock`).
+`createDeskiApi` receives its `ipcRenderer`, argv, platform and stream-id
+source, and `createApp` its clock, id source, `confirm` and `alert`, so those
+tests need no global patching. Only `main.ts` and the preload's wiring tail run
+against a faked `electron` module (`vi.mock`). Renderer tests install a jsdom
+window per test through `test/support/dom.mjs`, which removes the ambient
+`window`/`document` globals again when the test ends.
 
 `npm run test:coverage` is the quality gate. It fails unless every runtime
 source file in `src/` (`.ts` and `.cts`, not `.d.ts`) has 100% line and 100%

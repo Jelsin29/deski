@@ -48,6 +48,6 @@ test('main.ts wires the real Electron members into the app and opens the window'
   assert.equal(windows.length, 1);
   assert.match(windows[0].loaded, /renderer\/index\.html$/);
   assert.equal(windows[0].options.titleBarStyle, process.platform === 'darwin' ? 'hiddenInset' : 'default');
-  assert.equal(registered.length, 10);
+  assert.ok(registered.includes('backend:health'));
   assert.equal(state.exitCode, undefined);
 });

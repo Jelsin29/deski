@@ -6,18 +6,10 @@ import type {
   SettingsPatch,
   TokenUpdate,
 } from '../shared/deski-api.js';
+import { LIMITS } from '../shared/limits.ts';
 
-// Mirrors the bounds in docs/api-contracts.md. The renderer is untrusted from
-// the main process' point of view, so every IPC payload is checked here before
-// it is forwarded to the backend.
-export const LIMITS = {
-  message: 10_000,
-  id: 128,
-  documentName: 255,
-  documentContent: 1_000_000,
-  model: 128,
-  apiKey: 4_096,
-} as const;
+// The renderer is untrusted from the main process' point of view, so every
+// IPC payload is checked here before it is forwarded to the backend.
 
 const PROVIDERS: readonly Provider[] = ['openai', 'anthropic', 'deepseek'];
 

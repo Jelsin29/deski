@@ -1,27 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { JSDOM } from 'jsdom';
+import { installDom } from './support/dom.mjs';
 
 test('boots the app into #app using the preload bridge and local storage', async () => {
-  const { window } = new JSDOM('<!doctype html><body><div id="app"></div></body>', { url: 'http://localhost' });
+  const window = installDom();
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
-  const healthChecks = [];
+  const chatListReads = [];
   window.deski = {
     platform: 'linux',
     backendMode: 'live',
-    checkHealth: async () => {
-      healthChecks.push(true);
-      return { ok: true, data: { status: 'ok' } };
+    listChats: async () => {
+      chatListReads.push(true);
+      return { ok: true, data: [] };
     },
-    getSettings: async () => ({ ok: true, data: { provider: 'openai', model: 'gpt-4o' } }),
-    getTokenStatus: async () => ({ ok: true, data: [] }),
-    listChats: async () => ({ ok: true, data: [] }),
   };
-  globalThis.window = window;
-  globalThis.document = window.document;
-  globalThis.Node = window.Node;
 
   await import('../src/renderer/main.ts');
 
   assert.ok(window.document.querySelector('#app .composer__input'));
+  assert.equal(window.document.documentElement.dataset.platform, 'linux');
+  assert.deepEqual(chatListReads, [true]);
 });

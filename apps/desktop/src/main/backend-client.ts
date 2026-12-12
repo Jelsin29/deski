@@ -20,7 +20,13 @@ export const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8000';
 // SSE replies this bounds the time to the first byte and, because the wait
 // restarts on every received byte, the silence between two chunks — never the
 // whole stream, which may legitimately run long while it keeps progressing.
+// A plain request is bounded as a whole: connecting and reading its body.
 const REQUEST_TIMEOUT_MS = 120_000;
+
+export interface BackendClientOptions {
+  /** Deadline for one request, or for the silence inside a stream. */
+  timeoutMs?: number;
+}
 
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
@@ -37,55 +43,77 @@ export interface BackendClient {
   deleteChat(chatId: string): Promise<ApiResult<void>>;
 }
 
+/** An abortable wait: `restart` re-arms it, `stop` disarms it, `expired` tells whether it fired. */
+function createDeadline(timeoutMs: number) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return {
+    signal: controller.signal,
+    restart(): void {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    },
+    stop(): void {
+      clearTimeout(timer);
+    },
+    get expired(): boolean {
+      return controller.signal.aborted;
+    },
+  };
+}
+
 /** Talks to the local FastAPI backend; `fetchImpl` is injectable for tests. */
 export function createBackendClient(
   baseUrl: string = DEFAULT_BACKEND_URL,
   fetchImpl: typeof fetch = fetch,
   profileToken?: string,
+  { timeoutMs = REQUEST_TIMEOUT_MS }: BackendClientOptions = {},
 ): BackendClient {
   const authorization: Record<string, string> = profileToken
     ? { Authorization: `Bearer ${profileToken}` }
     : {};
-  async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<ApiResult<T>> {
-    let response: Response;
-    try {
-      response = await fetchImpl(`${baseUrl}/api/v1${path}`, {
-        method,
-        headers: {
-          ...(path === '/health' ? {} : authorization),
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-    } catch {
-      return unreachable();
-    }
 
-    if (response.status === 204) return { ok: true, data: undefined as T };
-    const payload: unknown = await response.json().catch(() => null);
-    if (response.ok) return { ok: true, data: payload as T };
-    return { ok: false, error: toApiError(response.status, payload) };
+  async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<ApiResult<T>> {
+    const deadline = createDeadline(timeoutMs);
+    deadline.restart();
+    try {
+      let response: Response;
+      try {
+        response = await fetchImpl(`${baseUrl}/api/v1${path}`, {
+          method,
+          headers: {
+            ...(path === '/health' ? {} : authorization),
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: deadline.signal,
+        });
+      } catch {
+        return deadline.expired ? timedOut() : unreachable();
+      }
+
+      if (response.status === 204) return { ok: true, data: undefined as T };
+      const payload: unknown = await response.json().catch(() => null);
+      if (deadline.expired) return timedOut();
+      if (response.ok) return { ok: true, data: payload as T };
+      return { ok: false, error: toApiError(response.status, payload) };
+    } finally {
+      deadline.stop();
+    }
   }
 
   async function streamMessage(
     chat: ChatRequest,
     onDelta: (delta: string) => void,
   ): Promise<ApiResult<ChatResponse>> {
-    // Unlike the plain request above, the stream owns its deadline so the wait
-    // can restart on progress instead of ending the whole reply. One deadline
-    // covers the fetch, an error-body read and the wait for the first byte;
-    // only received body bytes restart it.
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const restartDeadline = (): void => {
-      clearTimeout(timer);
-      timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    };
+    // The stream restarts its deadline on progress instead of ending the whole
+    // reply. One deadline covers the fetch, an error-body read and the wait
+    // for the first byte; only received body bytes restart it.
+    const deadline = createDeadline(timeoutMs);
     // A deadline we armed ourselves is a timeout; any other error means the
     // backend could not be reached at all.
-    const interrupted = (): ApiResult<never> => (controller.signal.aborted ? timedOut() : unreachable());
-    restartDeadline();
+    const interrupted = (): ApiResult<never> => (deadline.expired ? timedOut() : unreachable());
+    deadline.restart();
     try {
       let response: Response;
       try {
@@ -93,7 +121,7 @@ export function createBackendClient(
           method: 'POST',
           headers: { ...authorization, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
           body: JSON.stringify(chat),
-          signal: controller.signal,
+          signal: deadline.signal,
         });
       } catch {
         return interrupted();
@@ -110,7 +138,7 @@ export function createBackendClient(
 
       const reader = response.body.getReader();
       try {
-        return await readReply(reader, onDelta, restartDeadline);
+        return await readReply(reader, onDelta, deadline.restart);
       } catch {
         return interrupted();
       } finally {
@@ -118,7 +146,7 @@ export function createBackendClient(
         reader.releaseLock();
       }
     } finally {
-      clearTimeout(timer);
+      deadline.stop();
     }
   }
 

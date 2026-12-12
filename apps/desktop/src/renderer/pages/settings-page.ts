@@ -1,4 +1,5 @@
 import type { DeskiApi, Provider } from '../../shared/deski-api.js';
+import { LIMITS } from '../../shared/limits.ts';
 import { errorMessage } from '../api/error-message.ts';
 import { iconButton } from '../components/atoms/icon-button.ts';
 import { notice } from '../components/molecules/notice.ts';
@@ -110,7 +111,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
   const tokenDescription = description('');
   const tokenInput = h('input', {
     className: 'text-input',
-    attrs: { id: 'token-input', type: 'password', required: true, maxlength: '4096', autocomplete: 'off', spellcheck: 'false' },
+    attrs: { id: 'token-input', type: 'password', required: true, maxlength: String(LIMITS.apiKey), autocomplete: 'off', spellcheck: 'false' },
   });
   const tokenSave = primaryButton(tr.settings.token.save);
   const tokenForm = h('form', { className: 'settings-section__body', on: { submit: saveToken } }, [

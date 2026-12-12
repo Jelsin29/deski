@@ -17,6 +17,8 @@ export interface HostEnvironment {
   platform: NodeJS.Platform;
   env: Readonly<Record<string, string | undefined>>;
   fetch: typeof fetch;
+  /** Where startup failures are reported; the console unless a host supplies its own. */
+  log?: Pick<Console, 'error'>;
 }
 
 const resolve = (relativePath: string): string =>
@@ -28,7 +30,8 @@ const ICON_PATH = resolve('../../assets/icon.png');
 // The exact URL the renderer document is served from; IPC is bound to it.
 const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
 
-function loopbackBackendUrl(value: string | undefined): string | undefined {
+/** Validates the configured backend address; returns its origin, or undefined when none is set. */
+export function loopbackBackendUrl(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   // Never include the raw setting in startup diagnostics.
   const invalid = 'DESKI_BACKEND_URL must be a loopback HTTP(S) address.';
@@ -82,7 +85,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
   }
 
   function failStartup(error: unknown): void {
-    console.error('Unable to open Deski:', error);
+    (host.log ?? console).error('Unable to open Deski:', error);
     app.exit(1);
   }
 

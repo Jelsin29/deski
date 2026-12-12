@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { LIMITS } from '../src/shared/limits.ts';
 import {
-  MAX_DOCUMENT_LENGTH,
   findContentProblem,
   formatFileSize,
   readAttachment,
@@ -19,7 +19,7 @@ test('rejects binary, empty and oversized content', async () => {
   const binary = new File([new Uint8Array([0x89, 0x50, 0x00, 0xff])], 'logo.png');
   assert.deepEqual(await readAttachment(binary, 'a1'), { ok: false, name: 'logo.png', problem: 'notText' });
   assert.equal(findContentProblem('   \n'), 'empty');
-  assert.equal(findContentProblem('a'.repeat(MAX_DOCUMENT_LENGTH + 1)), 'tooLarge');
+  assert.equal(findContentProblem('a'.repeat(LIMITS.documentContent + 1)), 'tooLarge');
 });
 
 test('formats file sizes for people', () => {
@@ -29,7 +29,7 @@ test('formats file sizes for people', () => {
 });
 
 test('skips reading files too large to fit in a document', async () => {
-  const huge = { name: 'dump.txt', size: MAX_DOCUMENT_LENGTH * 4 + 1, text: async () => assert.fail('must not read') };
+  const huge = { name: 'dump.txt', size: LIMITS.documentContent * 4 + 1, text: async () => assert.fail('must not read') };
 
   assert.deepEqual(await readAttachment(huge, 'a1'), { ok: false, name: 'dump.txt', problem: 'tooLarge' });
 });
