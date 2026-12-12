@@ -120,7 +120,11 @@ The window keeps context isolation and sandboxing on and Node.js integration and
 webviews off. Navigation, redirects, new windows and permission requests are
 denied. The CSP allows only local scripts, styles and images and denies network
 connections, so all HTTP traffic goes through the main process. IPC handlers
-accept calls only from the bundled `file://` page and validate every payload.
+accept calls only from the bundled `file://` page and validate every payload
+(rejecting `/`, `\`, `.`, and `..` in IDs). The main process scrubs
+`DESKI_PROFILE_TOKEN` from `process.env` at startup, verifies the backend's
+`X-Deski-Server-Proof` on `/api/v1/health` before sending credentials, and sets
+`redirect: 'error'` on all backend HTTP requests.
 Assistant Markdown is HTML-escaped before markup is added; all other text is set
 with `textContent`. API keys are sent to the backend once and never stored by the UI.
 

@@ -21,7 +21,8 @@ uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 The explicit development bind is loopback only. Stop the server with Ctrl-C.
 `GET http://127.0.0.1:8000/api/v1/health` returns HTTP 200 and
 `{"status":"ok"}`. This is a liveness response, not a database or AI readiness
-check. FastAPI's development API docs are at `/docs`.
+check. FastAPI's development API docs are at `/docs`. Trailing-slash redirects
+(`redirect_slashes`) are disabled globally.
 
 Health needs no credential. To enable Chat, History, Documents, Settings, and Tokens, have the trusted
 local launcher generate a fresh URL-safe bearer from at least 32 cryptographically
@@ -227,10 +228,12 @@ and verifies installed health/503 behavior outside the source checkout. Packagin
 uses explicit app discovery and pinned Hatchling; uv now installs the app package
 instead of treating this directory as a non-package project.
 
-`npm run dev` starts this loopback backend and the desktop together with one
-fresh profile bearer shared privately through their process environments. The
-desktop-only command remains `npm run dev:desktop` and needs a separately
-configured backend and matching `DESKI_PROFILE_TOKEN`. Read [tooling details](../../docs/development-tooling.md)
+`npm run dev` starts this loopback backend on an ephemeral port (unless
+`DESKI_BACKEND_PORT` is set) and the desktop together with one fresh profile
+bearer shared privately through their process environments, after building the
+desktop bundle without the token. The desktop-only command remains
+`npm run dev:desktop` and needs a separately configured backend and matching
+`DESKI_PROFILE_TOKEN`. Read [tooling details](../../docs/development-tooling.md)
 for exact commands, lifecycle guarantees, packaging limits, and unverified platforms.
 
 ## Responsibility boundaries

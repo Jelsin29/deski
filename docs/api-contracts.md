@@ -6,10 +6,15 @@ Chat, History, Documents, and Settings require local SQLite and a configured
 profile bearer on every read and write.
 Send it only in the `Authorization: Bearer …` header over loopback. Missing or
 invalid authorization for an available profile returns HTTP 401 with
-`WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`.
+`WWW-Authenticate: Bearer` and `{"detail":"Profile authorization required"}`;
+for body-bearing routes this check runs before buffering or parsing the request
+body. `GET /health` is public and, when given a 32–128 character URL-safe
+`X-Deski-Challenge` header on a configured profile, responds with an HMAC-SHA256
+`X-Deski-Server-Proof` header so the desktop can verify the backend before
+sending the profile bearer or provider keys.
 Missing or invalid server configuration uses the same service-specific 503 as
 unavailable storage. Tokens also require the profile bearer but do not require
-SQLite; their distinct error bodies are defined below. Health is public.
+SQLite; their distinct error bodies are defined below.
 Provider credential verification and document indexing are not implemented.
 
 ## Operations
@@ -221,7 +226,8 @@ HEAD, OPTIONS, PATCH, TRACE, and CONNECT (HEAD has no body). They never redirect
 emit `Location`, or invoke token dependencies/services, including when query strings
 contain secrets.
 The collection guard matches slash-only suffixes, leaving provider routes intact.
-Non-token slash-routing behavior is unchanged.
+FastAPI `redirect_slashes` is disabled globally, so trailing-slash paths never
+emit `307` redirects or `Location` headers.
 
 Token routes alone replace validation errors (including malformed JSON and
 invalid provider paths) with HTTP 422 `{"detail":"Invalid token request"}`.
