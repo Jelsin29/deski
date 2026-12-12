@@ -15,6 +15,8 @@ import {
   parseChatId,
   parseDocumentId,
   parseDocumentRequest,
+  parsePanelExpand,
+  parsePanelHold,
   parseSettingsPatch,
   parseTokenUpdate,
   parseWindowOffset,
@@ -35,6 +37,9 @@ export interface WindowHost {
   moveWindow(sender: WebContents, offset: WindowOffset): void;
   activateDot(sender: WebContents): void;
   dropDot(sender: WebContents): void;
+  hidePanel(sender: WebContents): void;
+  expandPanel(sender: WebContents, chatId: string | null): void;
+  holdPanel(sender: WebContents, held: boolean): void;
   activity: BackendActivity;
 }
 
@@ -105,6 +110,18 @@ export function registerIpcHandlers(
   });
   handle('dot:drop', noPayload, async (_request, event) => {
     host.dropDot(event.sender);
+    return { ok: true, data: undefined };
+  });
+  handle('panel:hide', noPayload, async (_request, event) => {
+    host.hidePanel(event.sender);
+    return { ok: true, data: undefined };
+  });
+  handle('panel:expand', parsePanelExpand, async ({ chatId }, event) => {
+    host.expandPanel(event.sender, chatId);
+    return { ok: true, data: undefined };
+  });
+  handle('panel:hold', parsePanelHold, async ({ held }, event) => {
+    host.holdPanel(event.sender, held);
     return { ok: true, data: undefined };
   });
 }

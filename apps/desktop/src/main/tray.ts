@@ -6,6 +6,7 @@ export type TrayElectron = Pick<typeof Electron, 'Tray' | 'Menu' | 'nativeImage'
 export interface TrayActions {
   /** The primary gesture: a click on the entry, or its first menu item. */
   activate(): void;
+  openFullWindow(): void;
   toggleDot(): void;
   quit(): void;
 }
@@ -25,6 +26,8 @@ export interface TrayOptions {
   appIconPath: string;
   labels: MainLabels;
   dotVisible: boolean;
+  /** The registered global shortcut, shown beside Open Deski; null when there is none. */
+  shortcut: string | null;
   actions: TrayActions;
 }
 
@@ -40,7 +43,7 @@ const COLOR_TRAY_SIZE = { width: 32, height: 32 };
  */
 export function createTray(
   { Tray, Menu, nativeImage }: TrayElectron,
-  { platform, templateIconPath, appIconPath, labels, dotVisible, actions }: TrayOptions,
+  { platform, templateIconPath, appIconPath, labels, dotVisible, shortcut, actions }: TrayOptions,
 ): TrayHandle {
   let icon: Electron.NativeImage;
   if (platform === 'darwin') {
@@ -54,7 +57,13 @@ export function createTray(
 
   const buildMenu = (dotShown: boolean): Electron.Menu =>
     Menu.buildFromTemplate([
-      { label: labels.openDeski, click: actions.activate },
+      {
+        label: labels.openDeski,
+        click: actions.activate,
+        // Only displayed: the shortcut itself is registered globally, once.
+        ...(shortcut === null ? {} : { accelerator: shortcut, registerAccelerator: false }),
+      },
+      { label: labels.openFullWindow, click: actions.openFullWindow },
       { label: dotShown ? labels.hideDot : labels.showDot, click: actions.toggleDot },
       { type: 'separator' },
       { label: labels.quit, click: actions.quit },

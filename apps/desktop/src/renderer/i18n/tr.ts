@@ -80,6 +80,12 @@ export const tr = {
       dark: 'Koyu',
     },
   },
+  panel: {
+    expand: 'Tam pencerede aç',
+    close: 'Paneli kapat',
+    hintToggle: 'göster veya gizle',
+    hintExpand: 'tam pencere',
+  },
   dot: {
     idle: 'Deski, hızlı sohbeti aç',
     working: 'Deski yanıt yazıyor',

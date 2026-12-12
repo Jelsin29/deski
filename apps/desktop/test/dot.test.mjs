@@ -187,3 +187,16 @@ test('display changes after the window is gone are ignored', async () => {
   assert.equal(window().sent.length, 1);
   assert.equal(dot.owns(window().webContents), false);
 });
+
+test('reports where the dot is only while it is shown', async () => {
+  const { dot, window } = setup();
+  assert.equal(dot.bounds(), null);
+  await dot.open();
+
+  assert.deepEqual(dot.bounds(), { x: 1344, y: 804, width: 72, height: 72 });
+  dot.setVisible(false);
+  assert.equal(dot.bounds(), null);
+  dot.setVisible(true);
+  window().listeners.get('closed')();
+  assert.equal(dot.bounds(), null);
+});

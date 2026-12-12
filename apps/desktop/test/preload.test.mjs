@@ -40,9 +40,10 @@ test('exposes only named operations, never the IPC renderer itself', () => {
   const { api } = build();
 
   assert.deepEqual(Object.keys(api).sort(), [
-    'activateDot', 'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'dropDot', 'getChatMessages',
-    'getSettings', 'getTokenStatus', 'listChats', 'moveWindow', 'onDotState', 'platform', 'saveToken',
-    'streamMessage', 'updateSettings', 'uploadDocument', 'windowMode',
+    'activateDot', 'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'dropDot', 'expandPanel',
+    'getChatMessages', 'getSettings', 'getTokenStatus', 'hidePanel', 'holdPanel', 'listChats', 'moveWindow',
+    'onDotState', 'onOpenChat', 'platform', 'saveToken', 'shortcut', 'streamMessage', 'updateSettings',
+    'uploadDocument', 'windowMode',
   ]);
 });
 
@@ -166,4 +167,42 @@ test('delivers each dot state main sends until unsubscribed', () => {
 
   assert.deepEqual(states, [{ kind: 'working', unread: 0 }]);
   assert.equal(ipc.listeners.has('dot:state'), false);
+});
+
+test.each([
+  [['electron'], null],
+  [['electron', '--deski-shortcut=Alt+Space'], 'Alt+Space'],
+  [['electron', '--deski-shortcut=Ctrl+Alt+Space'], 'Ctrl+Alt+Space'],
+])('reads the registered shortcut from %j as %s', (argv, shortcut) => {
+  assert.equal(build({ argv }).api.shortcut, shortcut);
+});
+
+test('hidePanel, expandPanel and holdPanel invoke their channels', async () => {
+  const { api, ipc } = build();
+
+  await api.hidePanel();
+  await api.expandPanel('chat-1');
+  await api.expandPanel(null);
+  await api.holdPanel(true);
+
+  assert.deepEqual(ipc.invokes, [
+    ['panel:hide', undefined],
+    ['panel:expand', { chatId: 'chat-1' }],
+    ['panel:expand', { chatId: null }],
+    ['panel:hold', { held: true }],
+  ]);
+});
+
+test('delivers each chat main asks to open until unsubscribed', () => {
+  const { api, ipc } = build();
+  const opened = [];
+
+  const stop = api.onOpenChat((chatId) => opened.push(chatId));
+  const listener = ipc.listeners.get('chat:open');
+  listener({}, 'chat-1');
+  listener({}, null);
+  stop();
+
+  assert.deepEqual(opened, ['chat-1', null]);
+  assert.equal(ipc.listeners.has('chat:open'), false);
 });

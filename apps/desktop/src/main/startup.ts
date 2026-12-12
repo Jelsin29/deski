@@ -2,7 +2,7 @@ import type * as Electron from 'electron';
 import type * as NodeFs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { BackendMode, WindowMode } from '../shared/deski-api.js';
+import type { BackendMode, ChatOpenEvent, WindowMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createDot } from './dot.ts';
 import { createDotState } from './dot-state.ts';
@@ -10,13 +10,15 @@ import { createFakeBackendClient } from './fake-backend.ts';
 import { registerIpcHandlers } from './ipc.ts';
 import { mainLabels } from './labels.ts';
 import { createSecureWindow } from './secure-window.ts';
+import { createPanel } from './panel.ts';
+import { registerPanelShortcut } from './shortcut.ts';
 import { createStateFile, type StateFile } from './state-file.ts';
 import { createTray } from './tray.ts';
 
 /** The Electron members the main process uses, injected so tests can supply fakes. */
 export type ElectronMain = Pick<
   typeof Electron,
-  'app' | 'BrowserWindow' | 'nativeTheme' | 'session' | 'ipcMain' | 'Tray' | 'Menu' | 'nativeImage' | 'screen'
+  'app' | 'BrowserWindow' | 'nativeTheme' | 'session' | 'ipcMain' | 'Tray' | 'Menu' | 'nativeImage' | 'screen' | 'globalShortcut'
 >;
 
 /** Process-level inputs, injected for the same reason. */
@@ -38,6 +40,7 @@ const RENDERER_PATH = resolve('../renderer/index.html');
 const PRELOAD_PATH = resolve('../preload/index.cjs');
 const ICON_PATH = resolve('../../assets/icon.png');
 const TRAY_TEMPLATE_PATH = resolve('../../assets/tray/trayTemplate.png');
+const CHAT_OPEN: ChatOpenEvent = 'chat:open';
 // The exact URL the renderer document is served from; IPC is bound to it.
 const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
 
@@ -62,16 +65,18 @@ export function loopbackBackendUrl(value: string | undefined): string | undefine
 }
 
 export function startDeski(electron: ElectronMain, host: HostEnvironment): void {
-  const { app, BrowserWindow, nativeTheme, session, ipcMain, screen } = electron;
+  const { app, BrowserWindow, nativeTheme, session, ipcMain, screen, globalShortcut } = electron;
   const profileToken = host.env.DESKI_PROFILE_TOKEN;
   delete host.env.DESKI_PROFILE_TOKEN;
   // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
   const backendMode: BackendMode = host.argv.includes('--fake-api') ? 'fake' : 'live';
 
   const log = host.log ?? console;
+  // Known once the shortcut is registered, which happens before any panel opens.
+  let shortcut: string | null = null;
   const secureWindow = (mode: WindowMode, options: Electron.BrowserWindowConstructorOptions) =>
     createSecureWindow(
-      { BrowserWindow, preloadPath: PRELOAD_PATH, rendererUrl: RENDERER_URL, backendMode },
+      { BrowserWindow, preloadPath: PRELOAD_PATH, rendererUrl: RENDERER_URL, backendMode, shortcut: () => shortcut },
       mode,
       options,
     );
@@ -93,9 +98,21 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       return window;
     },
   });
+  const panel = createPanel({
+    screen,
+    platform: host.platform,
+    dotBounds: dot.bounds,
+    openWindow: async (options) => {
+      const window = secureWindow('panel', options);
+      await window.loadFile(RENDERER_PATH);
+      return window;
+    },
+    now: Date.now,
+    onShown: () => dotState.acknowledge(),
+  });
   const dotState = createDotState({
-    // Replies are "seen" while the user has the full window in front of them.
-    isAttended: () => mainWindow?.isFocused() ?? false,
+    // Replies are "seen" while the user has the full window or the panel in front of them.
+    isAttended: () => (mainWindow?.isFocused() ?? false) || panel.isVisible(),
     onChange: dot.setState,
   });
 
@@ -158,6 +175,8 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, profileToken);
     const checkBackend = (): void => void backend.health().then(dotState.healthChecked);
     const reopen = (): void => void openFullWindow().catch(failStartup);
+    const togglePanel = (): void =>
+      void panel.toggle().catch((error: unknown) => log.error('Unable to open the panel:', error));
     registerIpcHandlers(backend, ipcMain, RENDERER_URL, {
       moveWindow: (sender, { dx, dy }) => {
         const window = BrowserWindow.fromWebContents(sender);
@@ -169,14 +188,28 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         if (!dot.owns(sender)) return;
         // An offline dot promises to retry the connection when it is clicked.
         if (dotState.get().kind === 'offline') checkBackend();
-        reopen();
+        togglePanel();
       },
       dropDot: (sender) => {
         if (dot.owns(sender)) dot.drop();
       },
+      hidePanel: (sender) => {
+        if (panel.owns(sender)) panel.hide();
+      },
+      expandPanel: (sender, chatId) => {
+        if (!panel.owns(sender)) return;
+        panel.hide();
+        void openFullWindow()
+          .then(() => mainWindow?.webContents.send(CHAT_OPEN, chatId))
+          .catch(failStartup);
+      },
+      holdPanel: (sender, held) => {
+        if (panel.owns(sender)) panel.hold(held);
+      },
       activity: dotState,
     });
     app.dock?.setIcon(ICON_PATH);
+    shortcut = registerPanelShortcut(globalShortcut, host.platform, togglePanel, log);
     await createWindow();
     // The dot is a convenience: failing to open it must not take the app down.
     await dot.open().catch((error: unknown) => log.error('Unable to open the floating dot:', error));
@@ -187,8 +220,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       appIconPath: ICON_PATH,
       labels: mainLabels([app.getLocale()]),
       dotVisible: dot.isVisible(),
+      shortcut,
       actions: {
-        activate: reopen,
+        activate: togglePanel,
+        openFullWindow: reopen,
         toggleDot: () => {
           dot.setVisible(!dot.isVisible());
           tray.setDotVisible(dot.isVisible());
@@ -196,7 +231,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         quit: () => app.quit(),
       },
     });
-    app.on('will-quit', () => tray.destroy());
+    app.on('will-quit', () => {
+      tray.destroy();
+      globalShortcut.unregisterAll();
+    });
     app.on('activate', reopen);
   }).catch(failStartup);
 

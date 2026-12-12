@@ -25,6 +25,24 @@ function createBridge(calls, overrides) {
   return {
     platform: 'darwin',
     backendMode: 'fake',
+    windowMode: 'full',
+    shortcut: null,
+    hidePanel: async () => {
+      calls.panel.push(['hide']);
+      return { ok: true, data: undefined };
+    },
+    expandPanel: async (chatId) => {
+      calls.panel.push(['expand', chatId]);
+      return { ok: true, data: undefined };
+    },
+    holdPanel: async (held) => {
+      calls.panel.push(['hold', held]);
+      return { ok: true, data: undefined };
+    },
+    onOpenChat: (listener) => {
+      calls.openChat.push(listener);
+      return () => {};
+    },
     checkHealth: async () => ({ ok: true, data: { status: 'ok' } }),
     getSettings: async () => ({ ok: true, data: { provider: 'openai', model: 'gpt-4o' } }),
     updateSettings: async (patch) => {
@@ -77,7 +95,7 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true, n
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
 
   const alerts = [];
-  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts };
+  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [] };
   createApp(window.document.getElementById('app'), createBridge(calls, overrides), window.localStorage, {
     confirm,
     alert: (message) => alerts.push(message),

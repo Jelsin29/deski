@@ -49,3 +49,37 @@ export function snapToEdge(point: Point, size: Size, workArea: Rectangle): Point
   const middle = workArea.x + workArea.width / 2;
   return { x: center < middle ? left : right, y: inside.y };
 }
+
+/** The compact panel, as drawn in the design. */
+export const PANEL_SIZE: Size = { width: 380, height: 500 };
+
+const PANEL_GAP = 8;
+const CORNER_MARGIN = { x: 16, y: 8 };
+
+/**
+ * The panel opens on the side of the dot with more room, so it flips to the
+ * dot's left near the right edge of the screen. It lines up with the dot's
+ * bottom edge when the dot is in the lower half of the screen and with its
+ * top edge otherwise, then is pulled back inside the work area.
+ */
+export function panelBesideDot(dot: Rectangle, panel: Size, workArea: Rectangle): Point {
+  const opensLeft = dot.x + dot.width / 2 > workArea.x + workArea.width / 2;
+  const opensUp = dot.y + dot.height / 2 > workArea.y + workArea.height / 2;
+  return clampToWorkArea(
+    {
+      x: opensLeft ? dot.x - PANEL_GAP - panel.width : dot.x + dot.width + PANEL_GAP,
+      y: opensUp ? dot.y + dot.height - panel.height : dot.y,
+    },
+    panel,
+    workArea,
+  );
+}
+
+/** With no dot to sit beside, the panel drops from the top-right, where menu bar and tray entries live. */
+export function panelInCorner(panel: Size, workArea: Rectangle): Point {
+  return clampToWorkArea(
+    { x: workArea.x + workArea.width - panel.width - CORNER_MARGIN.x, y: workArea.y + CORNER_MARGIN.y },
+    panel,
+    workArea,
+  );
+}

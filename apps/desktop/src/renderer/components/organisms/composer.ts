@@ -17,6 +17,8 @@ const MAX_INPUT_HEIGHT_PX = 200;
 
 export interface ComposerHandlers {
   onSubmit(text: string, attachments: PendingAttachment[]): void;
+  /** The native file picker opened (true) or closed by a choice or a cancel (false). */
+  onFilePicker?(open: boolean): void;
 }
 
 export interface ComposerView {
@@ -48,7 +50,7 @@ export function createComposer(
   const fileInput = h('input', {
     className: 'visually-hidden',
     attrs: { type: 'file', multiple: true, accept: ACCEPTED_FILE_TYPES, tabindex: '-1', 'aria-hidden': 'true' },
-    on: { change: onFilesChosen },
+    on: { change: onFilesChosen, cancel: () => handlers.onFilePicker?.(false) },
   });
   const chips = h('div', { className: 'composer__attachments', attrs: { hidden: true } });
   const problems = h('div', { className: 'composer__problems' });
@@ -63,7 +65,7 @@ export function createComposer(
         chips,
         textarea,
         h('div', { className: 'composer__actions' }, [
-          iconButton({ icon: 'paperclip', label: t.chat.attach, onClick: () => fileInput.click() }),
+          iconButton({ icon: 'paperclip', label: t.chat.attach, onClick: openFilePicker }),
           fileInput,
           sendButton,
         ]),
@@ -98,7 +100,13 @@ export function createComposer(
     }
   }
 
+  function openFilePicker(): void {
+    handlers.onFilePicker?.(true);
+    fileInput.click();
+  }
+
   function onFilesChosen(): void {
+    handlers.onFilePicker?.(false);
     void addFiles(fileInput.files ?? []);
     fileInput.value = ''; // Allows choosing the same file again.
   }

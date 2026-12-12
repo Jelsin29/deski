@@ -17,9 +17,11 @@ const flush = async () => {
  * A fake Electron that owns everything one boot records, so no state is shared
  * between tests: its windows, registered IPC handlers, app handlers and exits.
  */
-function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale = 'en-US', displays }) {
+function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale = 'en-US', displays, shortcutTaken = false }) {
   const state = {
     trays: [],
+    shortcuts: [],
+    shortcutsCleared: 0,
     screenHandlers: new Map(),
     windows: [],
     ipcHandlers: new Map(),
@@ -96,6 +98,11 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
 
     show() {
       this.shown = true;
+      this.visibleNow = true;
+    }
+
+    isVisible() {
+      return this.visibleNow === true;
     }
 
     getBounds() {
@@ -113,10 +120,12 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
 
     showInactive() {
       this.inactiveShows += 1;
+      this.visibleNow = true;
     }
 
     hide() {
       this.hidden += 1;
+      this.visibleNow = false;
     }
 
     setVisibleOnAllWorkspaces(...args) {
@@ -179,7 +188,17 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
         this.destroyed = true;
       }
     },
+    globalShortcut: {
+      register: (accelerator, handler) => {
+        if (shortcutTaken === 'throw') throw new Error('invalid');
+        state.shortcuts.push([accelerator, handler]);
+        return !shortcutTaken;
+      },
+      unregisterAll: () => (state.shortcutsCleared += 1),
+    },
     screen: {
+      getCursorScreenPoint: () => ({ x: 700, y: 400 }),
+      getDisplayNearestPoint: () => displays[0],
       getAllDisplays: () => displays,
       getPrimaryDisplay: () => displays[0],
       getDisplayMatching: (bounds) => displays.find(({ workArea: a }) => bounds.x >= a.x && bounds.x < a.x + a.width) ?? displays[0],
@@ -206,11 +225,12 @@ async function boot({
   loadFileError,
   dotLoadError,
   locale,
+  shortcutTaken,
   files = {},
   displays = DISPLAYS,
   ready = () => Promise.resolve(),
 } = {}) {
-  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale, displays });
+  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale, displays, shortcutTaken });
   const errors = [];
   const written = [];
   const fs = {
@@ -233,8 +253,10 @@ async function boot({
   });
   await flush();
   const fullWindows = () => state.windows.filter((window) => window.options.webPreferences.additionalArguments.includes('--deski-window-mode=full'));
-  const dotWindow = () => state.windows.find((window) => window.options.webPreferences.additionalArguments.includes('--deski-window-mode=dot'));
-  return { ...state, state, errors, files, written, fullWindows, dotWindow, window: fullWindows()[0] };
+  const inMode = (mode) => state.windows.find((window) => window.options.webPreferences.additionalArguments.includes(`--deski-window-mode=${mode}`));
+  const dotWindow = () => inMode('dot');
+  const panelWindow = () => inMode('panel');
+  return { ...state, state, errors, files, written, fullWindows, dotWindow, panelWindow, window: fullWindows()[0] };
 }
 
 const DISPLAYS = [
@@ -447,7 +469,7 @@ test('live mode defaults to the local backend without a token', async () => {
 test('--fake-api answers from the built-in stand-in and tells the renderer', async () => {
   const { ipcHandlers, window } = await boot({ argv: ['--fake-api'] });
 
-  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=full']);
+  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=full', '--deski-shortcut=Alt+Space']);
   assert.deepEqual(await ipcHandlers.get('settings:get')(trusted), {
     ok: true,
     data: { provider: 'openai', model: 'gpt-5' },
@@ -457,7 +479,7 @@ test('--fake-api answers from the built-in stand-in and tells the renderer', asy
 test('live mode tells the renderer it talks to the real backend', async () => {
   const { window } = await boot();
 
-  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=live', '--deski-window-mode=full']);
+  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=live', '--deski-window-mode=full', '--deski-shortcut=Alt+Space']);
 });
 
 // --- appearance ----------------------------------------------------------
@@ -600,14 +622,14 @@ test('the tray icon is the template glyph on macOS and the app icon elsewhere', 
 test('the tray menu is localized', async () => {
   const { trays } = await boot({ platform: 'linux', locale: 'es-419' });
 
-  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir Deski', 'Ocultar el punto flotante', undefined, 'Salir de Deski']);
+  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir Deski', 'Abrir ventana completa', 'Ocultar el punto flotante', undefined, 'Salir de Deski']);
 });
 
-test('activating the tray brings the open window to the front', async () => {
-  const { trays, fullWindows, window } = await boot();
+test('opening the full window from the tray menu brings the open window to the front', async () => {
+  const { trays, fullWindows, window } = await boot({ platform: 'linux' });
   window.minimized = true;
 
-  trays[0].handlers.get('click')();
+  trays[0].contextMenu.template[1].click();
 
   assert.equal(fullWindows().length, 1);
   assert.equal(window.minimized, false);
@@ -615,20 +637,20 @@ test('activating the tray brings the open window to the front', async () => {
   assert.equal(window.focused, 1);
 });
 
-test('activating the tray does not restore a window that is not minimized', async () => {
-  const { trays, window } = await boot();
+test('opening the full window from the tray menu does not restore a window that is not minimized', async () => {
+  const { trays, window } = await boot({ platform: 'linux' });
 
-  trays[0].handlers.get('click')();
+  trays[0].contextMenu.template[1].click();
 
   assert.equal(window.minimized, false);
   assert.equal(window.focused, 1);
 });
 
-test('activating the tray reopens the window the user closed', async () => {
-  const { trays, fullWindows, window } = await boot();
+test('the tray menu reopens the full window the user closed', async () => {
+  const { trays, fullWindows, window } = await boot({ platform: 'linux' });
   window.close();
 
-  trays[0].handlers.get('click')();
+  trays[0].contextMenu.template[1].click();
   await flush();
 
   assert.equal(fullWindows().length, 1);
@@ -638,7 +660,7 @@ test('activating the tray reopens the window the user closed', async () => {
 test('quitting from the tray quits the app', async () => {
   const { trays, state } = await boot({ platform: 'linux' });
 
-  trays[0].contextMenu.template[3].click();
+  trays[0].contextMenu.template[4].click();
 
   assert.equal(state.quits, 1);
 });
@@ -652,11 +674,11 @@ test('removes the tray entry when the app is about to quit', async () => {
 });
 
 test('a window that cannot reopen from the tray is reported and exits', async () => {
-  const { state, trays, window, exitCodes, errors } = await boot();
+  const { state, trays, window, exitCodes, errors } = await boot({ platform: 'linux' });
   state.loadFileError = new Error('gone');
   window.close();
 
-  trays[0].handlers.get('click')();
+  trays[0].contextMenu.template[1].click();
   await flush();
 
   assert.deepEqual(exitCodes, [1]);
@@ -671,7 +693,7 @@ test('opens the floating dot as a second window running the same renderer in dot
   const { dotWindow, window } = await boot({ argv: ['--fake-api'] });
 
   const dot = dotWindow();
-  assert.deepEqual(dot.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=dot']);
+  assert.deepEqual(dot.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=dot', '--deski-shortcut=Alt+Space']);
   assert.equal(dot.loadedFile, rendererFile);
   assert.notEqual(dot, window);
   assert.equal(dot.inactiveShows, 1);
@@ -680,9 +702,11 @@ test('opens the floating dot as a second window running the same renderer in dot
 
 // S9: every window, whatever its mode, keeps the same hardening.
 test('every window keeps the sandbox, isolation and navigation restrictions', async () => {
-  const { windows } = await boot();
+  const { windows, state } = await boot();
+  state.shortcuts[0][1]();
+  await flush();
 
-  assert.equal(windows.length, 2);
+  assert.equal(windows.length, 3);
   for (const window of windows) {
     const { contextIsolation, nodeIntegration, sandbox, webviewTag, preload } = window.options.webPreferences;
     assert.deepEqual({ contextIsolation, nodeIntegration, sandbox, webviewTag }, { contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: false });
@@ -723,22 +747,30 @@ test('opens the dot where it was left', async () => {
   assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [3000, 300]);
 });
 
-test('a click on the dot opens the full window', async () => {
-  const { ipcHandlers, dotWindow, window } = await boot({ argv: ['--fake-api'] });
+test('a click on the dot opens the panel beside it, and a second click closes it', async () => {
+  const { ipcHandlers, dotWindow, panelWindow, window } = await boot({ argv: ['--fake-api'] });
+  const click = async () => {
+    await ipcHandlers.get('dot:activate')({ ...trusted, sender: dotWindow().webContents });
+    await flush();
+  };
 
-  await ipcHandlers.get('dot:activate')({ ...trusted, sender: dotWindow().webContents });
+  await click();
+  assert.equal(panelWindow().visibleNow, true);
+  assert.deepEqual(panelWindow().position, [956, 376]);
+  await click();
 
-  assert.equal(window.focused, 1);
+  assert.equal(panelWindow().visibleNow, false);
+  assert.equal(window.focused, 0);
 });
 
 test('dot:activate and dot:drop from any other window are ignored', async () => {
-  const { ipcHandlers, window, written } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, window, written, panelWindow } = await boot({ argv: ['--fake-api'] });
   const sender = window.webContents;
 
   await ipcHandlers.get('dot:activate')({ ...trusted, sender });
   await ipcHandlers.get('dot:drop')({ ...trusted, sender });
 
-  assert.equal(window.focused, 0);
+  assert.equal(panelWindow(), undefined);
   assert.deepEqual(written, []);
 });
 
@@ -757,17 +789,17 @@ test('dropping the dot snaps it to an edge and remembers its place on that displ
 
 test('the tray offers to hide the dot, and the choice survives a restart', async () => {
   const first = await boot({ platform: 'linux', argv: ['--fake-api'] });
-  assert.equal(first.trays[0].contextMenu.template[1].label, 'Hide floating dot');
+  assert.equal(first.trays[0].contextMenu.template[2].label, 'Hide floating dot');
 
-  first.trays[0].contextMenu.template[1].click();
+  first.trays[0].contextMenu.template[2].click();
 
   assert.equal(first.dotWindow().hidden, 1);
-  assert.equal(first.trays[0].contextMenu.template[1].label, 'Show floating dot');
+  assert.equal(first.trays[0].contextMenu.template[2].label, 'Show floating dot');
   const second = await boot({ platform: 'linux', argv: ['--fake-api'], files: first.files });
   assert.equal(second.dotWindow().inactiveShows, 0);
-  assert.equal(second.trays[0].contextMenu.template[1].label, 'Show floating dot');
+  assert.equal(second.trays[0].contextMenu.template[2].label, 'Show floating dot');
 
-  second.trays[0].contextMenu.template[1].click();
+  second.trays[0].contextMenu.template[2].click();
 
   assert.equal(second.dotWindow().inactiveShows, 1);
 });
@@ -885,4 +917,197 @@ test.each([
   window.close();
 
   assert.equal(state.quits, quits ? 1 : 0);
+});
+
+// --- compact panel and shortcut ------------------------------------------
+
+test('registers Alt+Space on macOS and Linux and Ctrl+Alt+Space on Windows', async () => {
+  const mac = await boot({ platform: 'darwin' });
+  const linux = await boot({ platform: 'linux' });
+  const win = await boot({ platform: 'win32' });
+
+  assert.deepEqual([mac, linux, win].map(({ shortcuts }) => shortcuts[0][0]), ['Alt+Space', 'Alt+Space', 'Ctrl+Alt+Space']);
+});
+
+test('the shortcut toggles the panel, which opens lazily in its own hardened window', async () => {
+  const { shortcuts, windows, panelWindow } = await boot({ argv: ['--fake-api'] });
+  assert.equal(panelWindow(), undefined);
+
+  shortcuts[0][1]();
+  await flush();
+
+  const panel = panelWindow();
+  assert.equal(windows.length, 3);
+  assert.deepEqual(panel.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=panel', '--deski-shortcut=Alt+Space']);
+  assert.equal(panel.loadedFile, rendererFile);
+  assert.equal(panel.visibleNow, true);
+
+  shortcuts[0][1]();
+  assert.equal(panel.visibleNow, false);
+});
+
+test('a shortcut that cannot be registered is reported, not fatal, and is not advertised to the renderer', async () => {
+  const { errors, exitCodes, window, trays } = await boot({ shortcutTaken: true, platform: 'linux' });
+
+  assert.deepEqual(errors, [['Unable to register the global shortcut Alt+Space; another app may be using it.']]);
+  assert.deepEqual(exitCodes, []);
+  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=live', '--deski-window-mode=full']);
+  assert.equal('accelerator' in trays[0].contextMenu.template[0], false);
+});
+
+test('the tray menu shows the shortcut that was registered', async () => {
+  const { trays } = await boot({ platform: 'linux' });
+
+  assert.equal(trays[0].contextMenu.template[0].accelerator, 'Alt+Space');
+});
+
+test('releases the global shortcut when the app is about to quit', async () => {
+  const { appHandlers, state } = await boot();
+
+  appHandlers.get('will-quit')();
+
+  assert.equal(state.shortcutsCleared, 1);
+});
+
+test('a click on the tray toggles the panel, and Open Deski in its menu opens it', async () => {
+  const mac = await boot({ platform: 'darwin', argv: ['--fake-api'] });
+
+  mac.trays[0].handlers.get('click')();
+  await flush();
+  assert.equal(mac.panelWindow().visibleNow, true);
+
+  const linux = await boot({ platform: 'linux', argv: ['--fake-api'] });
+  linux.trays[0].contextMenu.template[0].click();
+  await flush();
+  assert.equal(linux.panelWindow().visibleNow, true);
+});
+
+test('the panel opens in the corner when the dot is hidden', async () => {
+  const files = { [DOT_FILE]: JSON.stringify({ hidden: true }) };
+  const { shortcuts, panelWindow } = await boot({ files });
+
+  shortcuts[0][1]();
+  await flush();
+
+  assert.deepEqual(panelWindow().position, [1044, 33]);
+});
+
+test('a panel that cannot open is reported and the app stays up', async () => {
+  const { shortcuts, state, errors, exitCodes } = await boot();
+  const failure = new Error('no renderer');
+  state.loadFileError = failure;
+
+  shortcuts[0][1]();
+  await flush();
+
+  assert.deepEqual(errors.at(-1), ['Unable to open the panel:', failure]);
+  assert.deepEqual(exitCodes, []);
+});
+
+async function withPanel(options = { argv: ['--fake-api'] }) {
+  const booted = await boot(options);
+  booted.shortcuts[0][1]();
+  await flush();
+  const sender = booted.panelWindow().webContents;
+  const call = (channel, payload) => booted.ipcHandlers.get(channel)({ ...trusted, sender }, payload);
+  return { ...booted, sender, call };
+}
+
+test('panel:hide from the panel hides it', async () => {
+  const { call, panelWindow } = await withPanel();
+
+  await call('panel:hide');
+
+  assert.equal(panelWindow().visibleNow, false);
+});
+
+test('panel:expand hides the panel and shows the full window on that chat', async () => {
+  const { call, panelWindow, window } = await withPanel();
+  window.minimized = true;
+
+  await call('panel:expand', { chatId: 'chat-1' });
+  await flush();
+
+  assert.equal(panelWindow().visibleNow, false);
+  assert.equal(window.minimized, false);
+  assert.equal(window.focused, 1);
+  assert.deepEqual(window.sent.at(-1), ['chat:open', 'chat-1']);
+});
+
+test('panel:expand reopens a closed full window and shows the chat once it has loaded', async () => {
+  const { call, window, fullWindows } = await withPanel();
+  window.close();
+
+  await call('panel:expand', { chatId: null });
+  await flush();
+
+  assert.equal(fullWindows().length, 1);
+  assert.deepEqual(fullWindows()[0].sent.at(-1), ['chat:open', null]);
+});
+
+test('panel:expand that cannot open the window is reported', async () => {
+  const { call, state, window, exitCodes } = await withPanel();
+  window.close();
+  state.loadFileError = new Error('gone');
+
+  await call('panel:expand', { chatId: null });
+  await flush();
+
+  assert.deepEqual(exitCodes, [1]);
+});
+
+test('panel:hold keeps the panel open through the focus a file picker takes, once', async () => {
+  const { call, panelWindow } = await withPanel();
+  const panel = panelWindow();
+
+  await call('panel:hold', { held: true });
+  panel.windowListeners.get('blur')();
+  assert.equal(panel.visibleNow, true);
+  panel.windowListeners.get('blur')();
+
+  assert.equal(panel.visibleNow, false);
+});
+
+test('panel:hide, panel:expand and panel:hold from any other window are ignored', async () => {
+  const { ipcHandlers, window, panelWindow, state } = await withPanel();
+  const sender = window.webContents;
+  const dotSender = state.windows.find((candidate) => candidate !== window && candidate !== panelWindow()).webContents;
+
+  for (const from of [sender, dotSender]) {
+    await ipcHandlers.get('panel:hide')({ ...trusted, sender: from });
+    await ipcHandlers.get('panel:expand')({ ...trusted, sender: from }, { chatId: 'chat-1' });
+    await ipcHandlers.get('panel:hold')({ ...trusted, sender: from }, { held: true });
+  }
+  await flush();
+
+  assert.equal(panelWindow().visibleNow, true);
+  assert.equal(window.focused, 0);
+  assert.deepEqual(window.sent, []);
+  panelWindow().windowListeners.get('blur')();
+  assert.equal(panelWindow().visibleNow, false);
+});
+
+test('IPC from the panel passes the trusted-sender check', async () => {
+  const { ipcHandlers, sender } = await withPanel();
+
+  await assert.rejects(
+    ipcHandlers.get('panel:hide')({ senderFrame: { url: 'file:///tmp/other.html', parent: null }, sender }),
+    /Rejected IPC call on panel:hide/,
+  );
+});
+
+test('a reply streamed while the panel is open is not unread, and opening the panel clears the count', async () => {
+  const { ipcHandlers, shortcuts, dotWindow, window, panelWindow } = await boot({ argv: ['--fake-api'] });
+  window.webContents.isDestroyed = () => false;
+  const stream = () => ipcHandlers.get('chat:stream')({ ...trusted, sender: window.webContents }, { streamId: 's1', chat: { message: 'hi' }, locale: 'en' });
+
+  await stream();
+  assert.equal(dotWindow().sent.at(-1)[1].kind, 'attention');
+  shortcuts[0][1]();
+  await flush();
+  assert.deepEqual(dotWindow().sent.at(-1)[1], { kind: 'idle', unread: 0 });
+
+  await stream();
+  assert.deepEqual(dotWindow().sent.at(-1)[1], { kind: 'idle', unread: 0 });
+  assert.equal(panelWindow().visibleNow, true);
 });

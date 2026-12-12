@@ -81,6 +81,12 @@ export const es: Messages = {
       dark: 'Oscuro',
     },
   },
+  panel: {
+    expand: 'Abrir en ventana completa',
+    close: 'Cerrar panel',
+    hintToggle: 'mostrar u ocultar',
+    hintExpand: 'ventana completa',
+  },
   dot: {
     idle: 'Deski, abrir chat rápido',
     working: 'Deski está respondiendo',

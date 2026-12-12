@@ -138,3 +138,28 @@
   max-width: 640px;
   margin-inline: auto;
 }
+
+/* Compact panel: the chat alone, in a rounded card on a transparent window. */
+
+:root[data-window="panel"],
+:root[data-window="panel"] body {
+  background: transparent;
+}
+
+.app--panel {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+}
+
+.app--panel .app__main {
+  height: 100%;
+}
+
+/* The panel brings its own header and hint. */
+.app--panel .chat-page > .page-header,
+.app--panel .composer__hint {
+  display: none;
+}

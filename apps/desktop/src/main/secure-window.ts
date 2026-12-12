@@ -7,6 +7,8 @@ export interface SecureWindowConfig {
   /** The exact URL of the only document a window may show; reloading it stays allowed. */
   rendererUrl: string;
   backendMode: BackendMode;
+  /** The global shortcut that is registered, once it is, so the renderer can show it. */
+  shortcut(): string | null;
 }
 
 /**
@@ -16,15 +18,20 @@ export interface SecureWindowConfig {
  * caller loads the page. `mode` tells the preload which surface this is.
  */
 export function createSecureWindow(
-  { BrowserWindow, preloadPath, rendererUrl, backendMode }: SecureWindowConfig,
+  { BrowserWindow, preloadPath, rendererUrl, backendMode, shortcut }: SecureWindowConfig,
   mode: WindowMode,
   options: Electron.BrowserWindowConstructorOptions,
 ): Electron.BrowserWindow {
+  const registered = shortcut();
   const window = new BrowserWindow({
     ...options,
     webPreferences: {
       preload: preloadPath,
-      additionalArguments: [`--deski-backend-mode=${backendMode}`, `--deski-window-mode=${mode}`],
+      additionalArguments: [
+        `--deski-backend-mode=${backendMode}`,
+        `--deski-window-mode=${mode}`,
+        ...(registered === null ? [] : [`--deski-shortcut=${registered}`]),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

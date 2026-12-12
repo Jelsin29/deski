@@ -1,7 +1,7 @@
 import type { Chat, ChatMessage } from './chat-history.ts';
 
 // Keep drafts and local history available when backend history cannot be loaded.
-const STORAGE_KEY = 'deski.chats.v1';
+export const CHAT_STORAGE_KEY = 'deski.chats.v1';
 
 export interface ChatStore {
   load(): Chat[];
@@ -41,7 +41,7 @@ export function createChatStore(storage: KeyValueStorage): ChatStore {
   return {
     load() {
       try {
-        const parsed: unknown = JSON.parse(storage.getItem(STORAGE_KEY) ?? '[]');
+        const parsed: unknown = JSON.parse(storage.getItem(CHAT_STORAGE_KEY) ?? '[]');
         return Array.isArray(parsed) ? parsed.map(restoreChat).filter((chat) => chat !== null) : [];
       } catch {
         // Corrupted data must not prevent the app from starting.
@@ -50,7 +50,7 @@ export function createChatStore(storage: KeyValueStorage): ChatStore {
     },
     save(chats) {
       try {
-        storage.setItem(STORAGE_KEY, JSON.stringify(chats));
+        storage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chats));
       } catch (error) {
         console.error('Unable to save chat history:', error);
       }

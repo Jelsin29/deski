@@ -9,6 +9,7 @@ test('boots the app into #app using the preload bridge and local storage', async
   window.deski = {
     platform: 'linux',
     backendMode: 'live',
+    onOpenChat: () => () => {},
     listChats: async () => {
       chatListReads.push(true);
       return { ok: true, data: [] };

@@ -7,7 +7,7 @@ import {
   startPlacement,
   type DotMemory,
 } from './dot-memory.ts';
-import { clampToWorkArea, DOT_WINDOW_SIZE, snapToEdge } from './placement.ts';
+import { clampToWorkArea, DOT_WINDOW_SIZE, snapToEdge, type Rectangle } from './placement.ts';
 import type { StateFile } from './state-file.ts';
 
 export type DotScreen = Pick<Electron.Screen, 'getAllDisplays' | 'getPrimaryDisplay' | 'getDisplayMatching' | 'on'>;
@@ -27,6 +27,8 @@ export interface Dot {
   isVisible(): boolean;
   setVisible(visible: boolean): void;
   setState(state: DotState): void;
+  /** Where the dot is on screen, or null while it is hidden or not open. */
+  bounds(): Rectangle | null;
   /** Whether these web contents are the dot's own. */
   owns(contents: Electron.WebContents): boolean;
   /** Snaps the dot to the nearest edge and remembers where it rests. */
@@ -99,6 +101,7 @@ export function createDot({ screen, platform, file, openWindow }: DotOptions): D
       state = next;
       send();
     },
+    bounds: () => (window !== null && !memory.hidden ? window.getBounds() : null),
     owns: (contents) => window !== null && window.webContents === contents,
     drop() {
       if (window === null) return;

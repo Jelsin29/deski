@@ -51,6 +51,7 @@ vi.mock('electron', () => ({
 
     on() {}
   },
+  globalShortcut: { register: () => true, unregisterAll() {} },
   screen: {
     getAllDisplays: () => [{ id: 1, workArea: { x: 0, y: 0, width: 1440, height: 900 } }],
     getPrimaryDisplay: () => ({ id: 1 }),

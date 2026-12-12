@@ -2,6 +2,8 @@ import type {
   ChatRequest,
   ChatStreamRequest,
   DocumentRequest,
+  PanelExpandRequest,
+  PanelHoldRequest,
   Provider,
   SettingsPatch,
   TokenUpdate,
@@ -81,6 +83,16 @@ const isOffset = (value: unknown): value is number =>
 export function parseWindowOffset(input: unknown): WindowOffset | null {
   if (!isRecord(input) || !isOffset(input.dx) || !isOffset(input.dy)) return null;
   return { dx: input.dx, dy: input.dy };
+}
+
+export function parsePanelExpand(input: unknown): PanelExpandRequest | null {
+  if (!isRecord(input)) return null;
+  if (input.chatId === null) return { chatId: null };
+  return isSafeId(input.chatId) ? { chatId: input.chatId } : null;
+}
+
+export function parsePanelHold(input: unknown): PanelHoldRequest | null {
+  return isRecord(input) && typeof input.held === 'boolean' ? { held: input.held } : null;
 }
 
 export function parseDocumentRequest(input: unknown): DocumentRequest | null {
