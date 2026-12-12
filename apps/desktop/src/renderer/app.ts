@@ -56,7 +56,7 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
 
   // Views
   const sidebar = createSidebar({
-    onNewChat: startNewChat,
+    onNewChat: () => showChat(null),
     onSelectChat: (chatId) => showChat(chatId),
     onDeleteChat: (chatId) => void deleteChat(chatId),
     onOpenSettings: openSettings,
@@ -119,7 +119,7 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     render();
     chatPage.focusComposer();
     const chat = findChat(chatId);
-    if (chat?.remoteId && pendingChatId !== chat.id) void loadRemoteMessages(chat, chat.remoteId);
+    if (chat?.remoteId && pendingChatId !== chat.id) void loadRemoteMessages(chat.id, chat.remoteId);
   }
 
   async function loadRemoteChats(): Promise<void> {
@@ -140,15 +140,13 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     }
   }
 
-  async function loadRemoteMessages(chat: Chat, remoteId: string): Promise<void> {
+  async function loadRemoteMessages(chatId: string, remoteId: string): Promise<void> {
     const result = await api.getChatMessages(remoteId);
-    if (!result.ok || !findChat(chat.id) || pendingChatId === chat.id) return;
-    saveChat(withRemoteMessages(findChat(chat.id)!, result.data));
+    // The chat may have been deleted or started streaming while this loaded.
+    const chat = findChat(chatId);
+    if (!result.ok || !chat || pendingChatId === chatId) return;
+    saveChat(withRemoteMessages(chat, result.data));
     render();
-  }
-
-  function startNewChat(): void {
-    showChat(null);
   }
 
   function openSettings(): void {

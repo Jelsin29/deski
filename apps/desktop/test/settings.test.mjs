@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { modelForProvider } from '../src/renderer/features/settings/providers.ts';
+import { providerOption } from '../src/renderer/features/settings/providers.ts';
 import { loadThemePreference, resolveTheme, saveThemePreference } from '../src/renderer/features/settings/theme.ts';
-
-test('keeps a model that belongs to the provider, otherwise suggests its first model', () => {
-  assert.equal(modelForProvider('openai', 'gpt-5-mini'), 'gpt-5-mini');
-  assert.equal(modelForProvider('anthropic', 'gpt-5-mini'), 'claude-sonnet-5-5');
-});
 
 test('persists the theme preference and falls back to system', () => {
   const data = new Map();
@@ -25,6 +20,6 @@ test('resolves the system preference to a concrete theme', () => {
   assert.equal(resolveTheme('light', true), 'light');
 });
 
-test('rejects unknown providers instead of guessing a model', () => {
-  assert.throws(() => modelForProvider('gemini', ''), /Unknown provider: gemini/);
+test('rejects unknown providers instead of guessing', () => {
+  assert.throws(() => providerOption('gemini'), /Unknown provider: gemini/);
 });

@@ -58,7 +58,6 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
 
   return {
     health: async () => ok({ status: 'ok' }),
-    sendMessage: async ({ message, chat_id, document_ids }) => ok(reply(message, chat_id, document_ids)),
     async streamMessage({ message, chat_id, document_ids }, onDelta) {
       const response = reply(message, chat_id, document_ids);
       for (const chunk of splitIntoChunks(response.message)) {

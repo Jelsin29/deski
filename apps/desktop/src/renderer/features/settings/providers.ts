@@ -32,10 +32,3 @@ export function providerOption(id: Provider): ProviderOption {
   if (!option) throw new Error(`Unknown provider: ${id}`);
   return option;
 }
-
-/** Keeps the current model when it belongs to the provider, else suggests the first. */
-export function modelForProvider(id: Provider, currentModel: string): string {
-  const { models } = providerOption(id);
-  // Every provider lists at least one model.
-  return models.includes(currentModel) ? currentModel : models[0]!;
-}

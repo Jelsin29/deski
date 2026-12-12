@@ -11,14 +11,18 @@ function fakeFetch(status, body) {
   return { calls, fetchImpl };
 }
 
-test('sends chat requests as JSON to the versioned API', async () => {
-  const { calls, fetchImpl } = fakeFetch(200, { chat_id: 'c1', message: 'Merhaba' });
+test('streams chat requests as JSON to the versioned API', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    return new Response('event: start\ndata: {"chat_id":"c1"}\n\nevent: done\ndata: {"message_id":"m1"}\n\n', SSE);
+  };
   const client = createBackendClient('http://backend.test', fetchImpl);
 
-  const result = await client.sendMessage({ message: 'Selam', chat_id: null });
+  const result = await client.streamMessage({ message: 'Selam', chat_id: null }, () => {});
 
-  assert.deepEqual(result, { ok: true, data: { chat_id: 'c1', message: 'Merhaba' } });
-  assert.equal(calls[0].url, 'http://backend.test/api/v1/chat');
+  assert.deepEqual(result, { ok: true, data: { chat_id: 'c1', message_id: 'm1', message: '' } });
+  assert.equal(calls[0].url, 'http://backend.test/api/v1/chat/stream');
   assert.equal(calls[0].init.method, 'POST');
   assert.equal(calls[0].init.body, JSON.stringify({ message: 'Selam', chat_id: null }));
 });
@@ -129,18 +133,6 @@ test('classifies a streaming endpoint 503 as unavailable', async () => {
     .streamMessage({ message: 'Selam' }, () => {});
 
   assert.deepEqual(result, { ok: false, error: { kind: 'unavailable', status: 503, detail: 'Chat service unavailable' } });
-});
-
-test('reports unwired services as unavailable with their detail', async () => {
-  const { fetchImpl } = fakeFetch(503, { detail: 'Chat service unavailable' });
-  const client = createBackendClient('http://backend.test', fetchImpl);
-
-  const result = await client.sendMessage({ message: 'Selam', chat_id: null });
-
-  assert.deepEqual(result, {
-    ok: false,
-    error: { kind: 'unavailable', status: 503, detail: 'Chat service unavailable' },
-  });
 });
 
 test('reports network failures as offline', async () => {
@@ -265,10 +257,10 @@ test('treats a non-JSON success body as an empty payload and keeps the error sta
 });
 
 // The stream deadline is inactivity-based: the wait restarts on every received
-// byte, so a progressing stream may outlive the legacy whole-stream deadline.
+// byte, so a progressing stream may outlive one deadline in total.
 const enc = new TextEncoder();
 const SSE = { headers: { 'Content-Type': 'text/event-stream' } };
-const TIMEOUT_FAILURE = { ok: false, error: { kind: 'failed', status: null, detail: 'stream-idle-timeout' } };
+const TIMEOUT_FAILURE = { ok: false, error: { kind: 'timeout', status: null, detail: null } };
 
 // Sends `first` (if any) and then goes silent until its fetch signal aborts,
 // the way a real fetch breaks the response body when a deadline fires.
@@ -283,17 +275,8 @@ const stallingBody = (signal, first) => new ReadableStream({
   },
 });
 
-test('keeps a stream alive while it keeps producing deltas beyond the legacy deadline', async () => {
+test('keeps a stream alive while it keeps producing deltas beyond one deadline', async () => {
   vi.useFakeTimers();
-  // The legacy deadline was AbortSignal.timeout, a native timer fake timers
-  // cannot reach; patching it onto the fake clock makes the rule observable
-  // and guards against reintroducing a whole-stream deadline.
-  const realSignalTimeout = AbortSignal.timeout;
-  AbortSignal.timeout = (ms) => {
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), ms);
-    return controller.signal;
-  };
   try {
     const result = await stream(async (_url, init) => new Response(new ReadableStream({
       async start(controller) {
@@ -317,7 +300,6 @@ test('keeps a stream alive while it keeps producing deltas beyond the legacy dea
     }), SSE));
     assert.deepEqual(result, { ok: true, data: { chat_id: 'c1', message_id: 'm1', message: 'bir iki üç ' } });
   } finally {
-    AbortSignal.timeout = realSignalTimeout;
     vi.useRealTimers();
   }
 });
@@ -403,8 +385,7 @@ test('keeps the same deadline over delayed headers and the first byte, then rest
   }
 });
 
-// The old whole-call deadline also bounded the error-body read after the
-// headers arrived. A backend that sends a non-2xx status but withholds the
+// The deadline also bounds the error-body read after the headers arrived. A backend that sends a non-2xx status but withholds the
 // body must still be cut, keeping the classification by status.
 test('cuts a stalled HTTP error response body and keeps the status classification', async () => {
   vi.useFakeTimers();

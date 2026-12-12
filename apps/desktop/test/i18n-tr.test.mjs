@@ -10,5 +10,5 @@ test('formats attachment problems with the file name', () => {
 });
 
 test('explains a reply stream that went silent', () => {
-  assert.equal(tr.errors.streamTimeout, 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.');
+  assert.equal(tr.errors.timeout, 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.');
 });
