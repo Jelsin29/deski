@@ -24,10 +24,15 @@ class SensitiveDataFilter(logging.Filter):
         return True
 
 
+def resolve_level(env: Mapping[str, str]) -> int:
+    """Log level named by DESKI_LOG_LEVEL; unknown or missing names mean INFO."""
+    name = env.get("DESKI_LOG_LEVEL", "INFO").upper()
+    return getattr(logging, name, logging.INFO)
+
+
 @functools.cache
 def _configure_deski_logger() -> None:
-    level_name = os.getenv("DESKI_LOG_LEVEL", "INFO").upper()
-    level = getattr(logging, level_name, logging.INFO)
+    level = resolve_level(os.environ)
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(
         logging.Formatter(

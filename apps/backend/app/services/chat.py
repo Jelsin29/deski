@@ -1,5 +1,5 @@
 from asyncio import to_thread
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,7 +10,7 @@ from uuid import uuid4
 from anyio.lowlevel import checkpoint
 from pydantic import ValidationError
 
-from app.api.v1.contracts import (
+from app.domain import (
     MAX_ASSISTANT_CHARS,
     ChatRequest,
     ChatResponse,
@@ -80,10 +80,8 @@ def _with_attachments(message: str, documents: list[Document]) -> str:
 
 
 def _history_messages(history: list[HistoryMessage]) -> list[dict[str, str]]:
-    return [
-        {"role": item.role, "content": item.content}
-        for item in sorted(history, key=lambda item: item.created_at)
-    ]
+    # LocalHistory already returns messages in chronological order.
+    return [{"role": item.role, "content": item.content} for item in history]
 
 
 def _turn_messages(
@@ -103,6 +101,8 @@ class LocalChat:
         documents: LocalDocuments,
         credentials: Mapping[Provider, ProviderCredentials],
         providers: Mapping[Provider, ChatProvider],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        new_id: Callable[[], str] = lambda: uuid4().hex,
     ) -> None:
         self.history = history
         self.turns = turns
@@ -110,6 +110,8 @@ class LocalChat:
         self.documents = documents
         self.credentials = credentials
         self.providers = providers
+        self.now = now
+        self.new_id = new_id
 
     async def prepare(self, payload: ChatRequest) -> PreparedTurn:
         documents = await self.documents.resolve(payload.document_ids)
@@ -120,7 +122,7 @@ class LocalChat:
         )
         settings = await self.settings.get()
         return PreparedTurn(
-            chat_id=payload.chat_id or uuid4().hex,
+            chat_id=payload.chat_id or self.new_id(),
             request=payload,
             documents=documents,
             messages=_turn_messages(history, payload.message, documents),
@@ -137,13 +139,13 @@ class LocalChat:
     async def finish(self, turn: PreparedTurn, content: str) -> ChatResponse:
         try:
             result = ChatResponse(
-                chat_id=turn.chat_id, message_id=uuid4().hex, message=content
+                chat_id=turn.chat_id, message_id=self.new_id(), message=content
             )
         except ValidationError:
             raise ChatUnavailable from None
-        timestamp = datetime.now(UTC)
+        timestamp = self.now()
         user = HistoryMessage(
-            message_id=uuid4().hex,
+            message_id=self.new_id(),
             role="user",
             content=turn.request.message,
             created_at=timestamp,

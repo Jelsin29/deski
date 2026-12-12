@@ -2,7 +2,6 @@ from asyncio import to_thread
 from contextlib import asynccontextmanager
 from os import getenv
 from pathlib import Path
-from re import fullmatch
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -14,13 +13,14 @@ from app.api.v1.dependencies import LocalTokenHTTPService
 from app.api.v1.errors import http_error, unexpected_error, validation_error
 from app.api.v1.router import router as api_router
 from app.core.logging import get_logger
+from app.core.profile_token import valid_profile_token
 from app.core.request_limits import BodyLimitMiddleware
 from app.db.documents import DocumentStore
 from app.db.history import HistoryStore
 from app.db.settings import SettingsStore
 from app.db.sqlite import Database, profile_database_path
 from app.llm.anthropic import AnthropicChatAdapter
-from app.llm.openai import OpenAIChatAdapter
+from app.llm.openai import DEEPSEEK_ENDPOINT, OpenAIChatAdapter
 from app.services import StorageUnavailable
 from app.services.chat import LocalChat
 from app.services.credentials import ProviderCredentials
@@ -29,12 +29,6 @@ from app.services.history import LocalHistory
 from app.services.settings import LocalSettings
 
 logger = get_logger("main")
-
-
-def _valid_profile_token(token: str | None) -> str | None:
-    if token and fullmatch(r"[A-Za-z0-9_-]{43,}", token):
-        return token
-    return None
 
 
 def create_app(
@@ -47,7 +41,7 @@ def create_app(
         Provider.openai: OpenAIChatAdapter(transport=provider_transport),
         Provider.anthropic: AnthropicChatAdapter(transport=provider_transport),
         Provider.deepseek: OpenAIChatAdapter(
-            endpoint="https://api.deepseek.com/chat/completions",
+            endpoint=DEEPSEEK_ENDPOINT,
             transport=provider_transport,
         ),
     }
@@ -108,7 +102,7 @@ def create_app(
         },
     )
     application.add_middleware(BodyLimitMiddleware)
-    application.state.profile_token = _valid_profile_token(profile_token)
+    application.state.profile_token = valid_profile_token(profile_token)
     application.state.token_service = LocalTokenHTTPService(credentials)
     application.include_router(api_router, prefix="/api/v1")
     return application

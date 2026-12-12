@@ -17,6 +17,7 @@ from app.api.v1.contracts import (
     TokenRequest,
     TokenResponse,
 )
+from app.core.credentials import is_bearer_credential
 from app.llm.common import (
     ProviderAuthError,
     ProviderError,
@@ -25,7 +26,7 @@ from app.llm.common import (
 )
 from app.services import StorageUnavailable
 from app.services.chat import ChatUnavailable, CredentialUnavailable
-from app.services.credentials import ProviderCredentials, is_bearer_credential
+from app.services.credentials import ProviderCredentials
 from app.services.documents import UnknownDocument
 from app.services.history import ChatNotFound
 

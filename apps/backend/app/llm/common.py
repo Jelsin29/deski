@@ -9,23 +9,34 @@ from contextlib import (
     aclosing,
     asynccontextmanager,
 )
+from dataclasses import dataclass
 from time import monotonic
 from urllib.parse import urlsplit
 
 import httpx
 
-from app.services.credentials import is_bearer_credential
+from app.core.credentials import is_bearer_credential
 
-# Intentional budgets for interactive chat: httpx's defaults (5s per read)
-# expire legitimate completions, so every outbound call gets a finite connect,
-# per-read inactivity and overall operation budget. Failures stay generic and
-# requests are never retried automatically (a retry would re-spend provider
-# credit on an operation the caller may not want repeated).
-CONNECT_TIMEOUT_SECONDS = 10.0
-READ_TIMEOUT_SECONDS = 60.0
-WRITE_TIMEOUT_SECONDS = 30.0
-POOL_TIMEOUT_SECONDS = 10.0
-OPERATION_BUDGET_SECONDS = 300.0
+
+@dataclass(frozen=True)
+class Budgets:
+    """Seconds allowed for each phase of one outbound provider call.
+
+    Intentional for interactive chat: httpx's defaults (5s per read) expire
+    legitimate completions, so every call gets a finite connect, per-read
+    inactivity (read), write, pool and overall operation budget. Failures stay
+    generic and requests are never retried automatically (a retry would
+    re-spend provider credit on an operation the caller may not want repeated).
+    """
+
+    connect: float = 10.0
+    read: float = 60.0
+    write: float = 30.0
+    pool: float = 10.0
+    operation: float = 300.0
+
+
+DEFAULT_BUDGETS = Budgets()
 
 # Bounded failure categories: fixed details without upstream bodies or
 # credentials. Everything outside these categories stays generic.
@@ -68,14 +79,14 @@ def classify_exception(error: BaseException) -> ProviderError:
     return ProviderError()
 
 
-def transport_timeouts() -> httpx.Timeout:
+def transport_timeouts(budgets: Budgets) -> httpx.Timeout:
     """Explicit connect, per-read inactivity, write and pool budgets."""
 
     return httpx.Timeout(
-        connect=CONNECT_TIMEOUT_SECONDS,
-        read=READ_TIMEOUT_SECONDS,
-        write=WRITE_TIMEOUT_SECONDS,
-        pool=POOL_TIMEOUT_SECONDS,
+        connect=budgets.connect,
+        read=budgets.read,
+        write=budgets.write,
+        pool=budgets.pool,
     )
 
 
@@ -184,6 +195,7 @@ async def request_response(
     *,
     endpoint: httpx.URL,
     transport: httpx.AsyncBaseTransport | None,
+    budgets: Budgets,
     credential: str,
     headers: Mapping[str, str],
     body: Mapping[str, object],
@@ -196,7 +208,7 @@ async def request_response(
                 transport=transport,
                 trust_env=False,
                 follow_redirects=False,
-                timeout=transport_timeouts(),
+                timeout=transport_timeouts(budgets),
             )
         )
         try:
@@ -216,12 +228,13 @@ async def request_response(
 async def complete_text(
     response_context: AbstractAsyncContextManager[httpx.Response],
     extract: Callable[[object], str],
+    budgets: Budgets,
 ) -> str:
     """Read one non-streaming response and extract its text within the budget."""
 
     try:
         async with (
-            asyncio.timeout(OPERATION_BUDGET_SECONDS),
+            asyncio.timeout(budgets.operation),
             response_context as response,
         ):
             try:
@@ -240,6 +253,7 @@ async def complete_text(
 async def stream_response(
     response_context: AbstractAsyncContextManager[httpx.Response],
     deltas: Callable[[httpx.Response], AsyncIterator[str]],
+    budgets: Budgets,
 ) -> AsyncIterator[AsyncIterator[str]]:
     async with response_context as response:
         media_type = response.headers.get("content-type", "").partition(";")[0]
@@ -248,6 +262,6 @@ async def stream_response(
         async with aclosing(deltas(response)) as stream:
             yield BoundedDeltas(
                 stream,
-                idle=READ_TIMEOUT_SECONDS,
-                budget=OPERATION_BUDGET_SECONDS,
+                idle=budgets.read,
+                budget=budgets.operation,
             )

@@ -1,7 +1,3 @@
-def is_bearer_credential(value: str) -> bool:
-    return bool(value) and all(33 <= ord(char) <= 126 for char in value)
-
-
 class ProviderCredentials:
     """The current credential for one provider in a running instance."""
 

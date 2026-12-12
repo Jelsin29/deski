@@ -5,7 +5,7 @@ import logging
 import pytest
 
 from app.core import logging as deski_logging
-from app.core.logging import get_logger
+from app.core.logging import get_logger, resolve_level
 
 KEY = "sk-abcdefgh123"
 REDACTED = "sk-REDACTED"
@@ -96,26 +96,29 @@ def test_deski_records_do_not_reach_the_root_logger(fresh_logging):
 
 
 @pytest.mark.parametrize(
-    ("level_name", "shown", "hidden"),
+    ("env", "level"),
     [
-        ("DEBUG", "debug", None),
-        ("debug", "debug", None),
-        ("WARNING", "warning", "info"),
-        ("LOUD", "info", "debug"),
-        (None, "info", "debug"),
+        ({"DESKI_LOG_LEVEL": "DEBUG"}, logging.DEBUG),
+        ({"DESKI_LOG_LEVEL": "debug"}, logging.DEBUG),
+        ({"DESKI_LOG_LEVEL": "WARNING"}, logging.WARNING),
+        ({"DESKI_LOG_LEVEL": "LOUD"}, logging.INFO),
+        ({}, logging.INFO),
     ],
     ids=["debug", "lowercase", "warning", "invalid-falls-back-to-info", "default"],
 )
-def test_log_level_comes_from_the_environment(
-    fresh_logging, capsys, monkeypatch, level_name, shown, hidden
+def test_log_level_comes_from_the_environment(env, level):
+    assert resolve_level(env) == level
+
+
+def test_the_configured_logger_applies_the_environment_level(
+    fresh_logging, capsys, monkeypatch
 ):
-    if level_name is not None:
-        monkeypatch.setenv("DESKI_LOG_LEVEL", level_name)
+    monkeypatch.setenv("DESKI_LOG_LEVEL", "WARNING")
     logger = get_logger("core-test")
 
-    for name in ("debug", "info", "warning"):
-        getattr(logger, name)(f"{name}-line")
+    logger.info("info-line")
+    logger.warning("warning-line")
     output = emitted(capsys)
 
-    assert f"{shown}-line" in output
-    assert hidden is None or f"{hidden}-line" not in output
+    assert "warning-line" in output
+    assert "info-line" not in output

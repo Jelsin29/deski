@@ -40,3 +40,14 @@ def test_one_unknown_id_fails_the_whole_selection(store, documents, unknown_id):
 
     with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
         asyncio.run(documents.resolve(["known", unknown_id]))
+
+
+def test_a_created_document_takes_its_id_from_the_injected_generator(store):
+    documents = LocalDocuments(store, new_id=lambda: "pinned-id")
+
+    document_id = asyncio.run(documents.create("Notes", "text"))
+
+    assert document_id == "pinned-id"
+    assert asyncio.run(documents.resolve(["pinned-id"])) == [
+        Document("pinned-id", "Notes", "text")
+    ]

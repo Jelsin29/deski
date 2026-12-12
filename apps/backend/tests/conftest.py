@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from app.main import app, create_app
+from app.main import create_app
 
 PROFILE_TOKEN = "synthetic-profile-token-for-local-tests-only"
 PROVIDER_KEY = "synthetic-provider-key"
@@ -45,8 +45,14 @@ def unreachable_service():
 
 
 @pytest.fixture
-def api():
-    """Call the module-level app, whose services are not wired, over ASGI.
+def app():
+    """A composed app that never ran its lifespan, so its services are not wired."""
+    return create_app()
+
+
+@pytest.fixture
+def api(app):
+    """Call the unwired app over ASGI.
 
     Server errors come back as responses instead of raising into the test.
     """
@@ -65,14 +71,13 @@ def api():
 
 
 @pytest.fixture
-def override():
-    """Replace one dependency of the module-level app for the current test."""
+def override(app):
+    """Replace one dependency of the unwired app for the current test."""
 
     def install(dependency, fake):
         app.dependency_overrides[dependency] = lambda: fake
 
-    yield install
-    app.dependency_overrides.clear()
+    return install
 
 
 @pytest.fixture

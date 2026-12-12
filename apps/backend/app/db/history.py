@@ -1,8 +1,8 @@
 from sqlite3 import Connection, IntegrityError
 from typing import Any
 
-from app.api.v1.contracts import HistoryMessage
 from app.db.sqlite import Database
+from app.domain import HistoryMessage
 from app.services import StorageUnavailable
 from app.services.history import ChatNotFound
 

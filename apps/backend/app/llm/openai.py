@@ -7,6 +7,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 import httpx
 
 from app.llm.common import (
+    DEFAULT_BUDGETS,
+    Budgets,
     ProviderError,
     complete_text,
     data_events,
@@ -17,6 +19,10 @@ from app.llm.common import (
 from app.llm.common import (
     endpoint as validate_endpoint,
 )
+
+DEFAULT_OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+# DeepSeek speaks the OpenAI Chat Completions protocol at its own endpoint.
+DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 
 
 def _choice(payload: object) -> dict | None:
@@ -66,11 +72,13 @@ class OpenAIChatAdapter:
     def __init__(
         self,
         *,
-        endpoint: str = "https://api.openai.com/v1/chat/completions",
+        endpoint: str = DEFAULT_OPENAI_ENDPOINT,
         transport: httpx.AsyncBaseTransport | None = None,
+        budgets: Budgets = DEFAULT_BUDGETS,
     ) -> None:
         self._endpoint = validate_endpoint(endpoint)
         self._transport = transport
+        self._budgets = budgets
 
     def _request(
         self,
@@ -83,6 +91,7 @@ class OpenAIChatAdapter:
         return request_response(
             endpoint=self._endpoint,
             transport=self._transport,
+            budgets=self._budgets,
             credential=credential,
             headers={"Authorization": f"Bearer {credential}"},
             body={
@@ -100,6 +109,7 @@ class OpenAIChatAdapter:
                 model=model, messages=messages, credential=credential, stream=False
             ),
             _message_content,
+            self._budgets,
         )
 
     @asynccontextmanager
@@ -111,5 +121,6 @@ class OpenAIChatAdapter:
                 model=model, messages=messages, credential=credential, stream=True
             ),
             _deltas,
+            self._budgets,
         ) as deltas:
             yield deltas
