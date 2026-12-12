@@ -14,6 +14,7 @@ EXTRA_ERRORS = {
     ("/api/v1/chat", "post"): {"404", "503"},
     ("/api/v1/chat/stream", "post"): {"404", "503"},
     ("/api/v1/documents", "post"): {"503"},
+    ("/api/v1/documents/{document_id}", "delete"): {"404", "409", "503"},
     ("/api/v1/settings", "get"): {"503"},
     ("/api/v1/settings", "patch"): {"503"},
     ("/api/v1/chats", "get"): {"503"},

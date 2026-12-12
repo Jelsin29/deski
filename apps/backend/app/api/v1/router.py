@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 
 from app.api.v1.contracts import (
     ChatRequest,
@@ -8,6 +8,7 @@ from app.api.v1.contracts import (
     DocumentRequest,
     DocumentResponse,
     ErrorResponse,
+    OpaqueId,
     SettingsPatch,
     SettingsResponse,
 )
@@ -25,6 +26,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.history import router as history_router
 from app.api.v1.streaming import router as streaming_router
 from app.api.v1.tokens import router as token_router
+from app.services.documents import DocumentAttached, DocumentNotFound
 
 router = APIRouter()
 router.include_router(health_router)
@@ -59,6 +61,26 @@ async def documents(
     return DocumentResponse(
         document_id=document_id, document_name=payload.document_name
     )
+
+
+@services.delete(
+    "/documents/{document_id}",
+    tags=["documents"],
+    status_code=204,
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+async def delete_document(
+    document_id: Annotated[OpaqueId, Path()],
+    service: Annotated[DocumentService, Depends(get_document_service)],
+) -> Response:
+    with storage_errors("Document service unavailable"):
+        try:
+            await service.delete(document_id)
+        except DocumentNotFound:
+            raise HTTPException(404, "Document not found") from None
+        except DocumentAttached:
+            raise HTTPException(409, "Document is attached to a chat") from None
+    return Response(status_code=204)
 
 
 @services.get("/settings", tags=["settings"], response_model=SettingsResponse)

@@ -24,6 +24,7 @@ Provider credential verification and document indexing are not implemented.
 | `DELETE /chats/{chat_id}` | Opaque chat ID | HTTP **204**, no body |
 | `GET /tokens` | None | One `provider`/`configured` item each for openai, anthropic, and deepseek; never keys |
 | `POST /documents` | Required `document_name: string`, `content: string` | `document_id: string`, `document_name: string` |
+| `DELETE /documents/{document_id}` | Opaque document ID | HTTP **204**, no body; 404 `{"detail":"Document not found"}`; 409 `{"detail":"Document is attached to a chat"}` |
 | `GET /settings` | None | `provider: Provider`, `model: string` |
 | `PATCH /settings` | `provider: Provider` and/or `model: string` | Complete `provider`, `model` pair |
 | `PUT /tokens/{provider}` | Required `api_key: secret string` | `provider: Provider`, `configured: boolean` only |
@@ -103,9 +104,12 @@ per provider; the guarded HTTP adapter emits openai, anthropic, then deepseek, f
 undeclared fields and rejecting missing/duplicate/invalid provider results safely.
 
 Both chat routes use the selected provider and model with its in-memory credential.
-The provider receives user and assistant history in order, the new message, and
-content for only the explicitly listed document IDs on that request. Every ID
-is resolved before contacting the provider. Stored attachment bodies are not
+The provider receives the most recent user and assistant history in order, the
+new message, and content for only the explicitly listed document IDs on that request. History is
+windowed to the newest messages whose total content fits 200,000 characters
+(`HISTORY_CHAR_BUDGET`); a message larger than the budget is dropped whole, with
+everything older, and the new message and its attachments are not counted. Stored
+history is unchanged. Every ID is resolved before contacting the provider. Stored attachment bodies are not
 reloaded unless explicitly listed. Replayed messages can still contain quotes or
 summaries from earlier turns. The profile bearer is never sent to the provider.
 
@@ -186,7 +190,7 @@ History, Documents, and Settings bodies also apply when local storage is unavail
   configured`, `Provider credential rejected`, `Provider rate limited`, or
   `Provider timed out`. No upstream message or key is forwarded.
 - History (list/messages/delete): `{"detail":"History service unavailable"}`
-- Documents: `{"detail":"Document service unavailable"}`
+- Documents (upload/delete): `{"detail":"Document service unavailable"}`
 - GET/PATCH Settings: `{"detail":"Settings service unavailable"}`
 - Tokens: `{"detail":"Token service unavailable"}`
 
@@ -255,6 +259,7 @@ Implement the corresponding asynchronous Protocol outside the HTTP layer:
 - `HistoryService.messages(chat_id: str) -> list[HistoryMessage]`
 - `HistoryService.delete(chat_id: str) -> None`
 - `DocumentService.create(document_name: str, content: str) -> str` (the route builds the `DocumentResponse`)
+- `DocumentService.delete(document_id: str) -> None` (raises `DocumentNotFound` or `DocumentAttached`; routes map them to 404/409)
 - `SettingsService.get() -> SettingsResponse`
 - `SettingsService.update(SettingsPatch) -> SettingsResponse`
 - `TokenService.configure(Provider, TokenRequest) -> TokenResponse`

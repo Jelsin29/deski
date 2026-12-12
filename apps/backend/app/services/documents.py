@@ -24,8 +24,20 @@ class DocumentsTooLarge(Exception):
         super().__init__("Attached documents are too large")
 
 
+class DocumentNotFound(Exception):
+    pass
+
+
+class DocumentAttached(Exception):
+    """A chat message still references the document, so its text must stay."""
+
+
 class DocumentRepository(Protocol):
     def insert(self, document: Document) -> None: ...
+
+    def delete(self, document_id: str) -> None:
+        """Raise DocumentNotFound or DocumentAttached instead of deleting."""
+        ...
 
     def fetch(self, document_ids: tuple[str, ...]) -> Mapping[str, Document]: ...
 
@@ -43,6 +55,9 @@ class LocalDocuments:
         document = Document(self.new_id(), document_name, content)
         await to_thread(self.repository.insert, document)
         return document.document_id
+
+    async def delete(self, document_id: str) -> None:
+        await to_thread(self.repository.delete, document_id)
 
     async def resolve(self, document_ids: Sequence[str]) -> list[Document]:
         selection = tuple(document_ids)

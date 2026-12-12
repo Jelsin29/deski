@@ -41,6 +41,13 @@ PROTECTED_ROUTES = {
         ORDINARY_DENIAL,
         "Document service unavailable",
     ),
+    "delete-document": (
+        "DELETE",
+        "/documents/d",
+        None,
+        ORDINARY_DENIAL,
+        "Document service unavailable",
+    ),
     "chat": (
         "POST",
         "/chat",

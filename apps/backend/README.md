@@ -60,6 +60,7 @@ Once a chat stream has started, failures stay the fixed
 | `DELETE /chats/{chat_id}` | Chat ID | **204**, no body (404 if missing) |
 | `GET /tokens` | None | Metadata for openai, anthropic, and deepseek; never keys |
 | `POST /documents` | `document_name`, text `content` | `document_id`, `document_name` |
+| `DELETE /documents/{document_id}` | Document ID | **204**, no body (404 `Document not found` if missing; 409 `Document is attached to a chat` if any message references it) |
 | `GET /settings` | None | `provider`, `model` |
 | `PATCH /settings` | `provider` and/or `model` | Complete `provider`, `model` |
 | `PUT /tokens/{provider}` | Secret `api_key` | `provider`, `configured` only |
@@ -109,6 +110,14 @@ and deletes stored attachment text only when no other chat references it.
 Unattached uploads and original files are not removed. A turn lists at most 10
 `document_ids` and at most 1,000,000 characters of attached text in total
 (repetitions counted); beyond that, 422 `Attached documents are too large`.
+The provider receives only the most recent stored messages whose total content
+fits 200,000 characters (oldest first); a message that alone exceeds the budget is
+dropped whole, never truncated, along with everything older. The new message and
+its attachments are always sent and do not count against that budget. Stored
+history is never trimmed: `GET /chats/{chat_id}/messages` returns every message.
+`DELETE /documents/{document_id}` removes an upload's text in one write transaction
+only when no chat message references it (the desktop uses it to discard uploads
+of a failed turn); a referenced document is kept (409).
 If a chat deletion removes a listed document while a turn is in flight, that
 turn is not saved (422 `Unknown document ID`, or the stream's fixed `error`
 event). `POST /documents` stores

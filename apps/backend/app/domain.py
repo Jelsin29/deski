@@ -40,6 +40,8 @@ ModelName = Annotated[
 # Attachments are resolved once per listed ID, so both bounds cap prompt size.
 MAX_DOCUMENT_IDS = 10
 MAX_ATTACHED_CHARS = 1_000_000
+# Characters of stored history replayed to the provider per turn, newest first.
+HISTORY_CHAR_BUDGET = 200_000
 
 
 class RequestModel(BaseModel):

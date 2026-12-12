@@ -267,6 +267,75 @@ def test_a_failed_chat_deletion_restores_chat_message_and_document_text(
     assert resolve(database_path, saved["document_id"])[0].content == "rollback body"
 
 
+# --- deleting a document directly --------------------------------------------
+
+
+def delete_document(client, document_id):
+    return client.delete(f"{DOCUMENTS}/{document_id}")
+
+
+def test_deleting_an_unattached_upload_removes_its_text(
+    local_client, database_path, referenced
+):
+    unattached = referenced["unattached"]["document_id"]
+
+    response = delete_document(local_client, unattached)
+
+    assert response_pair(response) == (204, b"")
+    assert_unknown(database_path, unattached)
+
+
+def test_deleting_an_unknown_document_is_not_found(local_client):
+    response = delete_document(local_client, "missing")
+
+    assert response_pair(response) == (404, b'{"detail":"Document not found"}')
+
+
+def test_deleting_a_document_twice_is_not_found_the_second_time(local_client):
+    saved = upload(local_client, "notes.txt", "body")
+    delete_document(local_client, saved["document_id"])
+
+    again = delete_document(local_client, saved["document_id"])
+
+    assert response_pair(again) == (404, b'{"detail":"Document not found"}')
+
+
+def test_a_document_a_chat_references_is_kept_and_reported_as_attached(
+    local_client, database_path, referenced
+):
+    response = delete_document(local_client, referenced["solo"]["document_id"])
+
+    assert response_pair(response) == (
+        409,
+        b'{"detail":"Document is attached to a chat"}',
+    )
+    assert resolve(database_path, referenced["solo"]["document_id"])[0].content == (
+        "Straße solo body"
+    )
+
+
+def test_deleting_one_document_leaves_the_others(
+    local_client, database_path, referenced
+):
+    delete_document(local_client, referenced["unattached"]["document_id"])
+
+    assert len(resolve(database_path, referenced["shared"]["document_id"])) == 1
+
+
+def test_a_failed_document_deletion_keeps_its_text(local_client, database_path):
+    saved = upload(local_client, "notes.txt", "rollback body")
+    with Database(database_path).transaction(write=True) as connection:
+        connection.execute("""
+            CREATE TRIGGER reject_document_delete BEFORE DELETE ON documents
+            BEGIN SELECT RAISE(FAIL, 'private storage diagnostic'); END
+            """)
+
+    response = delete_document(local_client, saved["document_id"])
+
+    assert response_pair(response) == DOCUMENT_UNAVAILABLE
+    assert resolve(database_path, saved["document_id"])[0].content == "rollback body"
+
+
 # --- profiles written by earlier versions -----------------------------------
 
 
