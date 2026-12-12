@@ -1,10 +1,11 @@
-import type { IpcMain, IpcMainInvokeEvent } from 'electron';
+import type { IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 import type {
   ApiResult,
   ChatChunkEvent,
   ChatStreamChunk,
   IpcChannel,
   IpcContract,
+  WindowOffset,
 } from '../shared/deski-api.js';
 import type { BackendClient } from './backend-client.ts';
 import {
@@ -14,6 +15,7 @@ import {
   parseDocumentRequest,
   parseSettingsPatch,
   parseTokenUpdate,
+  parseWindowOffset,
 } from './ipc-validation.ts';
 
 type Request<C extends IpcChannel> = IpcContract[C]['request'];
@@ -30,6 +32,7 @@ export function registerIpcHandlers(
   backend: BackendClient,
   ipcMain: Pick<IpcMain, 'handle'>,
   rendererUrl: string,
+  moveWindow: (sender: WebContents, offset: WindowOffset) => void,
 ): void {
   // Only our own bundled page (loaded from the exact renderer URL startup.ts
   // passes in), at the top level of its frame tree, may call the bridge.
@@ -53,14 +56,14 @@ export function registerIpcHandlers(
   }
 
   handle('backend:health', noPayload, () => backend.health());
-  handle('chat:stream', parseChatStreamRequest, ({ streamId, chat }, event) =>
+  handle('chat:stream', parseChatStreamRequest, ({ streamId, chat, locale }, event) =>
     backend.streamMessage(chat, (delta) => {
       // The window may close while a reply is still streaming.
       if (event.sender.isDestroyed()) return;
       const chunk: ChatStreamChunk = { streamId, delta };
       const channel: ChatChunkEvent = 'chat:chunk';
       event.sender.send(channel, chunk);
-    }),
+    }, locale),
   );
   handle('documents:upload', parseDocumentRequest, (request) => backend.uploadDocument(request));
   handle('documents:delete', parseDocumentId, (id) => backend.deleteDocument(id));
@@ -71,4 +74,8 @@ export function registerIpcHandlers(
   handle('chats:list', noPayload, () => backend.listChats());
   handle('chats:messages', parseChatId, (id) => backend.getChatMessages(id));
   handle('chats:delete', parseChatId, (id) => backend.deleteChat(id));
+  handle('window:move', parseWindowOffset, async (offset, event) => {
+    moveWindow(event.sender, offset);
+    return { ok: true, data: undefined };
+  });
 }

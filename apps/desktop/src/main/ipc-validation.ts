@@ -5,7 +5,9 @@ import type {
   Provider,
   SettingsPatch,
   TokenUpdate,
+  WindowOffset,
 } from '../shared/deski-api.js';
+import { LOCALES, type Locale } from '../shared/locale.ts';
 import { LIMITS } from '../shared/limits.ts';
 import { isBlank } from '../shared/text.ts';
 
@@ -65,7 +67,20 @@ export function parseChatRequest(input: unknown): ChatRequest | null {
 export function parseChatStreamRequest(input: unknown): ChatStreamRequest | null {
   if (!isRecord(input) || !isSafeId(input.streamId)) return null;
   const chat = parseChatRequest(input.chat);
-  return chat === null ? null : { streamId: input.streamId, chat };
+  if (chat === null || !LOCALES.includes(input.locale as Locale)) return null;
+  return { streamId: input.streamId, chat, locale: input.locale as Locale };
+}
+
+// One pointer event never travels this far; the bound keeps a compromised
+// renderer from flinging the window somewhere unreachable in a single call.
+const MAX_OFFSET = 10_000;
+
+const isOffset = (value: unknown): value is number =>
+  Number.isInteger(value) && Math.abs(value as number) <= MAX_OFFSET;
+
+export function parseWindowOffset(input: unknown): WindowOffset | null {
+  if (!isRecord(input) || !isOffset(input.dx) || !isOffset(input.dy)) return null;
+  return { dx: input.dx, dy: input.dy };
 }
 
 export function parseDocumentRequest(input: unknown): DocumentRequest | null {

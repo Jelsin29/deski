@@ -81,7 +81,11 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
 
     window.once('ready-to-show', () => window.show());
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    window.webContents.on('will-navigate', (event) => event.preventDefault());
+    // A reload of the page itself (the language change relies on it) raises
+    // will-navigate with the page's own URL; every other target stays denied.
+    window.webContents.on('will-navigate', (event) => {
+      if (event.url !== RENDERER_URL) event.preventDefault();
+    });
     window.webContents.on('will-redirect', (event) => event.preventDefault());
     await window.loadFile(RENDERER_PATH);
   }
@@ -102,6 +106,12 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, profileToken),
       ipcMain,
       RENDERER_URL,
+      (sender, { dx, dy }) => {
+        const window = BrowserWindow.fromWebContents(sender);
+        if (window === null) return;
+        const { x, y } = window.getBounds();
+        window.setPosition(x + dx, y + dy);
+      },
     );
     app.dock?.setIcon(ICON_PATH);
     await createWindow();

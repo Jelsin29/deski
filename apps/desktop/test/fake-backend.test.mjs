@@ -3,7 +3,7 @@ import { test, vi } from 'vitest';
 import { createFakeBackendClient, splitIntoChunks } from '../src/main/fake-backend.ts';
 
 const instantClient = () => createFakeBackendClient({ wordDelayMs: 0 });
-const send = (client, request) => client.streamMessage(request, () => {});
+const send = (client, request, locale = 'tr') => client.streamMessage(request, () => {}, locale);
 
 /** Runs `scenario` under fake timers and always restores the real ones. */
 async function withFakeTimers(scenario) {
@@ -46,7 +46,7 @@ test('numbers message ids per client', async () => {
 test('streams exactly the text it then returns as the reply', async () => {
   let streamed = '';
 
-  const reply = await instantClient().streamMessage({ message: 'İki', chat_id: null }, (delta) => { streamed += delta; });
+  const reply = await instantClient().streamMessage({ message: 'İki', chat_id: null }, (delta) => { streamed += delta; }, 'tr');
 
   assert.equal(streamed, reply.data.message);
   assert.match(reply.data.message, /Demo yanıtı/);
@@ -80,6 +80,40 @@ test('quotes a message of exactly 120 characters whole', async () => {
   const reply = await send(instantClient(), { message: 'b'.repeat(120), chat_id: null });
 
   assert.match(reply.data.message, new RegExp(`“${'b'.repeat(120)}”`));
+});
+
+test.each([
+  ['tr', /Demo yanıtı/, /Mesajınız: “Selam”/],
+  ['en', /Demo reply/, /Your message: “Selam”/],
+  ['es', /Respuesta de demostración/, /Tu mensaje: “Selam”/],
+])('writes the demo reply in the %s UI language', async (locale, title, quoted) => {
+  const reply = await send(instantClient(), { message: 'Selam', chat_id: null }, locale);
+
+  assert.match(reply.data.message, title);
+  assert.match(reply.data.message, quoted);
+});
+
+test.each([
+  ['tr', 'Bu sohbete eklenen belgeler: `notlar.md`.', 'Bu sohbete henüz belge eklenmedi.'],
+  ['en', 'Documents attached to this chat: `notlar.md`.', 'No documents have been attached to this chat yet.'],
+  ['es', 'Documentos adjuntos a este chat: `notlar.md`.', 'Aún no se han adjuntado documentos a este chat.'],
+])('names attached documents in the %s UI language', async (locale, withDocuments, withoutDocuments) => {
+  const client = instantClient();
+  const upload = await client.uploadDocument({ document_name: 'notlar.md', content: 'x' });
+
+  const attached = await send(client, { message: 'a', document_ids: [upload.data.document_id] }, locale);
+  const none = await send(client, { message: 'a' }, locale);
+
+  assert.ok(attached.data.message.includes(withDocuments), attached.data.message);
+  assert.ok(none.data.message.includes(withoutDocuments), none.data.message);
+});
+
+test.each(['tr', 'en', 'es'])('streams the same %s reply it returns', async (locale) => {
+  let streamed = '';
+
+  const reply = await instantClient().streamMessage({ message: 'Selam' }, (delta) => { streamed += delta; }, locale);
+
+  assert.equal(streamed, reply.data.message);
 });
 
 test('keeps settings in memory', async () => {
@@ -119,7 +153,7 @@ test('forgets a deleted document so later replies no longer mention it', async (
 
   assert.deepEqual(await client.deleteDocument(data.document_id), { ok: true, data: undefined });
 
-  const reply = await client.streamMessage({ message: 'Selam', document_ids: [data.document_id] }, () => {});
+  const reply = await client.streamMessage({ message: 'Selam', document_ids: [data.document_id] }, () => {}, 'tr');
   assert.match(reply.data.message, /henüz belge eklenmedi/);
 });
 
@@ -136,7 +170,7 @@ test('waits the configured delay before each streamed chunk', async () => {
   await withFakeTimers(async () => {
     const deltas = [];
     const pending = createFakeBackendClient({ wordDelayMs: 100 })
-      .streamMessage({ message: 'Selam', chat_id: null }, (delta) => deltas.push(delta));
+      .streamMessage({ message: 'Selam', chat_id: null }, (delta) => deltas.push(delta), 'tr');
 
     await vi.advanceTimersByTimeAsync(99);
     assert.equal(deltas.length, 0);
@@ -153,7 +187,7 @@ test('waits the configured delay before each streamed chunk', async () => {
 test('paces chunks 35 ms apart by default', async () => {
   await withFakeTimers(async () => {
     const deltas = [];
-    const pending = createFakeBackendClient().streamMessage({ message: 'Selam', chat_id: null }, (delta) => deltas.push(delta));
+    const pending = createFakeBackendClient().streamMessage({ message: 'Selam', chat_id: null }, (delta) => deltas.push(delta), 'tr');
 
     await vi.advanceTimersByTimeAsync(34);
     assert.equal(deltas.length, 0);

@@ -30,6 +30,10 @@ function createFakeElectron({ platform, dark, ready, loadFileError }) {
       return state.windows;
     }
 
+    static fromWebContents(contents) {
+      return state.windows.find((window) => window.webContents === contents) ?? null;
+    }
+
     constructor(options) {
       this.options = options;
       this.shown = false;
@@ -47,6 +51,15 @@ function createFakeElectron({ platform, dark, ready, loadFileError }) {
 
     show() {
       this.shown = true;
+    }
+
+    getBounds() {
+      const [x, y] = this.position ?? [100, 50];
+      return { x, y, width: 1120, height: 760 };
+    }
+
+    setPosition(x, y) {
+      this.position = [x, y];
     }
 
     async loadFile(path) {
@@ -138,13 +151,57 @@ test('denies opening new windows from the renderer', async () => {
   assert.deepEqual(window.openHandler(), { action: 'deny' });
 });
 
-test.each(['will-navigate', 'will-redirect'])('prevents the renderer from leaving the page on %s', async (name) => {
+test('prevents the renderer from redirecting away from the page', async () => {
   const { window } = await boot();
   let prevented = false;
 
-  window.listeners.get(name)({ preventDefault: () => (prevented = true) });
+  window.listeners.get('will-redirect')({ preventDefault: () => (prevented = true) });
 
   assert.equal(prevented, true);
+});
+
+test.each([
+  'https://evil.test/',
+  'file:///tmp/other.html',
+  `${rendererUrl}#elsewhere`,
+  `${rendererUrl}?next=1`,
+])('prevents the renderer from navigating to %s', async (url) => {
+  const { window } = await boot();
+  let prevented = false;
+
+  window.listeners.get('will-navigate')({ url, preventDefault: () => (prevented = true) });
+
+  assert.equal(prevented, true);
+});
+
+// `location.reload()` raises will-navigate for the page's own URL. Denying it
+// made the language change in Settings do nothing; reloading must stay allowed.
+test('lets the renderer reload its own page', async () => {
+  const { window } = await boot();
+  let prevented = false;
+
+  window.listeners.get('will-navigate')({ url: rendererUrl, preventDefault: () => (prevented = true) });
+
+  assert.equal(prevented, false);
+});
+
+test('shifts the window that sent a window:move request from where it is', async () => {
+  const { ipcHandlers, window } = await boot();
+  const move = (offset) => ipcHandlers.get('window:move')({ ...trusted, sender: window.webContents }, offset);
+
+  await move({ dx: 12, dy: -3 });
+  await move({ dx: 5, dy: 5 });
+
+  assert.deepEqual(window.position, [117, 52]);
+});
+
+test('ignores a window:move request from contents that belong to no window', async () => {
+  const { ipcHandlers, window } = await boot();
+
+  const result = await ipcHandlers.get('window:move')({ ...trusted, sender: {} }, { dx: 1, dy: 2 });
+
+  assert.deepEqual(result, { ok: true, data: undefined });
+  assert.equal(window.position, undefined);
 });
 
 test('denies every permission request and check', async () => {

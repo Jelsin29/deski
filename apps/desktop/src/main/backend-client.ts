@@ -15,6 +15,7 @@ import type {
   TokenResponse,
   TokenUpdate,
 } from '../shared/deski-api.js';
+import type { Locale } from '../shared/locale.ts';
 
 export const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8000';
 
@@ -42,7 +43,8 @@ type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 export interface BackendClient {
   health(): Promise<ApiResult<HealthStatus>>;
-  streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ChatReply>;
+  /** `locale` is the UI language; only the demo backend uses it, a real model answers in the user's own. */
+  streamMessage(request: ChatRequest, onDelta: (delta: string) => void, locale: Locale): Promise<ChatReply>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
   deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;

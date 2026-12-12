@@ -27,14 +27,12 @@
   background: var(--color-bg);
 }
 
-/* With a hidden title bar, these areas move the window. */
+/* With a hidden title bar (macOS), these areas move the window. The move is
+   driven by features/window/window-drag.ts, not by a native app-region:
+   Electron 45 swallows the press on a native drag region and then fails to
+   start the move, so the window could not be dragged at all. */
 .titlebar-drag {
-  -webkit-app-region: drag;
   user-select: none;
-}
-
-.titlebar-drag button {
-  -webkit-app-region: no-drag;
 }
 
 /* Sidebar */

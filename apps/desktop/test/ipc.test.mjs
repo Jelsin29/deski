@@ -21,8 +21,8 @@ function setup() {
   };
   const backend = {
     health: record('health'),
-    streamMessage: async (chat, onDelta) => {
-      calls.push(['streamMessage', chat]);
+    streamMessage: async (chat, onDelta, locale) => {
+      calls.push(['streamMessage', chat, locale]);
       onDelta('a');
       onDelta('b');
       return { ok: true, data: 'stream' };
@@ -37,8 +37,10 @@ function setup() {
     getChatMessages: record('getChatMessages'),
     deleteChat: record('deleteChat'),
   };
-  registerIpcHandlers(backend, { handle: (channel, handler) => handlers.set(channel, handler) }, rendererUrl);
-  return { calls, invoke: (channel, input, event = trusted) => handlers.get(channel)(event, input) };
+  const moves = [];
+  const moveWindow = (sender, position) => moves.push([sender, position]);
+  registerIpcHandlers(backend, { handle: (channel, handler) => handlers.set(channel, handler) }, rendererUrl, moveWindow);
+  return { calls, moves, invoke: (channel, input, event = trusted) => handlers.get(channel)(event, input) };
 }
 
 const SPOOFED_SENDERS = [
@@ -66,8 +68,11 @@ test.each(SPOOFED_SENDERS)('rejects document deletion from %s without touching t
 });
 
 test.each([
-  ['chat:stream', { streamId: '', chat: { message: 'hi' } }],
-  ['chat:stream', { streamId: 's1', chat: { message: ' ' } }],
+  ['chat:stream', { streamId: '', chat: { message: 'hi' }, locale: 'en' }],
+  ['chat:stream', { streamId: 's1', chat: { message: ' ' }, locale: 'en' }],
+  ['chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'de' }],
+  ['window:move', { dx: 1.5, dy: 2 }],
+  ['window:move', undefined],
   ['documents:upload', { document_name: '', content: 'x' }],
   ['tokens:save', { provider: 'gemini', apiKey: 'k' }],
   ['chats:messages', ''],
@@ -105,9 +110,35 @@ test.each([
 test('forwards a chat stream request with its defaults filled in', async () => {
   const { calls, invoke } = setup();
 
-  await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' } }, { ...trusted, sender: { isDestroyed: () => false, send() {} } });
+  await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'en' }, { ...trusted, sender: { isDestroyed: () => false, send() {} } });
 
-  assert.deepEqual(calls, [['streamMessage', { message: 'hi', chat_id: null, document_ids: [] }]]);
+  assert.deepEqual(calls, [['streamMessage', { message: 'hi', chat_id: null, document_ids: [] }, 'en']]);
+});
+
+test.each(['tr', 'en', 'es'])('hands the %s UI language to the backend with the chat request', async (locale) => {
+  const { calls, invoke } = setup();
+
+  await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale }, { ...trusted, sender: { isDestroyed: () => false, send() {} } });
+
+  assert.equal(calls[0][2], locale);
+});
+
+test('shifts the sender window by the requested offset', async () => {
+  const { moves, invoke } = setup();
+  const sender = { id: 'contents' };
+
+  const result = await invoke('window:move', { dx: -40, dy: 120 }, { ...trusted, sender });
+
+  assert.deepEqual(result, { ok: true, data: undefined });
+  assert.deepEqual(moves, [[sender, { dx: -40, dy: 120 }]]);
+});
+
+test.each(SPOOFED_SENDERS)('rejects window moves from %s', async (_name, event) => {
+  const { moves, invoke } = setup();
+
+  await assert.rejects(invoke('window:move', { dx: 0, dy: 0 }, event), /Rejected IPC call on window:move/);
+
+  assert.deepEqual(moves, []);
 });
 
 test('streams chunks to the sender tagged with the stream id', async () => {
@@ -115,7 +146,7 @@ test('streams chunks to the sender tagged with the stream id', async () => {
   const sent = [];
   const sender = { isDestroyed: () => false, send: (channel, chunk) => sent.push([channel, chunk]) };
 
-  const result = await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' } }, { ...trusted, sender });
+  const result = await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'en' }, { ...trusted, sender });
 
   assert.deepEqual(result, { ok: true, data: 'stream' });
   assert.deepEqual(sent, [
@@ -136,7 +167,7 @@ test('stops sending chunks once the sender is destroyed', async () => {
     },
   };
 
-  await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' } }, { ...trusted, sender });
+  await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'en' }, { ...trusted, sender });
 
   assert.deepEqual(sent, [['chat:chunk', { streamId: 's1', delta: 'a' }]]);
 });

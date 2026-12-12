@@ -39,7 +39,9 @@ To demonstrate the UI without running a backend or configuring a provider key,
 implements the same `BackendClient` interface, streams a canned Markdown reply
 word by word, mentions documents attached to the current turn and keeps settings in memory. The app
 shows a **Demo** badge in this mode so its answers are never mistaken for real
-ones. Without the flag the fake API is never used.
+ones. Its replies follow the UI language: the renderer sends its active locale with each
+`chat:stream` request (validated like the rest of the payload). Real provider replies are
+produced by the model and ignore it. Without the flag the fake API is never used.
 
 ## Structure
 
@@ -107,6 +109,18 @@ the renderer. Settings reads token configuration status without exposing keys.
 Live requests can return 503 when local storage, profile authorization, or the
 selected chat provider is unavailable. The health check reports process liveness only.
 
+## Window dragging (macOS)
+
+macOS hides the native title bar (`titleBarStyle: 'hiddenInset'`), so the `.titlebar-drag`
+headers move the window. They do not use `-webkit-app-region: drag`: with Electron 45 on macOS
+the press on such a region is swallowed and the move never starts (AppKit logs "Window move
+completed without beginning"). `features/window/window-drag.ts` instead sends the pointer's
+relative travel through the `window:move` IPC call, and `startup.ts` shifts the sending window
+by it. Relative travel is deliberate: absolute `screenX/Y` feed back while the window moves.
+Buttons inside a header stay clickable. Dragging cannot be proven in jsdom; it was checked in a
+real Electron run (see below). Re-test it after an Electron upgrade: if the native region works
+again, the IPC call and this module can be dropped.
+
 ## Languages
 
 The UI is available in Turkish (`tr`), English (`en`) and Spanish (`es`). `i18n/tr.ts`
@@ -119,7 +133,8 @@ device in `localStorage` under `deski.language`; unknown values mean `system`. `
 first of `navigator.languages` whose base subtag is supported (`es-AR` is `es`), otherwise English.
 At startup `createApp` resolves the locale, sets it and `document.documentElement.lang` before
 building any view. Changing the language saves it and reloads the window so every view is
-rebuilt; if a reply is streaming, the reload waits until that turn settles. To add a language,
+rebuilt; if a reply is streaming, the reload waits until that turn settles. `startup.ts` denies
+navigation except to the page's own URL, which is what `location.reload()` raises. To add a language,
 add a catalog typed as `Messages`, register it in `i18n/index.ts` and `features/settings/language.ts`.
 
 ## Design system
@@ -133,7 +148,7 @@ Icons are inline SVG paths adapted from Lucide (ISC License).
 ## Security
 
 The window keeps context isolation and sandboxing on and Node.js integration and
-webviews off. Navigation, redirects, new windows and permission requests are
+webviews off. Navigation (other than reloading the page itself), redirects, new windows and permission requests are
 denied. The CSP allows only local scripts, styles and images and denies network
 connections, so all HTTP traffic goes through the main process. IPC handlers
 accept calls only from the bundled `file://` page and validate every payload

@@ -1,4 +1,5 @@
 import type { ApiResult, ChatResponse, Settings } from '../shared/deski-api.js';
+import type { Locale } from '../shared/locale.ts';
 import type { BackendClient } from './backend-client.ts';
 
 // Development stand-in for the FastAPI services, enabled only with
@@ -21,17 +22,51 @@ export function splitIntoChunks(text: string): string[] {
   return text.match(/\S+\s*|\s+/g) ?? [];
 }
 
-export function composeDemoReply(message: string, documentNames: readonly string[]): string {
+/** The demo reply's wording per UI language; the structure is the same in each. */
+const DEMO_TEXT: Record<Locale, {
+  title: string;
+  yourMessage: string;
+  documents: (names: string) => string;
+  noDocuments: string;
+  outro: string;
+}> = {
+  tr: {
+    title: '**Demo yanıtı:** Bu metin, arayüzü denemek için sahte API tarafından akış (stream) olarak üretildi.',
+    yourMessage: 'Mesajınız',
+    documents: (names) => `Bu sohbete eklenen belgeler: ${names}.`,
+    noDocuments: 'Bu sohbete henüz belge eklenmedi.',
+    outro: 'Gerçek backend bağlandığında yanıtlar seçtiğiniz sağlayıcıdan gelecek:',
+  },
+  en: {
+    title: '**Demo reply:** The fake API produced this text as a stream so you can try out the interface.',
+    yourMessage: 'Your message',
+    documents: (names) => `Documents attached to this chat: ${names}.`,
+    noDocuments: 'No documents have been attached to this chat yet.',
+    outro: 'Once the real backend is connected, replies will come from the provider you choose:',
+  },
+  es: {
+    title: '**Respuesta de demostración:** La API simulada generó este texto como flujo (stream) para probar la interfaz.',
+    yourMessage: 'Tu mensaje',
+    documents: (names) => `Documentos adjuntos a este chat: ${names}.`,
+    noDocuments: 'Aún no se han adjuntado documentos a este chat.',
+    outro: 'Cuando se conecte el backend real, las respuestas vendrán del proveedor que elijas:',
+  },
+};
+
+const PROVIDER_LIST = '- Anthropic (Claude)\n- OpenAI (GPT)\n- DeepSeek';
+
+export function composeDemoReply(message: string, documentNames: readonly string[], locale: Locale): string {
+  const text = DEMO_TEXT[locale];
   const quoted = message.length > 120 ? `${message.slice(0, 119)}…` : message;
   const documents = documentNames.length > 0
-    ? `Bu sohbete eklenen belgeler: ${documentNames.map((name) => `\`${name}\``).join(', ')}.`
-    : 'Bu sohbete henüz belge eklenmedi.';
+    ? text.documents(documentNames.map((name) => `\`${name}\``).join(', '))
+    : text.noDocuments;
 
   return [
-    '**Demo yanıtı:** Bu metin, arayüzü denemek için sahte API tarafından akış (stream) olarak üretildi.',
-    `Mesajınız: “${quoted}”`,
+    text.title,
+    `${text.yourMessage}: “${quoted}”`,
     documents,
-    'Gerçek backend bağlandığında yanıtlar seçtiğiniz sağlayıcıdan gelecek:\n- Anthropic (Claude modelleri)\n- OpenAI (GPT modelleri)\n- DeepSeek',
+    `${text.outro}\n${PROVIDER_LIST}`,
   ].join('\n\n');
 }
 
@@ -43,7 +78,12 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
   const documentNames = new Map<string, string>();
   let messageCount = 0;
 
-  function reply(message: string, chatId: string | null | undefined, documentIds: string[] = []): ChatResponse {
+  function reply(
+    message: string,
+    chatId: string | null | undefined,
+    documentIds: string[],
+    locale: Locale,
+  ): ChatResponse {
     const id = chatId ?? `demo-chat-${++chatCount}`;
     const documents = documentIds.flatMap((documentId) => {
       const name = documentNames.get(documentId);
@@ -52,14 +92,14 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
     return {
       chat_id: id,
       message_id: `demo-message-${++messageCount}`,
-      message: composeDemoReply(message, documents),
+      message: composeDemoReply(message, documents, locale),
     };
   }
 
   return {
     health: async () => ok({ status: 'ok' }),
-    async streamMessage({ message, chat_id, document_ids }, onDelta) {
-      const response = reply(message, chat_id, document_ids);
+    async streamMessage({ message, chat_id, document_ids }, onDelta, locale) {
+      const response = reply(message, chat_id, document_ids ?? [], locale);
       for (const chunk of splitIntoChunks(response.message)) {
         await wait(wordDelayMs);
         onDelta(chunk);

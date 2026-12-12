@@ -41,7 +41,7 @@ test('exposes only named operations, never the IPC renderer itself', () => {
 
   assert.deepEqual(Object.keys(api).sort(), [
     'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'getChatMessages', 'getSettings', 'getTokenStatus',
-    'listChats', 'platform', 'saveToken', 'streamMessage', 'updateSettings', 'uploadDocument',
+    'listChats', 'moveWindow', 'platform', 'saveToken', 'streamMessage', 'updateSettings', 'uploadDocument',
   ]);
 });
 
@@ -79,9 +79,17 @@ test.each([
 test('streams the chat request under the generated stream id', async () => {
   const { api, ipc } = build({ newStreamId: () => 'stream-7' });
 
-  await api.streamMessage({ message: 'hi' }, () => {});
+  await api.streamMessage({ message: 'hi' }, () => {}, 'es');
 
-  assert.deepEqual(ipc.invokes, [['chat:stream', { streamId: 'stream-7', chat: { message: 'hi' } }]]);
+  assert.deepEqual(ipc.invokes, [['chat:stream', { streamId: 'stream-7', chat: { message: 'hi' }, locale: 'es' }]]);
+});
+
+test('asks main to move the window through the window:move channel', async () => {
+  const { api, ipc } = build();
+
+  await api.moveWindow({ dx: 3, dy: 4 });
+
+  assert.deepEqual(ipc.invokes, [['window:move', { dx: 3, dy: 4 }]]);
 });
 
 test('delivers only the chunks of its own stream and unsubscribes afterwards', async () => {
