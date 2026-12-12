@@ -1,6 +1,6 @@
 import { h } from '../../dom.ts';
 import { groupByRecency, type Chat } from '../../features/chat/chat-history.ts';
-import { tr } from '../../i18n/tr.ts';
+import { t } from '../../i18n/index.ts';
 import { brandMark } from '../atoms/brand-mark.ts';
 import { iconButton } from '../atoms/icon-button.ts';
 import { icon } from '../atoms/icon.ts';
@@ -33,7 +33,7 @@ function chatItem(chat: Chat, isActive: boolean, handlers: SidebarHandlers): HTM
     }),
     iconButton({
       icon: 'trash',
-      label: tr.sidebar.deleteChat,
+      label: t.sidebar.deleteChat,
       className: 'chat-item__delete',
       onClick: () => handlers.onDeleteChat(chat.id),
     }),
@@ -41,22 +41,22 @@ function chatItem(chat: Chat, isActive: boolean, handlers: SidebarHandlers): HTM
 }
 
 export function createSidebar(handlers: SidebarHandlers, now: () => Date = () => new Date()): SidebarView {
-  const history = h('nav', { className: 'sidebar__history', attrs: { 'aria-label': tr.sidebar.newChat } });
+  const history = h('nav', { className: 'sidebar__history', attrs: { 'aria-label': t.sidebar.newChat } });
   const settingsButton = h(
     'button',
     { className: 'nav-button', attrs: { type: 'button' }, on: { click: handlers.onOpenSettings } },
-    [icon('settings'), h('span', { text: tr.sidebar.settings })],
+    [icon('settings'), h('span', { text: t.sidebar.settings })],
   );
 
   const element = h('aside', { className: 'sidebar' }, [
     h('div', { className: 'sidebar__header titlebar-drag' }, [
       brandMark(24),
-      h('span', { className: 'sidebar__wordmark', text: tr.app.name }),
+      h('span', { className: 'sidebar__wordmark', text: t.app.name }),
     ]),
     h(
       'button',
       { className: 'button sidebar__new-chat', attrs: { type: 'button' }, on: { click: handlers.onNewChat } },
-      [icon('newChat', 16), h('span', { text: tr.sidebar.newChat })],
+      [icon('newChat', 16), h('span', { text: t.sidebar.newChat })],
     ),
     history,
     h('div', { className: 'sidebar__footer' }, [settingsButton]),
@@ -66,10 +66,10 @@ export function createSidebar(handlers: SidebarHandlers, now: () => Date = () =>
     const groups = groupByRecency(chats, now());
     history.replaceChildren(
       ...(groups.length === 0
-        ? [h('p', { className: 'sidebar__empty', text: tr.sidebar.empty })]
+        ? [h('p', { className: 'sidebar__empty', text: t.sidebar.empty })]
         : groups.map(({ group, chats: grouped }) =>
             h('section', { className: 'chat-group' }, [
-              h('h2', { className: 'chat-group__label', text: tr.sidebar.groups[group] }),
+              h('h2', { className: 'chat-group__label', text: t.sidebar.groups[group] }),
               ...grouped.map((chat) => chatItem(chat, chat.id === activeChatId, handlers)),
             ]),
           )),

@@ -8,7 +8,7 @@ import {
   type AttachmentResult,
   type PendingAttachment,
 } from '../../features/documents/attachments.ts';
-import { tr } from '../../i18n/tr.ts';
+import { t } from '../../i18n/index.ts';
 import { iconButton } from '../atoms/icon-button.ts';
 import { attachmentChip } from '../molecules/attachment-chip.ts';
 import { notice } from '../molecules/notice.ts';
@@ -40,8 +40,8 @@ export function createComposer(
     attrs: {
       rows: '1',
       maxlength: String(LIMITS.message),
-      placeholder: tr.chat.placeholder,
-      'aria-label': tr.chat.placeholder,
+      placeholder: t.chat.placeholder,
+      'aria-label': t.chat.placeholder,
     },
     on: { input: onInput, keydown: onKeydown },
   });
@@ -52,7 +52,7 @@ export function createComposer(
   });
   const chips = h('div', { className: 'composer__attachments', attrs: { hidden: true } });
   const problems = h('div', { className: 'composer__problems' });
-  const sendButton = iconButton({ icon: 'arrowUp', label: tr.chat.send, type: 'submit', className: 'composer__send' });
+  const sendButton = iconButton({ icon: 'arrowUp', label: t.chat.send, type: 'submit', className: 'composer__send' });
 
   const element = h(
     'form',
@@ -63,12 +63,12 @@ export function createComposer(
         chips,
         textarea,
         h('div', { className: 'composer__actions' }, [
-          iconButton({ icon: 'paperclip', label: tr.chat.attach, onClick: () => fileInput.click() }),
+          iconButton({ icon: 'paperclip', label: t.chat.attach, onClick: () => fileInput.click() }),
           fileInput,
           sendButton,
         ]),
       ]),
-      h('p', { className: 'composer__hint', text: tr.chat.disclaimer }),
+      h('p', { className: 'composer__hint', text: t.chat.disclaimer }),
     ],
   );
 
@@ -148,7 +148,7 @@ export function createComposer(
     for (const result of results) {
       const problem = result.ok ? findAdmissionProblem(attachments, result.attachment) : result.problem;
       if (result.ok && problem === null) attachments = [...attachments, result.attachment];
-      else messages.push(tr.attachments[problem!](result.ok ? result.attachment.name : result.name));
+      else messages.push(t.attachments[problem!](result.ok ? result.attachment.name : result.name));
     }
     renderAttachments();
     showProblems(messages);

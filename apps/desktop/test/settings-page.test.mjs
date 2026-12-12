@@ -23,7 +23,7 @@ function mountSettings(overrides = {}, pageOptions = {}) {
     saveToken: async ({ provider }) => ({ ok: true, data: { provider, configured: true } }),
     ...overrides,
   };
-  const page = createSettingsPage(api, { theme: 'system', onBack() {}, onThemeChange() {}, ...pageOptions });
+  const page = createSettingsPage(api, { theme: 'system', language: 'system', onBack() {}, onThemeChange() {}, onLanguageChange() {}, ...pageOptions });
   window.document.body.append(page.element);
   return { window, page };
 }

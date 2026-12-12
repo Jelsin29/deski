@@ -3,7 +3,7 @@
 An Electron chat client for the Deski backend, inspired by Ollama's desktop UI:
 a chat history sidebar, a composer that accepts files, streamed replies and a
 settings page for choosing the AI provider (OpenAI, Anthropic, or DeepSeek),
-model, API key and theme. The renderer is framework-free TypeScript.
+model, API key, theme and language (Turkish, English or Spanish). The renderer is framework-free TypeScript.
 
 ## Requirements and commands
 
@@ -63,7 +63,8 @@ src/
     ├── features/           pure logic: chat history, Markdown, documents, settings
     ├── components/         atoms → molecules → organisms (Atomic Design)
     ├── pages/              chat and settings pages
-    ├── i18n/tr.ts          every user-facing string
+    ├── i18n/               every user-facing string: tr.ts (source of the `Messages` shape),
+    │                       en.ts, es.ts (typed against it), index.ts (active locale `t`, `setLocale`)
     └── styles/             tokens.css (design tokens), base, components, layout
 ```
 
@@ -106,6 +107,21 @@ the renderer. Settings reads token configuration status without exposing keys.
 Live requests can return 503 when local storage, profile authorization, or the
 selected chat provider is unavailable. The health check reports process liveness only.
 
+## Languages
+
+The UI is available in Turkish (`tr`), English (`en`) and Spanish (`es`). `i18n/tr.ts`
+is the source: `Messages` is its type, and `en.ts` and `es.ts` are declared as `Messages`,
+so a missing or extra key fails `npm run typecheck`. Views read strings from `t`
+(`i18n/index.ts`) when they are built.
+
+The preference (`system`, `tr`, `en` or `es`) is chosen in Settings > Appearance and kept per
+device in `localStorage` under `deski.language`; unknown values mean `system`. `system` takes the
+first of `navigator.languages` whose base subtag is supported (`es-AR` is `es`), otherwise English.
+At startup `createApp` resolves the locale, sets it and `document.documentElement.lang` before
+building any view. Changing the language saves it and reloads the window so every view is
+rebuilt; if a reply is streaming, the reload waits until that turn settles. To add a language,
+add a catalog typed as `Messages`, register it in `i18n/index.ts` and `features/settings/language.ts`.
+
 ## Design system
 
 `styles/tokens.css` is the only place with raw colors, sizes and timings; light
@@ -136,7 +152,7 @@ validation, backend client, fake API), the preload bridge, and the renderer
 (pure modules plus the whole UI under jsdom). Electron is not available to the
 tests: `startup.ts` and `ipc.ts` receive their Electron members as arguments,
 `createDeskiApi` receives its `ipcRenderer`, argv, platform and stream-id
-source, and `createApp` its clock, id source, `confirm` and `alert`, so those
+source, and `createApp` its clock, id source, `confirm`, `alert`, system languages and `reload`, so those
 tests need no global patching. Only `main.ts` and the preload's wiring tail run
 against a faked `electron` module (`vi.mock`). Renderer tests install a jsdom
 window per test through `test/support/dom.mjs`, which removes the ambient

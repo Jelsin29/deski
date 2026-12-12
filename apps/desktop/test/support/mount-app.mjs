@@ -61,10 +61,11 @@ function createBridge(calls, overrides) {
 /**
  * Mounts the whole renderer in a fresh jsdom window with a scriptable bridge.
  * `overrides` replaces bridge methods; `storage` pre-fills localStorage;
- * `now` fixes the clock the sidebar groups chats by. `remount` starts a new
+ * `now` fixes the clock the sidebar groups chats by; `languages` are the system
+ * languages (Turkish unless a test says otherwise); `reload` replaces the window reload. `remount` starts a new
  * app instance that finds the data the first one persisted.
  */
-export function mountApp(overrides = {}, { storage = {}, confirm = () => true, now = () => FIXED_NOW } = {}) {
+export function mountApp(overrides = {}, { storage = {}, confirm = () => true, now = () => FIXED_NOW, languages = ['tr'], reload = () => {} } = {}) {
   const window = installDom();
   const systemTheme = createSystemTheme();
   window.matchMedia = () => systemTheme;
@@ -76,13 +77,15 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true, n
     confirm,
     alert: (message) => alerts.push(message),
     now,
+    languages,
+    reload,
   });
   const persisted = () => Object.fromEntries(Object.entries(window.localStorage));
   return {
     window,
     calls,
     systemTheme,
-    remount: (nextOverrides = overrides) => mountApp(nextOverrides, { storage: persisted(), confirm, now }),
+    remount: (nextOverrides = overrides) => mountApp(nextOverrides, { storage: persisted(), confirm, now, languages, reload }),
   };
 }
 

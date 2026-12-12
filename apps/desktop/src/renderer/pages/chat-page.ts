@@ -5,7 +5,7 @@ import { createMessageList } from '../components/organisms/message-list.ts';
 import { h } from '../dom.ts';
 import type { Chat } from '../features/chat/chat-history.ts';
 import type { PendingAttachment } from '../features/documents/attachments.ts';
-import { tr } from '../i18n/tr.ts';
+import { t } from '../i18n/index.ts';
 
 export interface ChatPageHandlers {
   onSubmit(text: string, attachments: PendingAttachment[]): void;
@@ -35,7 +35,7 @@ export function createChatPage(handlers: ChatPageHandlers, backendMode: BackendM
   const title = h('h1', { className: 'page-header__title' });
   const messageList = createMessageList();
   const composer = createComposer({ onSubmit: handlers.onSubmit });
-  const dropOverlay = h('div', { className: 'drop-overlay', text: tr.chat.dropFiles, attrs: { hidden: true } });
+  const dropOverlay = h('div', { className: 'drop-overlay', text: t.chat.dropFiles, attrs: { hidden: true } });
 
   const element = h(
     'section',
@@ -59,10 +59,10 @@ export function createChatPage(handlers: ChatPageHandlers, backendMode: BackendM
     },
     [
       h('header', { className: 'page-header titlebar-drag' }, [
-        iconButton({ icon: 'sidebar', label: tr.sidebar.toggle, onClick: handlers.onToggleSidebar }),
+        iconButton({ icon: 'sidebar', label: t.sidebar.toggle, onClick: handlers.onToggleSidebar }),
         title,
         backendMode === 'fake' &&
-          h('span', { className: 'demo-badge', text: tr.chat.demoBadge, attrs: { title: tr.chat.demoHint } }),
+          h('span', { className: 'demo-badge', text: t.chat.demoBadge, attrs: { title: t.chat.demoHint } }),
       ]),
       messageList.element,
       composer.element,
@@ -71,7 +71,7 @@ export function createChatPage(handlers: ChatPageHandlers, backendMode: BackendM
   );
 
   function render({ chat, streaming, busy }: ChatPageState): void {
-    title.textContent = chat?.title ?? tr.sidebar.newChat;
+    title.textContent = chat?.title ?? t.sidebar.newChat;
     messageList.render(chat, streaming);
     composer.setBusy(busy);
   }

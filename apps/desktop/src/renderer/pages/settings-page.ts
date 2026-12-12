@@ -10,8 +10,13 @@ import {
   providerOption,
   type ProviderOption,
 } from '../features/settings/providers.ts';
+import {
+  LANGUAGE_NAMES,
+  LANGUAGE_PREFERENCES,
+  type LanguagePreference,
+} from '../features/settings/language.ts';
 import { THEME_PREFERENCES, type ThemePreference } from '../features/settings/theme.ts';
-import { tr } from '../i18n/tr.ts';
+import { t } from '../i18n/index.ts';
 
 type SettingsApi = Pick<
   DeskiApi,
@@ -20,8 +25,10 @@ type SettingsApi = Pick<
 
 export interface SettingsPageOptions {
   theme: ThemePreference;
+  language: LanguagePreference;
   onBack(): void;
   onThemeChange(theme: ThemePreference): void;
+  onLanguageChange(language: LanguagePreference): void;
 }
 
 export interface SettingsPageView {
@@ -87,25 +94,25 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       required: true,
     },
   });
-  const providerSave = primaryButton(tr.settings.provider.save);
+  const providerSave = primaryButton(t.settings.provider.save);
 
   const providerCard = (option: ProviderOption, input: HTMLInputElement): HTMLElement =>
     h('label', { className: 'choice-card' }, [
       input,
       h('span', { className: 'choice-card__title', text: option.name }),
-      h('span', { className: 'choice-card__description', text: tr.settings.provider[option.id] }),
+      h('span', { className: 'choice-card__description', text: t.settings.provider[option.id] }),
     ]);
 
   const providerFieldset = h('fieldset', { className: 'choice-grid' }, [
-    h('legend', { className: 'visually-hidden', text: tr.settings.provider.title }),
+    h('legend', { className: 'visually-hidden', text: t.settings.provider.title }),
     ...PROVIDERS.map((option, index) => providerCard(option, providerInputs[index]!)),
   ]);
   const providerForm = h('form', { className: 'settings-section__body', on: { submit: saveProvider } }, [
     providerFieldset,
     h('div', { className: 'field' }, [
-      h('label', { className: 'field__label', text: tr.settings.provider.model, attrs: { for: 'model-input' } }),
+      h('label', { className: 'field__label', text: t.settings.provider.model, attrs: { for: 'model-input' } }),
       modelInput,
-      h('span', { className: 'field__hint', text: tr.settings.provider.modelHint }),
+      h('span', { className: 'field__hint', text: t.settings.provider.modelHint }),
     ]),
     h('div', { className: 'form-actions' }, [providerSave, providerStatus]),
   ]);
@@ -116,10 +123,10 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     className: 'text-input',
     attrs: { id: 'token-input', type: 'password', required: true, maxlength: String(LIMITS.apiKey), autocomplete: 'off', spellcheck: 'false' },
   });
-  const tokenSave = primaryButton(tr.settings.token.save);
+  const tokenSave = primaryButton(t.settings.token.save);
   const tokenForm = h('form', { className: 'settings-section__body', on: { submit: saveToken } }, [
     h('div', { className: 'field' }, [
-      h('label', { className: 'field__label', text: tr.settings.token.label, attrs: { for: 'token-input' } }),
+      h('label', { className: 'field__label', text: t.settings.token.label, attrs: { for: 'token-input' } }),
       tokenInput,
       tokenConfigured,
     ]),
@@ -127,30 +134,52 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
   ]);
 
   // Appearance
-  const themePicker = h(
-    'div',
-    { className: 'segmented', attrs: { role: 'radiogroup', 'aria-label': tr.settings.appearance.title } },
-    THEME_PREFERENCES.map((theme) =>
-      h('label', { className: 'segmented__option' }, [
-        h('input', {
-          attrs: { type: 'radio', name: 'theme', value: theme, checked: theme === options.theme },
-          on: { change: () => options.onThemeChange(theme) },
-        }),
-        h('span', { text: tr.settings.appearance[theme] }),
-      ]),
+  const picker = <Value extends string>(
+    name: string,
+    label: string,
+    values: readonly Value[],
+    selected: Value,
+    labelOf: (value: Value) => string,
+    onChange: (value: Value) => void,
+  ): HTMLElement =>
+    h('div', { className: 'field' }, [
+      h('span', { className: 'field__label', text: label }),
+      h(
+        'div',
+        { className: 'segmented', attrs: { role: 'radiogroup', 'aria-label': label } },
+        values.map((value) =>
+          h('label', { className: 'segmented__option' }, [
+            h('input', {
+              attrs: { type: 'radio', name, value, checked: value === selected },
+              on: { change: () => onChange(value) },
+            }),
+            h('span', { text: labelOf(value) }),
+          ]),
+        ),
+      ),
+    ]);
+  const appearanceBody = h('div', { className: 'settings-section__body' }, [
+    picker('theme', t.settings.appearance.theme, THEME_PREFERENCES, options.theme, (theme) => t.settings.appearance[theme], options.onThemeChange),
+    picker(
+      'language',
+      t.settings.appearance.language,
+      LANGUAGE_PREFERENCES,
+      options.language,
+      (language) => (language === 'system' ? t.settings.appearance.system : LANGUAGE_NAMES[language]),
+      options.onLanguageChange,
     ),
-  );
+  ]);
 
   const element = h('section', { className: 'page settings-page' }, [
     h('header', { className: 'page-header titlebar-drag' }, [
-      iconButton({ icon: 'arrowLeft', label: tr.settings.back, onClick: options.onBack }),
-      h('h1', { className: 'page-header__title', text: tr.settings.title }),
+      iconButton({ icon: 'arrowLeft', label: t.settings.back, onClick: options.onBack }),
+      h('h1', { className: 'page-header__title', text: t.settings.title }),
       backendBadge,
     ]),
     h('div', { className: 'settings-page__content' }, [
-      section(tr.settings.provider.title, description(tr.settings.provider.description), providerForm),
-      section(tr.settings.token.title, tokenDescription, tokenForm),
-      section(tr.settings.appearance.title, description(tr.settings.appearance.description), themePicker),
+      section(t.settings.provider.title, description(t.settings.provider.description), providerForm),
+      section(t.settings.token.title, tokenDescription, tokenForm),
+      section(t.settings.appearance.title, description(t.settings.appearance.description), appearanceBody),
     ]),
   ]);
 
@@ -161,8 +190,8 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       configured === undefined && tokenError !== null
         ? tokenError
         : configured
-          ? tr.settings.token.configured
-          : tr.settings.token.missing;
+          ? t.settings.token.configured
+          : t.settings.token.missing;
   }
 
   /** While the saved settings load, the provider choice cannot be edited or saved. */
@@ -187,7 +216,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     providerInputs.forEach((input) => { input.checked = input.value === id; });
     const { models, name } = providerOption(id);
     renderModels(models, models[0]!);
-    tokenDescription.textContent = tr.settings.token.description(name);
+    tokenDescription.textContent = t.settings.token.description(name);
     renderTokenStatus();
   }
 
@@ -200,7 +229,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
 
   function setBackendBadge(state: 'checking' | 'connected' | 'disconnected' | 'fake'): void {
     backendBadge.className = `status-badge status-badge--${state}`;
-    backendBadge.textContent = `${tr.settings.backend.label}: ${tr.settings.backend[state]}`;
+    backendBadge.textContent = `${t.settings.backend.label}: ${t.settings.backend[state]}`;
   }
 
   function saveProvider(event: SubmitEvent): void {
@@ -211,7 +240,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       try {
         const result = await api.updateSettings({ provider, model: modelInput.value.trim() });
         providerStatus.replaceChildren(
-          result.ok ? notice('success', tr.settings.provider.saved) : notice('error', errorMessage(result.error)),
+          result.ok ? notice('success', t.settings.provider.saved) : notice('error', errorMessage(result.error)),
         );
       } finally {
         savingProvider = false;
@@ -232,7 +261,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       }
       const providerName = providerOption(selectedProvider).name;
       tokenStatus.replaceChildren(
-        result.ok ? notice('success', tr.settings.token.saved(providerName)) : notice('error', errorMessage(result.error)),
+        result.ok ? notice('success', t.settings.token.saved(providerName)) : notice('error', errorMessage(result.error)),
       );
     });
   }

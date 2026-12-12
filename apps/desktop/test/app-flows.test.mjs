@@ -589,6 +589,7 @@ test('without an injected environment the app confirms and warns through the win
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   window.confirm = () => true;
   window.alert = (message) => warnings.push(message);
+  window.localStorage.setItem('deski.language', 'tr');
   window.localStorage.setItem('deski.chats.v1', JSON.stringify([chat('a', { remoteId: 'remote-a' })]));
   const bridge = {
     platform: 'darwin',

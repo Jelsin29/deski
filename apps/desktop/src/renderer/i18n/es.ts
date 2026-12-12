@@ -1,0 +1,91 @@
+import type { Messages } from './tr.ts';
+
+export const es: Messages = {
+  app: {
+    name: 'Deski',
+  },
+  sidebar: {
+    newChat: 'Nuevo chat',
+    settings: 'Ajustes',
+    empty: 'Aún no hay chats.',
+    deleteChat: 'Eliminar chat',
+    confirmDelete: (title: string) => `¿Eliminar el chat “${title}”?`,
+    toggle: 'Mostrar u ocultar la barra lateral',
+    groups: {
+      today: 'Hoy',
+      yesterday: 'Ayer',
+      previous7Days: 'Últimos 7 días',
+      older: 'Más antiguos',
+    },
+  },
+  chat: {
+    greeting: '¿En qué puedo ayudarte?',
+    greetingHint: 'Haz una pregunta o adjunta documentos para usarlos en las respuestas.',
+    placeholder: 'Escribe un mensaje…',
+    send: 'Enviar',
+    attach: 'Adjuntar archivo',
+    removeAttachment: (name: string) => `Quitar ${name}`,
+    dropFiles: 'Suelta para adjuntar archivos',
+    thinking: 'Preparando la respuesta',
+    demoBadge: 'Demo',
+    demoHint: 'Las respuestas las genera una API simulada.',
+    disclaimer: 'Pulsa Enter para enviar y Shift + Enter para una nueva línea.',
+  },
+  attachments: {
+    tooLarge: (name: string) => `${name} es demasiado grande. Puedes adjuntar como máximo 1 MB de texto.`,
+    notText: (name: string) => `${name} no es un archivo de texto.`,
+    empty: (name: string) => `${name} está vacío.`,
+    unreadable: (name: string) => `No se pudo leer ${name}.`,
+    tooMany: (name: string) => `No se pudo adjuntar ${name}. Un mensaje admite como máximo 10 archivos.`,
+    messageTooLarge: (name: string) =>
+      `No se pudo adjuntar ${name}. Los documentos de un mensaje pueden sumar como máximo 1 MB de texto.`,
+  },
+  settings: {
+    title: 'Ajustes',
+    back: 'Volver al chat',
+    backend: {
+      label: 'Backend',
+      connected: 'Conectado',
+      disconnected: 'Sin conexión',
+      checking: 'Comprobando',
+      fake: 'Demo (API simulada)',
+    },
+    provider: {
+      title: 'Proveedor de IA',
+      description: 'Elige el proveedor y el modelo que responderán a tus chats.',
+      anthropic: 'Modelos Claude',
+      openai: 'Modelos GPT',
+      deepseek: 'Modelos DeepSeek',
+      model: 'Modelo',
+      modelHint: 'Elige un modelo de la lista.',
+      save: 'Guardar',
+      saved: 'Ajustes del proveedor guardados.',
+    },
+    token: {
+      title: 'Clave de API',
+      description: (provider: string) =>
+        `Introduce tu clave de API de ${provider}. La clave solo se envía al backend local; no se guarda en la interfaz.`,
+      label: 'Clave de API',
+      save: 'Guardar clave',
+      saved: (provider: string) => `Clave de ${provider} guardada.`,
+      configured: 'Clave guardada.',
+      missing: 'Aún no se ha guardado ninguna clave.',
+    },
+    appearance: {
+      title: 'Apariencia',
+      description: 'Elige el tema de color y el idioma de la aplicación.',
+      theme: 'Tema',
+      language: 'Idioma',
+      system: 'Sistema',
+      light: 'Claro',
+      dark: 'Oscuro',
+    },
+  },
+  errors: {
+    offline: 'No se puede conectar con el backend. Comprueba que el servidor esté en marcha.',
+    timeout: 'El backend dejó de responder. Revisa la conexión e inténtalo de nuevo.',
+    unavailable: 'Este servicio aún no está listo.',
+    invalid: 'La solicitud no es válida.',
+    failed: 'Se produjo un error inesperado.',
+  },
+};

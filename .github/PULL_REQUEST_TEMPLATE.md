@@ -5,8 +5,7 @@
 ## Review path and scope
 
 <!-- What should a teammate review first? What is intentionally out of scope?
-For foundation PRs: all three target main independently; note app links that
-become available only after the respective PR merges. -->
+For a stacked PR, link its parent PR and state the merge order. -->
 
 ## Validation
 

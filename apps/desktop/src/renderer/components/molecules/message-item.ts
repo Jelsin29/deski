@@ -1,7 +1,7 @@
 import { h } from '../../dom.ts';
 import type { ChatMessage } from '../../features/chat/chat-history.ts';
 import { renderMarkdown } from '../../features/chat/markdown.ts';
-import { tr } from '../../i18n/tr.ts';
+import { t } from '../../i18n/index.ts';
 import { brandMark } from '../atoms/brand-mark.ts';
 import { icon } from '../atoms/icon.ts';
 import { attachmentChip } from './attachment-chip.ts';
@@ -45,7 +45,7 @@ export interface StreamingMessage {
 }
 
 function typingIndicator(): HTMLElement {
-  return h('div', { className: 'typing', attrs: { role: 'status', 'aria-label': tr.chat.thinking } }, [
+  return h('div', { className: 'typing', attrs: { role: 'status', 'aria-label': t.chat.thinking } }, [
     h('span'),
     h('span'),
     h('span'),
