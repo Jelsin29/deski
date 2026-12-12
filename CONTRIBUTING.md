@@ -1,59 +1,52 @@
 # Contributing to Deski
 
-Coordinate a small, reviewable task before writing code. This is a team project:
-contributions should reflect real work, shared understanding, and balanced effort,
-not artificial commit counts or invented authorship.
+Deski is a team project. Each contribution should be a small, reviewable change
+that reflects real work and shared understanding, not commit counts or invented
+authorship.
 
-## Task to pull request
+## Quick path
 
-1. Check existing issues and open PRs; agree on scope and ownership with teammates
-   in an issue or task discussion. Link that context in the PR. No special
-   approval label or issue-approval workflow is required.
-2. Start from updated `main` with a clean working tree:
+1. **Agree on the task.** Check open issues and PRs, then agree on scope and
+   owner with your teammates in an issue or task thread.
+2. **Branch from an updated `main`:**
 
    ```sh
    git switch main
    git pull --ff-only origin main
-   git switch -c docs/describe-your-task
+   git switch -c feat/short-description
    ```
 
-   Choose a descriptive branch name for your task (for example, `feat/...`,
-   `fix/...`, or `docs/...`). Do not overwrite unrelated local work.
-3. Keep code, applicable tests, and documentation together. Explain current
-   behavior separately from future plans; avoid empty speculative abstractions.
-4. Run relevant checks below before opening a PR. State exact results and any
-   checks not run; do not describe untested runtime behavior as verified.
-5. Use Conventional Commits, such as `docs: explain local setup` or
-   `feat: add a health endpoint`. Keep each commit a coherent, honest work unit.
-6. Open a focused PR to `main` using the template (or to its immediate parent
-   branch for an explicitly dependent stack). Ask another teammate to review
-   intent, behavior, tests, and documentation; address their feedback.
+3. **Make the change.** Keep code, tests and docs together.
+4. **Run the checks** for the areas you touched. See [Checks](#checks).
+5. **Commit** using [Conventional Commits](https://www.conventionalcommits.org).
+6. **Open a PR to `main`** using the template, and ask a teammate to review.
 
-Do not make direct changes on `main`. Agents must not merge PRs or make direct
-`main` changes; human teammates own review and merge decisions. The initial three
-foundation PRs merged independently. The new backend contracts → tooling/types
-stack must be reviewed in that order; tooling depends on contract commit
-`c4d62a5`. Its PR targets the contract branch until that parent merges, then
-retargets `main`. No merge permission is implied.
+## Conventions
 
-State the team decision in both delivery commit bodies and PR descriptions:
-unwired teammate-owned services deliberately return 503, never fake live success;
-health remains functional. Keep tests/docs with each behavior. The tooling is one
-cohesive slice because generation, packaging, lifecycle scripts, and their shared
-runner/tests depend on one another; report authored versus generated line counts
-rather than dropping tests to meet a size target.
+| Topic | Rule |
+| --- | --- |
+| Branch names | `feat/…`, `fix/…`, `docs/…`, `refactor/…`, `test/…`, `chore/…`, `ci/…` |
+| Commits | Conventional Commits, for example `feat: add document search` or `fix(desktop): keep stream alive`. Each commit is one coherent unit. |
+| Language | Code, comments, commit messages and docs are in English. User-facing UI text lives only in `apps/desktop/src/renderer/i18n/`. Add every new string to `tr.ts`, `en.ts` and `es.ts`; the type check fails if one is missing. |
+| `main` | Never commit to it directly. All changes go through a PR. |
+| Merging | Humans review and merge. AI agents must not merge PRs. |
+| Stacked PRs | A PR that depends on another targets its parent branch, then retargets `main` once the parent merges. |
+| PR size | Keep it focused. Around 400 changed lines is a good upper bound for one review. Report generated lines, such as lockfiles and `packages/api-types`, separately. |
 
-## Checks before a PR
+## Checks
 
-For desktop changes, from the repository root after dependency installation:
+Install dependencies once with `npm ci` at the root and `uv sync --locked` in
+`apps/backend`.
+
+**Desktop** (`apps/desktop`), run from the root:
 
 ```sh
 npm run typecheck
-npm test
+npm run test:coverage   # 100% line and branch coverage required
 npm run build
 ```
 
-For backend changes, from `apps/backend` after `uv sync --locked`:
+**Backend** (`apps/backend`), run from `apps/backend`:
 
 ```sh
 uv run --locked pytest
@@ -61,33 +54,84 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-For shared tooling changes, also run from the root:
+**API contracts or tooling** (`apps/backend/app/api`, `scripts/`,
+`packages/api-types`), run from the root:
 
 ```sh
-npm run test:tooling
+npm run gen-types          # after changing a backend contract
 npm run gen-types:check
 npm run typecheck:api
+npm run test:tooling
 npm run build-backend -- --verify
 ```
 
-See [tooling details](docs/development-tooling.md) for artifact checks and platform
-limits. No real Electron launch or provider call is part of these tests.
+CI runs all of these on every push and PR. In the PR, report the exact
+commands you ran and their results, and name any check you skipped and why.
+Do not describe runtime behavior you did not observe as verified.
 
-Use uv, not pip, for backend dependencies. Review dependency and lockfile changes
-explicitly. See the [root setup guide](README.md) and app READMEs linked there for
-installation and runtime limits. For documentation-only changes, verify links
-against the intended tree, commands against actual scripts/configuration, and
-current-versus-planned claims. Note cross-PR links rather than hiding them.
+## Design rules
 
-## Shared responsibility
+- **Layers.** Backend routes go in `app/api/v1`, use cases in `app/services`,
+  SQLite in `app/db`, provider calls in `app/llm`. Services and `app/db`
+  import shared models from `app/domain.py`, never from `app/api`.
+- **One contract.** `app.openapi()` is the only source of the HTTP schema.
+  Regenerate the types after a backend contract change, and never edit
+  `packages/api-types/index.d.ts` by hand.
+- **Atomic Design is for the UI only.** Lower tiers never import pages.
+- **Renderer isolation.** The renderer gets no Node.js or network access. New
+  capabilities go through the preload bridge, and the main process validates
+  their payloads.
+- **No speculative abstractions.** Add modules and layers only when real
+  functionality needs them.
 
-- Add behavior-focused tests for new behavior and regressions where runnable.
-- Keep Atomic Design focused on UI composition, not backend organization; add
-  tiers only when useful. Follow the [architecture boundaries](docs/architecture.md).
-- Never commit secrets, credentials, personal data, or private source material.
-  Review generated output and staged diffs before committing. If something leaks,
-  stop sharing it and coordinate remediation with the team.
-- Record meaningful AI assistance and its limitations in the
-  [AI usage log](docs/ai-usage.md). Humans must inspect generated work and own it.
-- Share implementation, testing, review, and documentation work fairly. Report
-  actual contributions; do not fabricate history to satisfy course expectations.
+Full details are in [docs/architecture.md](docs/architecture.md).
+
+## Tests
+
+- Test observable behavior, not implementation details. Add a regression test
+  for every bug fix.
+- Never delete, skip or weaken an assertion to make a change pass.
+- Do not add coverage-ignore comments. Test the code instead.
+- Tests never call real providers or launch Electron. Use the injected fakes
+  and transports instead.
+
+## Dependencies
+
+- Backend: use **uv**, never pip. Commit `uv.lock` changes and review them
+  explicitly.
+- Desktop and tooling: use **npm**. Commit `package-lock.json` changes.
+- Explain in the PR why any new dependency is needed.
+
+## Security
+
+- Never commit secrets, API keys, `.env` files, personal data or private
+  material. Review your staged diff before every commit.
+- Provider keys must never reach SQLite, files, logs or the renderer.
+- If something leaks, stop sharing it, rotate the credential and tell the team.
+
+## AI assistance
+
+AI tools are allowed, but the human who opens the PR owns the result.
+
+- Read and understand every generated line before committing it.
+- Record meaningful AI-assisted work in [docs/ai-usage.md](docs/ai-usage.md)
+  using its template. Record what was generated, what you decided, how you
+  validated it and what remains unverified.
+- Never put private prompts, credentials or personal data in that log.
+
+## Fair collaboration
+
+Share implementation, testing, review and documentation work fairly. Report
+your actual contributions, and never rewrite history to meet course
+expectations. To be listed or updated under
+[Contributors](README.md#contributors), add yourself in the same PR as your
+first contribution.
+
+## PR checklist
+
+- [ ] The scope was agreed with teammates and is linked in the PR.
+- [ ] The relevant checks pass, or their limits are stated.
+- [ ] Docs and help text match the behavior. Plans are not described as
+      implemented.
+- [ ] There are no secrets or personal data, and the history is genuine.
+- [ ] A teammate is requested as reviewer.

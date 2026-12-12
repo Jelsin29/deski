@@ -8,7 +8,7 @@ checks. It uses Node 22 and Python 3.12.
 GitHub Actions must be enabled on the repository for these checks to run.
 
 For the same checks locally, install Node 22, npm 10, Python 3.12 and uv, then
-run the commands in the [short setup guide](../README.md#kontroller). Docker is
+run the commands in the [root README](../README.md#quality-checks-and-ci). Docker is
 not required for the repository's build or test workflow.
 
 ## Optional: local SonarQube
