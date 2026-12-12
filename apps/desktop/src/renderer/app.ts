@@ -169,10 +169,12 @@ export function createApp(
   }
 
   async function loadRemoteMessages(chatId: string, remoteId: string): Promise<void> {
+    const requestedWith = findChat(chatId)?.messages;
     const result = await api.getChatMessages(remoteId);
-    // The chat may have been deleted or started streaming while this loaded.
+    // The chat may have been deleted, or a turn may have changed its messages,
+    // while this loaded; either way the result is stale.
     const chat = findChat(chatId);
-    if (!result.ok || !chat || pendingChatId === chatId) return;
+    if (!result.ok || !chat || chat.messages !== requestedWith) return;
     saveChat(withRemoteMessages(chat, result.data));
     render();
   }
@@ -214,9 +216,22 @@ export function createApp(
     render();
   }
 
+  /**
+   * A chat deleted while its first reply streamed had no remote id to delete;
+   * the backend persisted it anyway and names it in the reply.
+   */
+  async function discardOrphanedChat(result: ApiResult<ChatResponse>): Promise<void> {
+    if (!result.ok || deletedRemoteIds.has(result.data.chat_id)) return;
+    deletedRemoteIds.add(result.data.chat_id);
+    if (api.backendMode === 'live') await api.deleteChat(result.data.chat_id);
+  }
+
   function recordReply(chatId: string, result: ApiResult<ChatResponse>): void {
     const chat = findChat(chatId);
-    if (!chat) return; // deleted while waiting for the reply
+    if (!chat) {
+      void discardOrphanedChat(result);
+      return;
+    }
     const answered = appendMessage(chat, replyFrom(result, clock));
     saveChat(result.ok ? withRemoteId(answered, result.data.chat_id) : answered);
   }

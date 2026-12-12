@@ -40,7 +40,7 @@ test('exposes only named operations, never the IPC renderer itself', () => {
   const { api } = build();
 
   assert.deepEqual(Object.keys(api).sort(), [
-    'backendMode', 'checkHealth', 'deleteChat', 'getChatMessages', 'getSettings', 'getTokenStatus',
+    'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'getChatMessages', 'getSettings', 'getTokenStatus',
     'listChats', 'platform', 'saveToken', 'streamMessage', 'updateSettings', 'uploadDocument',
   ]);
 });
@@ -67,6 +67,7 @@ test.each([
   ['listChats', (api) => api.listChats(), 'chats:list', undefined],
   ['getChatMessages', (api) => api.getChatMessages('c1'), 'chats:messages', 'c1'],
   ['deleteChat', (api) => api.deleteChat('c1'), 'chats:delete', 'c1'],
+  ['deleteDocument', (api) => api.deleteDocument('d1'), 'documents:delete', 'd1'],
 ])('%s invokes its IPC channel with its payload and returns the answer', async (_name, call, channel, payload) => {
   const { api, ipc } = build();
 

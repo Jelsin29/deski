@@ -35,6 +35,9 @@ export const tr = {
     notText: (name: string) => `${name} bir metin dosyası değil.`,
     empty: (name: string) => `${name} boş.`,
     unreadable: (name: string) => `${name} okunamadı.`,
+    tooMany: (name: string) => `${name} eklenemedi. Bir mesaja en fazla 10 dosya eklenebilir.`,
+    messageTooLarge: (name: string) =>
+      `${name} eklenemedi. Bir mesajdaki belgelerin toplamı en fazla 1 MB metin olabilir.`,
   },
   settings: {
     title: 'Ayarlar',

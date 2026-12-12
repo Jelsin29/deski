@@ -7,6 +7,7 @@ import type {
   TokenUpdate,
 } from '../shared/deski-api.js';
 import { LIMITS } from '../shared/limits.ts';
+import { isBlank } from '../shared/text.ts';
 
 // The renderer is untrusted from the main process' point of view, so every
 // IPC payload is checked here before it is forwarded to the backend.
@@ -20,15 +21,26 @@ function isRecord(value: unknown): value is UnknownRecord {
 }
 
 function isText(value: unknown, maxLength: number): value is string {
-  return typeof value === 'string' && value.length <= maxLength && value.trim().length > 0;
+  return typeof value === 'string' && value.length <= maxLength && !isBlank(value);
 }
 
 export function parseChatId(input: unknown): string | null {
   return isText(input, LIMITS.id) ? input : null;
 }
 
+export const parseDocumentId = parseChatId;
+
 function isProvider(value: unknown): value is Provider {
   return PROVIDERS.includes(value as Provider);
+}
+
+// `Array.from` turns holes into undefined, which `every` would otherwise skip.
+function isIdList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= LIMITS.documentIds &&
+    Array.from(value).every((id) => isText(id, LIMITS.id))
+  );
 }
 
 export function parseChatRequest(input: unknown): ChatRequest | null {
@@ -36,7 +48,7 @@ export function parseChatRequest(input: unknown): ChatRequest | null {
   const chatId = input.chat_id ?? null;
   if (chatId !== null && !isText(chatId, LIMITS.id)) return null;
   const documentIds = input.document_ids === undefined ? [] : input.document_ids;
-  if (!Array.isArray(documentIds) || !documentIds.every((id) => isText(id, LIMITS.id))) return null;
+  if (!isIdList(documentIds)) return null;
   return { message: input.message, chat_id: chatId, document_ids: documentIds };
 }
 

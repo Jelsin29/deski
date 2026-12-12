@@ -37,6 +37,13 @@ ModelName = Annotated[
 ]
 
 
+# Attachments are resolved once per listed ID, so both bounds cap prompt size.
+MAX_DOCUMENT_IDS = 10
+MAX_ATTACHED_CHARS = 1_000_000
+# Characters of stored history replayed to the provider per turn, newest first.
+HISTORY_CHAR_BUDGET = 200_000
+
+
 class RequestModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -44,7 +51,9 @@ class RequestModel(BaseModel):
 class ChatRequest(RequestModel):
     message: NonblankMessage
     chat_id: OpaqueId | None = None
-    document_ids: list[OpaqueId] = Field(default_factory=list)
+    document_ids: list[OpaqueId] = Field(
+        default_factory=list, max_length=MAX_DOCUMENT_IDS
+    )
 
 
 class ChatResponse(BaseModel):

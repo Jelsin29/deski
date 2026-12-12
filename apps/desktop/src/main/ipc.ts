@@ -10,6 +10,7 @@ import type { BackendClient } from './backend-client.ts';
 import {
   parseChatStreamRequest,
   parseChatId,
+  parseDocumentId,
   parseDocumentRequest,
   parseSettingsPatch,
   parseTokenUpdate,
@@ -62,6 +63,7 @@ export function registerIpcHandlers(
     }),
   );
   handle('documents:upload', parseDocumentRequest, (request) => backend.uploadDocument(request));
+  handle('documents:delete', parseDocumentId, (id) => backend.deleteDocument(id));
   handle('settings:get', noPayload, () => backend.getSettings());
   handle('settings:update', parseSettingsPatch, (patch) => backend.updateSettings(patch));
   handle('tokens:save', parseTokenUpdate, (update) => backend.saveToken(update));

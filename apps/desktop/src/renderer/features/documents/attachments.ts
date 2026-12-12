@@ -3,6 +3,7 @@
 // filesystem paths.
 
 import { LIMITS } from '../../../shared/limits.ts';
+import { isBlank } from '../../../shared/text.ts';
 
 /** File types the picker suggests; content is still validated after reading. */
 export const ACCEPTED_FILE_TYPES = [
@@ -18,7 +19,7 @@ export interface PendingAttachment {
   content: string;
 }
 
-export type AttachmentProblem = 'tooLarge' | 'notText' | 'empty' | 'unreadable';
+export type AttachmentProblem = 'tooLarge' | 'notText' | 'empty' | 'unreadable' | 'tooMany' | 'messageTooLarge';
 
 export type AttachmentResult =
   | { ok: true; attachment: PendingAttachment }
@@ -28,8 +29,18 @@ export function findContentProblem(content: string): AttachmentProblem | null {
   if (content.length > LIMITS.documentContent) return 'tooLarge';
   // Binary files decode with NUL characters or replacement characters.
   if (content.includes('\u0000') || content.includes('\uFFFD')) return 'notText';
-  if (content.trim().length === 0) return 'empty';
+  if (isBlank(content)) return 'empty';
   return null;
+}
+
+/** Whether a message that already carries `current` may take `candidate` too. */
+export function findAdmissionProblem(
+  current: readonly PendingAttachment[],
+  candidate: PendingAttachment,
+): AttachmentProblem | null {
+  if (current.length >= LIMITS.documentIds) return 'tooMany';
+  const total = current.reduce((sum, { content }) => sum + content.length, candidate.content.length);
+  return total > LIMITS.attachedCharacters ? 'messageTooLarge' : null;
 }
 
 export async function readAttachment(file: File, id: string): Promise<AttachmentResult> {

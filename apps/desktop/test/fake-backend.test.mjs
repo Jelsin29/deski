@@ -113,6 +113,16 @@ test('reports token status per provider, configured only for the saved one', asy
   });
 });
 
+test('forgets a deleted document so later replies no longer mention it', async () => {
+  const client = instantClient();
+  const { data } = await client.uploadDocument({ document_name: 'not.txt', content: 'x' });
+
+  assert.deepEqual(await client.deleteDocument(data.document_id), { ok: true, data: undefined });
+
+  const reply = await client.streamMessage({ message: 'Selam', document_ids: [data.document_id] }, () => {});
+  assert.match(reply.data.message, /henüz belge eklenmedi/);
+});
+
 test('has no chat history to list, read or delete and is always healthy', async () => {
   const client = instantClient();
 

@@ -2,7 +2,7 @@ import sqlite3
 
 from app.db.sqlite import Database
 from app.services import StorageUnavailable
-from app.services.documents import Document
+from app.services.documents import Document, DocumentAttached, DocumentNotFound
 
 
 class DocumentStore:
@@ -16,6 +16,28 @@ class DocumentStore:
                     "INSERT INTO documents (document_id, document_name, content) "
                     "VALUES (?, ?, ?)",
                     (document.document_id, document.document_name, document.content),
+                )
+        except sqlite3.IntegrityError:
+            raise StorageUnavailable from None
+
+    def delete(self, document_id: str) -> None:
+        try:
+            with self.database.transaction(write=True) as connection:
+                # Existence and references are read in the same write transaction
+                # as the DELETE, so a concurrent turn cannot attach in between.
+                exists = connection.execute(
+                    "SELECT 1 FROM documents WHERE document_id = ?", (document_id,)
+                ).fetchone()
+                if exists is None:
+                    raise DocumentNotFound
+                attached = connection.execute(
+                    "SELECT 1 FROM message_documents WHERE document_id = ?",
+                    (document_id,),
+                ).fetchone()
+                if attached is not None:
+                    raise DocumentAttached
+                connection.execute(
+                    "DELETE FROM documents WHERE document_id = ?", (document_id,)
                 )
         except sqlite3.IntegrityError:
             raise StorageUnavailable from None

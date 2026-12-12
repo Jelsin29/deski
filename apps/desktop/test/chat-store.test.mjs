@@ -49,3 +49,19 @@ test('logs and keeps running when saving fails', () => {
 
   assert.deepEqual(logged.mock.calls, [['Unable to save chat history:', failure]]);
 });
+
+test('drops stored messages that are not well formed and keeps the valid ones', () => {
+  const valid = { id: 'm1', role: 'assistant', content: 'Yanıt', createdAt: 'x', attachments: [{ name: 'a.txt', size: 1 }] };
+  const broken = [
+    { ...valid, id: 5 },
+    { ...valid, content: null },
+    { ...valid, createdAt: 3 },
+    { ...valid, role: 'system' },
+    { ...valid, attachments: undefined },
+    'metin',
+    null,
+  ];
+  const storage = memoryStorage({ 'deski.chats.v1': JSON.stringify([{ ...chat, messages: [valid, ...broken] }]) });
+
+  assert.deepEqual(createChatStore(storage).load(), [{ ...chat, messages: [valid] }]);
+});

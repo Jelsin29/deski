@@ -31,9 +31,12 @@ export type UnexpectedError = Assert<Equal<JsonError<
   paths['/api/v1/chat']['post']['responses'][500]>, ErrorBody>>;
 export type TokenValidationError = Assert<Equal<JsonError<
   paths['/api/v1/tokens/{provider}']['put']['responses'][422]>, ErrorBody>>;
+export type DocumentStillAttached = Assert<Equal<JsonError<
+  paths['/api/v1/documents/{document_id}']['delete']['responses'][409]>, ErrorBody>>;
 
 export type CurrentPaths = Assert<Equal<keyof paths,
   '/api/v1/health' | '/api/v1/chat' | '/api/v1/chat/stream' | '/api/v1/documents' |
+  '/api/v1/documents/{document_id}' |
   '/api/v1/settings' | '/api/v1/tokens/{provider}' | '/api/v1/tokens' |
   '/api/v1/chats' | '/api/v1/chats/{chat_id}' | '/api/v1/chats/{chat_id}/messages'>>;
 export type DocumentIds = Assert<Equal<components['schemas']['ChatRequest']['document_ids'],

@@ -28,6 +28,7 @@ function setup() {
       return { ok: true, data: 'stream' };
     },
     uploadDocument: record('uploadDocument'),
+    deleteDocument: record('deleteDocument'),
     getSettings: record('getSettings'),
     updateSettings: record('updateSettings'),
     saveToken: record('saveToken'),
@@ -56,6 +57,14 @@ test.each(SPOOFED_SENDERS)('rejects calls from %s without touching the backend',
   assert.deepEqual(calls, []);
 });
 
+test.each(SPOOFED_SENDERS)('rejects document deletion from %s without touching the backend', async (_name, event) => {
+  const { calls, invoke } = setup();
+
+  await assert.rejects(invoke('documents:delete', 'd1', event), /Rejected IPC call on documents:delete/);
+
+  assert.deepEqual(calls, []);
+});
+
 test.each([
   ['chat:stream', { streamId: '', chat: { message: 'hi' } }],
   ['chat:stream', { streamId: 's1', chat: { message: ' ' } }],
@@ -63,6 +72,8 @@ test.each([
   ['tokens:save', { provider: 'gemini', apiKey: 'k' }],
   ['chats:messages', ''],
   ['chats:delete', ''],
+  ['documents:delete', ''],
+  ['documents:delete', { id: 'd1' }],
   ['settings:update', {}],
 ])('answers an invalid %s payload with an invalid result and no backend call', async (channel, payload) => {
   const { calls, invoke } = setup();
@@ -82,6 +93,7 @@ test.each([
   ['chats:list', undefined, 'listChats', []],
   ['chats:messages', 'c1', 'getChatMessages', ['c1']],
   ['chats:delete', 'c1', 'deleteChat', ['c1']],
+  ['documents:delete', 'd1', 'deleteDocument', ['d1']],
 ])('forwards %s to the backend', async (channel, payload, method, args) => {
   const { calls, invoke } = setup();
 

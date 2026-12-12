@@ -71,6 +71,10 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
       documentNames.set(documentId, document_name);
       return ok({ document_id: documentId, document_name });
     },
+    async deleteDocument(documentId) {
+      documentNames.delete(documentId);
+      return ok(undefined);
+    },
     getSettings: async () => ok(settings),
     async updateSettings(patch) {
       settings = { ...settings, ...patch };

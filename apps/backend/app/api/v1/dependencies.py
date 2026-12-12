@@ -27,7 +27,7 @@ from app.llm.common import (
 from app.services import StorageUnavailable
 from app.services.chat import ChatUnavailable, CredentialUnavailable
 from app.services.credentials import ProviderCredentials
-from app.services.documents import UnknownDocument
+from app.services.documents import DocumentsTooLarge, UnknownDocument
 from app.services.history import ChatNotFound
 
 
@@ -51,6 +51,8 @@ class HistoryService(Protocol):
 
 class DocumentService(Protocol):
     async def create(self, document_name: str, content: str) -> str: ...
+
+    async def delete(self, document_id: str) -> None: ...
 
 
 class SettingsService(Protocol):
@@ -83,6 +85,8 @@ def chat_http_errors():
         raise HTTPException(404, "Chat not found") from None
     except UnknownDocument:
         raise HTTPException(422, "Unknown document ID") from None
+    except DocumentsTooLarge:
+        raise HTTPException(422, "Attached documents are too large") from None
     except CredentialUnavailable:
         # Missing credentials are safe and actionable; upstream failures are not.
         raise HTTPException(503, "Provider credential not configured") from None

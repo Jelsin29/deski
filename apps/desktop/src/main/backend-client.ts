@@ -23,6 +23,14 @@ export const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8000';
 // A plain request is bounded as a whole: connecting and reading its body.
 const REQUEST_TIMEOUT_MS = 120_000;
 
+// The backend's largest frame is a 100,000-character delta, which JSON escaping
+// can grow sixfold; a frame still unterminated beyond this is not from it.
+const MAX_FRAME_CHARS = 1_048_576;
+
+function isEventStream(contentType: string | null): boolean {
+  return contentType?.split(';')[0]!.trim().toLowerCase() === 'text/event-stream';
+}
+
 export interface BackendClientOptions {
   /** Deadline for one request, or for the silence inside a stream. */
   timeoutMs?: number;
@@ -34,6 +42,7 @@ export interface BackendClient {
   health(): Promise<ApiResult<HealthStatus>>;
   streamMessage(request: ChatRequest, onDelta: (delta: string) => void): Promise<ApiResult<ChatResponse>>;
   uploadDocument(request: DocumentRequest): Promise<ApiResult<DocumentResponse>>;
+  deleteDocument(documentId: string): Promise<ApiResult<void>>;
   getSettings(): Promise<ApiResult<Settings>>;
   updateSettings(patch: SettingsPatch): Promise<ApiResult<Settings>>;
   saveToken(update: TokenUpdate): Promise<ApiResult<TokenResponse>>;
@@ -132,7 +141,7 @@ export function createBackendClient(
         const payload: unknown = await response.json().catch(() => null);
         return { ok: false, error: toApiError(response.status, payload) };
       }
-      if (!response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      if (!response.body || !isEventStream(response.headers.get('content-type'))) {
         return streamFailure();
       }
 
@@ -154,6 +163,7 @@ export function createBackendClient(
     health: () => request('GET', '/health'),
     streamMessage,
     uploadDocument: (document) => request('POST', '/documents', document),
+    deleteDocument: (documentId) => request('DELETE', `/documents/${encodeURIComponent(documentId)}`),
     getSettings: () => request('GET', '/settings'),
     updateSettings: (patch) => request('PATCH', '/settings', patch),
     saveToken: ({ provider, apiKey }) =>
@@ -212,10 +222,12 @@ async function* sseEvents(
     const { done, value } = await reader.read();
     if (done) return;
     onProgress();
-    buffer += decoder.decode(value, { stream: true });
+    // A CR at the end of a chunk is normalized once its LF arrives.
+    buffer = (buffer + decoder.decode(value, { stream: true })).replaceAll('\r\n', '\n');
     const frames = buffer.split('\n\n');
     buffer = frames.pop()!; // the last piece is incomplete until its blank line arrives
     for (const frame of frames) yield parseEvent(frame);
+    if (buffer.length > MAX_FRAME_CHARS) return yield null;
   }
 }
 

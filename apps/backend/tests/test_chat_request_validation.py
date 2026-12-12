@@ -25,6 +25,9 @@ REJECTED = {
     "blank-document-id": {"json": {"message": "Hi", "document_ids": [" "]}},
     "document-id-too-long": {"json": {"message": "Hi", "document_ids": ["x" * 129]}},
     "document-id-not-a-string": {"json": {"message": "Hi", "document_ids": [123]}},
+    "too-many-document-ids": {
+        "json": {"message": "Hi", "document_ids": [f"d{n}" for n in range(11)]}
+    },
     "malformed-json": {"content": '{"message":"' + SENTINEL, "headers": JSON},
 }
 ACCEPTED = {
@@ -36,6 +39,10 @@ ACCEPTED = {
         "message": "x" * 10000,
         "chat_id": "i" * 128,
         "document_ids": ["d7", "x" * 128],
+    },
+    "ten-document-ids": {
+        "message": "Hi",
+        "document_ids": [f"d{n}" for n in range(10)],
     },
 }
 

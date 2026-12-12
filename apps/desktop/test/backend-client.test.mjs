@@ -121,6 +121,27 @@ test('uploads documents with POST', async () => {
   assert.equal(calls[0].init.body, JSON.stringify({ name: 'a.txt', content: 'hi' }));
 });
 
+test('deletes a document with DELETE and accepts the empty 204 answer', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push([url, init.method, init.body]);
+    return new Response(null, { status: 204 });
+  };
+
+  assert.deepEqual(await client(fetchImpl).deleteDocument('doc/1'), { ok: true, data: undefined });
+
+  assert.deepEqual(calls, [[`${BASE}/api/v1/documents/doc%2F1`, 'DELETE', undefined]]);
+});
+
+test('reports a document still attached to a chat as failed with the backend detail', async () => {
+  const { fetchImpl } = fakeFetch(409, { detail: 'Document is attached to a chat' });
+
+  assert.deepEqual(await client(fetchImpl).deleteDocument('d1'), {
+    ok: false,
+    error: { kind: 'failed', status: 409, detail: 'Document is attached to a chat' },
+  });
+});
+
 test('patches settings with PATCH', async () => {
   const { calls, fetchImpl } = fakeFetch(200, { ok: true });
 
@@ -474,4 +495,46 @@ test.each([
     await vi.advanceTimersByTimeAsync(1);
     assert.deepEqual(await promise, expected);
   });
+});
+
+// --- stream framing and content type --------------------------------------------
+
+test('accepts CRLF frame separators, even when a chunk splits the pair', async () => {
+  const crlf = (text) => text.replaceAll('\n', '\r\n');
+  const frames = crlf(STREAM_START + 'event: delta\ndata: {"text":"Selam"}\n\n' + STREAM_DONE);
+  const split = frames.indexOf('\r\n\r\n') + 3; // between the CR and LF of the first pair
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(enc.encode(frames.slice(0, split)));
+      controller.enqueue(enc.encode(frames.slice(split)));
+      controller.close();
+    },
+  });
+
+  const result = await stream(async () => sseResponse(body));
+
+  assert.deepEqual(result, { ok: true, data: { chat_id: 'c1', message_id: 'm1', message: 'Selam' } });
+});
+
+test('fails the stream when an unterminated frame outgrows the bound', async () => {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(enc.encode(STREAM_START));
+      controller.enqueue(enc.encode(`event: delta\ndata: ${'a'.repeat(1_048_576)}`));
+      // The stream stays open: only the bound can end it.
+    },
+  });
+
+  assert.deepEqual(await stream(async () => sseResponse(body)), FAILED);
+});
+
+test('accepts the event-stream media type with parameters and rejects look-alikes', async () => {
+  const withType = (type) => async () =>
+    new Response(STREAM_START + STREAM_DONE, { headers: { 'Content-Type': type } });
+
+  const ok = await stream(withType('Text/Event-Stream; charset=utf-8'));
+
+  assert.equal(ok.ok, true);
+  assert.deepEqual(await stream(withType('text/event-streaming')), FAILED);
+  assert.deepEqual(await stream(withType('application/json; x=text/event-stream')), FAILED);
 });
