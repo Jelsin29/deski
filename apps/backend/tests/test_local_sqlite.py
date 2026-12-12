@@ -197,6 +197,24 @@ def test_a_failing_step_rolls_the_whole_upgrade_back(
     assert database_path.read_bytes() == stored
 
 
+def test_a_step_that_does_not_advance_the_version_fails_instead_of_looping(
+    open_client, database_path, monkeypatch
+):
+    legacy_v1_profile(database_path)
+    stored = database_path.read_bytes()
+
+    def forgets_to_stamp(connection):
+        pass
+
+    monkeypatch.setitem(Database._STEPS, 1, forgets_to_stamp)
+
+    client = open_client()
+
+    assert outcome(client.get(SETTINGS)) == SETTINGS_UNAVAILABLE
+    assert stored_version(database_path) == 1
+    assert database_path.read_bytes() == stored
+
+
 # --- history ----------------------------------------------------------------
 
 

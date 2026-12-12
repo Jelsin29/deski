@@ -85,8 +85,11 @@ class Database:
         if application == APPLICATION_ID and version in self._STEPS:
             while version < VERSION:
                 self._STEPS[version](connection)
-                # Each step stamps its own target, so re-read it as the truth.
-                _, version = self._identity(connection)
+                # Each step stamps its own target, so re-read it as the truth;
+                # a step that does not advance it fails instead of looping.
+                previous, (_, version) = version, self._identity(connection)
+                if version <= previous:
+                    raise StorageUnavailable
             return
         has_schema = connection.execute(
             "SELECT 1 FROM sqlite_schema LIMIT 1"
