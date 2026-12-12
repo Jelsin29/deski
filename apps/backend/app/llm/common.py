@@ -114,18 +114,36 @@ class BoundedDeltas:
         raise ProviderError()
 
 
-def endpoint(value: str) -> httpx.URL:
+def _https_url(value: str) -> httpx.URL | None:
+    if any(char.isspace() or ord(char) < 32 for char in value):
+        return None
+    if any(char in value for char in "?#\\"):
+        return None
     try:
-        if not any(char.isspace() or ord(char) < 32 for char in value) and not any(
-            char in value for char in "?#\\"
-        ):
-            parts = urlsplit(value)
-            url = httpx.URL(value)
-            if url.scheme == "https" and url.host and "@" not in parts.netloc:
-                return url
+        parts = urlsplit(value)
+        url = httpx.URL(value)
     except (ValueError, httpx.InvalidURL):
-        pass
-    raise ValueError("Invalid provider endpoint")
+        return None
+    if url.scheme == "https" and url.host and "@" not in parts.netloc:
+        return url
+    return None
+
+
+def endpoint(value: str) -> httpx.URL:
+    url = _https_url(value)
+    if url is None:
+        raise ValueError("Invalid provider endpoint")
+    return url
+
+
+def optional_text(value: object) -> str:
+    """Return a delta string, treating None as empty and rejecting other types."""
+
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ProviderError()
+    return value
 
 
 async def _sse_lines(chunks: AsyncIterator[str]) -> AsyncIterator[str]:

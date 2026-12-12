@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
 from secrets import compare_digest
 from typing import Protocol
@@ -64,6 +64,14 @@ class TokenService(Protocol):
     async def configure(
         self, provider: Provider, payload: TokenRequest
     ) -> TokenResponse: ...
+
+
+@contextmanager
+def storage_errors(detail: str) -> Iterator[None]:
+    try:
+        yield
+    except StorageUnavailable:
+        raise HTTPException(503, detail) from None
 
 
 @contextmanager

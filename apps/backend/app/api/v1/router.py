@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from app.api.v1.contracts import (
     ChatRequest,
@@ -19,12 +19,12 @@ from app.api.v1.dependencies import (
     get_chat_service,
     get_document_service,
     get_settings_service,
+    storage_errors,
 )
 from app.api.v1.health import router as health_router
 from app.api.v1.history import router as history_router
 from app.api.v1.streaming import router as streaming_router
 from app.api.v1.tokens import router as token_router
-from app.services import StorageUnavailable
 
 router = APIRouter()
 router.include_router(health_router)
@@ -54,10 +54,8 @@ async def documents(
     payload: DocumentRequest,
     service: Annotated[DocumentService, Depends(get_document_service)],
 ) -> DocumentResponse:
-    try:
+    with storage_errors("Document service unavailable"):
         document_id = await service.create(payload.document_name, payload.content)
-    except StorageUnavailable:
-        raise HTTPException(503, "Document service unavailable") from None
     return DocumentResponse(
         document_id=document_id, document_name=payload.document_name
     )
@@ -67,10 +65,8 @@ async def documents(
 async def settings(
     service: Annotated[SettingsService, Depends(get_settings_service)],
 ) -> SettingsResponse:
-    try:
+    with storage_errors("Settings service unavailable"):
         return await service.get()
-    except StorageUnavailable:
-        raise HTTPException(503, "Settings service unavailable") from None
 
 
 @services.patch("/settings", tags=["settings"], response_model=SettingsResponse)
@@ -78,10 +74,8 @@ async def update_settings(
     payload: SettingsPatch,
     service: Annotated[SettingsService, Depends(get_settings_service)],
 ) -> SettingsResponse:
-    try:
+    with storage_errors("Settings service unavailable"):
         return await service.update(payload)
-    except StorageUnavailable:
-        raise HTTPException(503, "Settings service unavailable") from None
 
 
 router.include_router(services)

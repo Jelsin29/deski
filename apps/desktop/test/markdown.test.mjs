@@ -47,3 +47,24 @@ test('treats tab-separated headings as headings and over-deep or bare hashes as 
   assert.equal(renderMarkdown('#Bitişik'), '<p>#Bitişik</p>');
   assert.equal(renderMarkdown('düz'), '<p>düz</p>');
 });
+
+test('maps one to three hashes to h3-h5 headings and trims the heading text', () => {
+  assert.equal(renderMarkdown('## Orta'), '<h4>Orta</h4>');
+  assert.equal(renderMarkdown('###   Küçük **kalın**'), '<h5>Küçük <strong>kalın</strong></h5>');
+});
+
+test('closes the open paragraph or list when a heading starts', () => {
+  assert.equal(renderMarkdown('önce\n# Başlık\nsonra'), '<p>önce</p><h3>Başlık</h3><p>sonra</p>');
+  assert.equal(renderMarkdown('- bir\n## Başlık'), '<ul><li>bir</li></ul><h4>Başlık</h4>');
+});
+
+test('accepts every list marker and starts a new list when the kind changes', () => {
+  assert.equal(renderMarkdown('* a\n- b'), '<ul><li>a</li><li>b</li></ul>');
+  assert.equal(renderMarkdown('1) a\n2. b'), '<ol><li>a</li><li>b</li></ol>');
+  assert.equal(renderMarkdown('- a\n1. b\n- c'), '<ul><li>a</li></ul><ol><li>b</li></ol><ul><li>c</li></ul>');
+  assert.equal(renderMarkdown('  - girintili'), '<ul><li>girintili</li></ul>');
+});
+
+test('keeps a list item that looks like a heading marker as a list item', () => {
+  assert.equal(renderMarkdown('- # not heading'), '<ul><li># not heading</li></ul>');
+});

@@ -1,4 +1,4 @@
-import type { DeskiApi } from '../shared/deski-api.js';
+import type { ApiError, ApiResult, ChatResponse, DeskiApi } from '../shared/deski-api.js';
 import { errorMessage } from './api/error-message.ts';
 import { createSidebar } from './components/organisms/sidebar.ts';
 import { h } from './dom.ts';
@@ -25,6 +25,15 @@ import { createChatPage } from './pages/chat-page.ts';
 import { createSettingsPage } from './pages/settings-page.ts';
 
 type View = 'chat' | 'settings';
+
+const isAlreadyGone = (error: ApiError): boolean => error.kind === 'failed' && error.status === 404;
+
+function replyFrom(result: ApiResult<ChatResponse>): ChatMessage {
+  const reply = { role: 'assistant' as const, createdAt: new Date().toISOString(), attachments: [] };
+  return result.ok
+    ? { ...reply, id: result.data.message_id, content: result.data.message }
+    : { ...reply, id: crypto.randomUUID(), content: errorMessage(result.error), failed: true };
+}
 
 /** Owns application state and connects the pages to the bridge API. */
 export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): void {
@@ -80,13 +89,10 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
   root.replaceChildren(shell);
   render();
   if (api.backendMode === 'live') {
-    void loadRemoteChats();
+    retryRemoteSync();
     // The backend may start after the app. Each refocus retries once, which
-    // is bounded and meaningful (the user returned to the app), and stops
-    // once the history loaded successfully.
-    window.addEventListener('focus', () => {
-      if (!remoteSynced) void loadRemoteChats();
-    });
+    // is bounded and meaningful (the user returned to the app).
+    window.addEventListener('focus', retryRemoteSync);
   }
 
   function findChat(chatId: string | null): Chat | null {
@@ -120,6 +126,11 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     chatPage.focusComposer();
     const chat = findChat(chatId);
     if (chat?.remoteId && pendingChatId !== chat.id) void loadRemoteMessages(chat.id, chat.remoteId);
+  }
+
+  /** Loads the chat list again until it has loaded successfully once. */
+  function retryRemoteSync(): void {
+    if (api.backendMode === 'live' && !remoteSynced) void loadRemoteChats();
   }
 
   async function loadRemoteChats(): Promise<void> {
@@ -161,24 +172,36 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     applyTheme();
   }
 
+  /**
+   * Removing only the local copy without backend confirmation would let the
+   * next sync reimport the chat, so a failure keeps it and says why. A 404
+   * means the chat is already gone.
+   */
+  async function confirmRemoteDeletion(remoteId: string): Promise<boolean> {
+    const result = await api.deleteChat(remoteId);
+    if (!result.ok && !isAlreadyGone(result.error)) {
+      window.alert(errorMessage(result.error));
+      return false;
+    }
+    deletedRemoteIds.add(remoteId);
+    return true;
+  }
+
   async function deleteChat(chatId: string): Promise<void> {
     const chat = findChat(chatId);
     if (!chat || !window.confirm(tr.sidebar.confirmDelete(chat.title))) return;
-    if (chat.remoteId && api.backendMode === 'live') {
-      const result = await api.deleteChat(chat.remoteId);
-      if (!result.ok && !(result.error.kind === 'failed' && result.error.status === 404)) {
-        // Removing only the local copy without backend confirmation would let
-        // the next sync reimport the chat, so keep it and say why. 404 means
-        // the chat is already gone.
-        window.alert(errorMessage(result.error));
-        return;
-      }
-      deletedRemoteIds.add(chat.remoteId);
-    }
+    if (chat.remoteId && api.backendMode === 'live' && !(await confirmRemoteDeletion(chat.remoteId))) return;
     chats = chats.filter(({ id }) => id !== chatId);
     chatStore.save(chats);
     if (activeChatId === chatId) activeChatId = null;
     render();
+  }
+
+  function recordReply(chatId: string, result: ApiResult<ChatResponse>): void {
+    const chat = findChat(chatId);
+    if (!chat) return; // deleted while waiting for the reply
+    const answered = appendMessage(chat, replyFrom(result));
+    saveChat(result.ok ? withRemoteId(answered, result.data.chat_id) : answered);
   }
 
   async function submitMessage(text: string, attachments: PendingAttachment[]): Promise<void> {
@@ -203,23 +226,10 @@ export function createApp(root: HTMLElement, api: DeskiApi, storage: Storage): v
     });
     pendingChatId = null;
 
-    // The chat may have been deleted while waiting for the reply.
-    const latest = findChat(chat.id);
-    if (latest) {
-      const reply: ChatMessage = {
-        id: result.ok ? result.data.message_id : crypto.randomUUID(),
-        role: 'assistant',
-        content: result.ok ? result.data.message : errorMessage(result.error),
-        createdAt: new Date().toISOString(),
-        attachments: [],
-        ...(result.ok ? {} : { failed: true }),
-      };
-      const answered = appendMessage(latest, reply);
-      saveChat(result.ok ? withRemoteId(answered, result.data.chat_id) : answered);
-    }
+    recordReply(chat.id, result);
     render();
     // A sync that completed while this turn was in flight was discarded;
     // resume the initial load once the turn settles.
-    if (api.backendMode === 'live' && !remoteSynced) void loadRemoteChats();
+    retryRemoteSync();
   }
 }

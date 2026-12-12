@@ -44,6 +44,42 @@ def append_message(
     )
 
 
+def chat_exists(connection: Connection, chat_id: str) -> bool:
+    row = connection.execute(
+        "SELECT 1 FROM chats WHERE chat_id = ?", (chat_id,)
+    ).fetchone()
+    return row is not None
+
+
+def load_messages(connection: Connection, chat_id: str) -> dict[str, dict[str, Any]]:
+    return {
+        row["message_id"]: dict(row, documents=[])
+        for row in connection.execute(
+            """
+            SELECT message_id, role, content, created_at FROM messages
+            WHERE chat_id = ? ORDER BY rowid
+            """,
+            (chat_id,),
+        )
+    }
+
+
+def attach_documents(
+    connection: Connection, chat_id: str, messages: dict[str, dict[str, Any]]
+) -> None:
+    for row in connection.execute(
+        """
+        SELECT d.message_id, d.document_id, d.document_name
+        FROM message_documents AS d JOIN messages AS m USING (message_id)
+        WHERE m.chat_id = ? ORDER BY d.position
+        """,
+        (chat_id,),
+    ):
+        messages[row["message_id"]]["documents"].append(
+            {"document_id": row["document_id"], "document_name": row["document_name"]}
+        )
+
+
 class HistoryStore:
     def __init__(self, database: Database) -> None:
         self.database = database
@@ -55,35 +91,10 @@ class HistoryStore:
 
     def messages(self, chat_id: str) -> list[dict[str, Any]] | None:
         with self.database.transaction() as connection:
-            chat = connection.execute(
-                "SELECT 1 FROM chats WHERE chat_id = ?", (chat_id,)
-            ).fetchone()
-            if chat is None:
+            if not chat_exists(connection, chat_id):
                 return None
-            messages = {
-                row["message_id"]: dict(row, documents=[])
-                for row in connection.execute(
-                    """
-                    SELECT message_id, role, content, created_at FROM messages
-                    WHERE chat_id = ? ORDER BY rowid
-                    """,
-                    (chat_id,),
-                )
-            }
-            for row in connection.execute(
-                """
-                SELECT d.message_id, d.document_id, d.document_name
-                FROM message_documents AS d JOIN messages AS m USING (message_id)
-                WHERE m.chat_id = ? ORDER BY d.position
-                """,
-                (chat_id,),
-            ):
-                messages[row["message_id"]]["documents"].append(
-                    {
-                        "document_id": row["document_id"],
-                        "document_name": row["document_name"],
-                    }
-                )
+            messages = load_messages(connection, chat_id)
+            attach_documents(connection, chat_id, messages)
             return list(messages.values())
 
     def save_turn(
@@ -98,10 +109,7 @@ class HistoryStore:
                 if new_chat:
                     create_chat(connection, chat_id, user)
                 else:
-                    chat = connection.execute(
-                        "SELECT 1 FROM chats WHERE chat_id = ?", (chat_id,)
-                    ).fetchone()
-                    if chat is None:
+                    if not chat_exists(connection, chat_id):
                         raise ChatNotFound
                     append_message(connection, chat_id, user)
                 append_message(connection, chat_id, assistant)
@@ -112,30 +120,30 @@ class HistoryStore:
         try:
             with self.database.transaction(write=True) as connection:
                 # Document text lives only while some chat still references it.
-                # One set-based query finds IDs referenced by this chat that no
-                # other chat references; unattached uploads never appear here.
-                last_references = connection.execute(
-                    """
-                    SELECT DISTINCT md.document_id FROM message_documents AS md
-                    JOIN messages AS m USING (message_id)
-                    WHERE m.chat_id = ? AND NOT EXISTS (
-                        SELECT 1 FROM message_documents AS other
-                        JOIN messages AS other_chat USING (message_id)
-                        WHERE other.document_id = md.document_id
-                        AND other_chat.chat_id != ?
+                # Materialize this chat's last-reference IDs first: the DELETE
+                # cascades away the rows the query reads. Unattached uploads
+                # never appear here, and a missing chat (404) deletes nothing.
+                last_ids = [
+                    row[0]
+                    for row in connection.execute(
+                        """
+                        SELECT DISTINCT md.document_id FROM message_documents AS md
+                        JOIN messages AS m USING (message_id)
+                        WHERE m.chat_id = ? AND NOT EXISTS (
+                            SELECT 1 FROM message_documents AS other
+                            JOIN messages AS other_chat USING (message_id)
+                            WHERE other.document_id = md.document_id
+                            AND other_chat.chat_id != ?
+                        )
+                        """,
+                        (chat_id, chat_id),
                     )
-                    """,
-                    (chat_id, chat_id),
-                )
+                ]
                 cursor = connection.execute(
                     "DELETE FROM chats WHERE chat_id = ?", (chat_id,)
                 )
                 deleted = cursor.rowcount == 1
-                # Drain the selection before the cascade deletes its rows, then
-                # delete only after the chat delete keeps a missing chat (404)
-                # from removing any document text; one transaction rolls both back.
                 if deleted:
-                    last_ids = [row[0] for row in last_references]
                     connection.executemany(
                         "DELETE FROM documents WHERE document_id = ?",
                         ((document_id,) for document_id in last_ids),

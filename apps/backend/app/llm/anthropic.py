@@ -10,6 +10,7 @@ from app.llm.common import (
     ProviderError,
     complete_text,
     data_events,
+    optional_text,
     request_response,
     stream_response,
 )
@@ -50,25 +51,31 @@ def _format_messages(messages: Sequence[Mapping[str, str]]) -> list[dict[str, st
     return formatted
 
 
+def _delta_text(payload: object) -> str | None:
+    """Text of one stream event; None marks the end of the message."""
+
+    if not isinstance(payload, dict) or "error" in payload:
+        raise ProviderError()
+    match payload.get("type"):
+        case "message_stop":
+            return None
+        case "content_block_delta":
+            delta = payload.get("delta")
+            if not isinstance(delta, dict):
+                raise ProviderError()
+            if delta.get("type") == "text_delta":
+                return optional_text(delta.get("text"))
+    return ""
+
+
 async def _deltas(response: httpx.Response) -> AsyncIterator[str]:
     try:
         async for raw_event in data_events(response):
-            payload = json.loads(raw_event)
-            if not isinstance(payload, dict) or "error" in payload:
-                raise ProviderError()
-            event_type = payload.get("type")
-            if event_type == "message_stop":
+            text = _delta_text(json.loads(raw_event))
+            if text is None:
                 return
-            if event_type == "content_block_delta":
-                delta = payload.get("delta")
-                if not isinstance(delta, dict):
-                    raise ProviderError()
-                if delta.get("type") == "text_delta":
-                    text = delta.get("text")
-                    if text is not None and not isinstance(text, str):
-                        raise ProviderError()
-                    if text:
-                        yield text
+            if text:
+                yield text
     except (httpx.HTTPError, ValueError, RecursionError):
         pass
     raise ProviderError()

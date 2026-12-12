@@ -97,3 +97,32 @@ test('keeps a local chat timestamp that is newer than the backend summary', () =
   assert.equal(merged.title, 'Stale');
   assert.equal(merged.updatedAt, local.updatedAt);
 });
+
+test('merging adds backend-only chats as empty conversations and keeps local drafts', () => {
+  const draft = chatAt('draft', '2026-11-08T10:00:00Z');
+  const merged = mergeRemoteChats([draft], [
+    { chat_id: 'r1', title: 'Remote', updated_at: '2026-11-09T10:00:00Z' },
+  ]);
+  assert.deepEqual(merged.map(({ id }) => id), ['r1', 'draft']);
+  assert.deepEqual(merged[0], {
+    id: 'r1', remoteId: 'r1', title: 'Remote', updatedAt: '2026-11-09T10:00:00Z', messages: [],
+  });
+  assert.equal(merged[1], draft);
+});
+
+test('merging refreshes title and newer timestamp but keeps local messages', () => {
+  const message = { id: 'm1', role: 'user', content: 'Hi', createdAt: '2026-11-10T10:00:00Z', attachments: [] };
+  const local = withRemoteId(appendMessage(chatAt('c', '2026-11-10T09:00:00Z'), message), 'r');
+  const [merged] = mergeRemoteChats([local], [{ chat_id: 'r', title: 'New', updated_at: '2026-11-12T10:00:00Z' }]);
+  assert.equal(merged.title, 'New');
+  assert.equal(merged.updatedAt, '2026-11-12T10:00:00Z');
+  assert.deepEqual(merged.messages, [message]);
+  assert.equal(merged.id, 'c');
+});
+
+test('merging does not mutate its inputs', () => {
+  const local = [withRemoteId(chatAt('c', '2026-11-10T09:00:00Z'), 'r')];
+  const before = structuredClone(local);
+  mergeRemoteChats(local, [{ chat_id: 'r', title: 'New', updated_at: '2026-11-12T10:00:00Z' }]);
+  assert.deepEqual(local, before);
+});

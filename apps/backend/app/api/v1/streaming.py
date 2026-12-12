@@ -64,15 +64,15 @@ class EventStreamResponse(StreamingResponse):
             with chat_http_errors():
                 self.upstream = await self.service.open(self.payload)
                 first = validator.validate_python(await pull(self.upstream))
-            if not isinstance(first, StreamStart):
-                raise ValueError("Expected start")
-            self.first = first
         except HTTPException:
             # Known failures were already mapped by chat_http_errors.
             raise
         except Exception:
             # Anything else, including an invalid first event, stays generic.
-            raise HTTPException(503, "Chat service unavailable") from None
+            first = None
+        if not isinstance(first, StreamStart):
+            raise HTTPException(503, "Chat service unavailable")
+        self.first = first
 
     async def __call__(self, scope, receive, send):
         failure = None
