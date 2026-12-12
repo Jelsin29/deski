@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 
 from anyio import CancelScope, create_task_group
@@ -47,23 +47,15 @@ def frame(event: ChatStreamEvent) -> str:
     return f"event: {event.event}\ndata: {event.data.model_dump_json()}\n\n"
 
 
-class EventStreamResponse(StreamingResponse):
-    def __init__(self, service: ChatService, payload: ChatRequest):
-        self.service = service
-        self.payload = payload
-        self.upstream = None
-        self.first: StreamStart | None = None
-        super().__init__(
-            self.frames(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache"},
-        )
-
-    async def acquire(self):
+@asynccontextmanager
+async def opened(service: ChatService, payload: ChatRequest):
+    """Yield the open upstream and its validated first event; always close it."""
+    upstream = None
+    try:
         try:
             with chat_http_errors():
-                self.upstream = await self.service.open(self.payload)
-                first = validator.validate_python(await pull(self.upstream))
+                upstream = await service.open(payload)
+                first = validator.validate_python(await pull(upstream))
         except HTTPException:
             # Known failures were already mapped by chat_http_errors.
             raise
@@ -72,7 +64,22 @@ class EventStreamResponse(StreamingResponse):
             first = None
         if not isinstance(first, StreamStart):
             raise HTTPException(503, "Chat service unavailable")
-        self.first = first
+        yield upstream, first
+    finally:
+        if upstream is not None:
+            await close(upstream)
+
+
+class EventStreamResponse(StreamingResponse):
+    def __init__(self, service: ChatService, payload: ChatRequest):
+        self.service = service
+        self.payload = payload
+        # The real body exists only once the upstream is open; see __call__.
+        super().__init__(
+            (),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     async def __call__(self, scope, receive, send):
         failure = None
@@ -86,23 +93,24 @@ class EventStreamResponse(StreamingResponse):
 
             group.start_soon(disconnect)
             try:
-                await self.acquire()
-                with suppress(OSError):
-                    await self.stream_response(send)
+                async with opened(self.service, self.payload) as (upstream, first):
+                    self.body_iterator = self.frames(upstream, first)
+                    with suppress(OSError):
+                        await self.stream_response(send)
             except HTTPException as error:
                 failure = error
             finally:
                 group.cancel_scope.cancel()
-                if self.upstream is not None:
-                    await close(self.upstream)
         if failure is not None:
             raise failure
 
-    async def frames(self) -> AsyncGenerator[str, None]:
-        yield frame(self.first)
+    async def frames(
+        self, upstream: AsyncGenerator[ChatStreamEvent, None], first: StreamStart
+    ) -> AsyncGenerator[str, None]:
+        yield frame(first)
         try:
             while True:
-                event = validator.validate_python(await pull(self.upstream))
+                event = validator.validate_python(await pull(upstream))
                 if isinstance(event, (StreamStart, StreamError)):
                     break
                 yield frame(event)

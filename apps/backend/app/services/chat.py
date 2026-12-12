@@ -59,6 +59,7 @@ class TurnStore(Protocol):
 @dataclass(frozen=True)
 class PreparedTurn:
     chat_id: str
+    new_chat: bool
     request: ChatRequest
     documents: list[Document]
     messages: list[dict[str, str]]
@@ -148,6 +149,7 @@ class LocalChat:
         settings = await self.settings.get()
         return PreparedTurn(
             chat_id=payload.chat_id or self.new_id(),
+            new_chat=payload.chat_id is None,
             request=payload,
             documents=documents,
             messages=_turn_messages(history, payload.message, documents),
@@ -194,7 +196,7 @@ class LocalChat:
         await to_thread(
             self.turns.save_turn,
             turn.chat_id,
-            turn.request.chat_id is None,
+            turn.new_chat,
             user,
             assistant,
         )
