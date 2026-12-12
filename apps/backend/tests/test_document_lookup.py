@@ -1,23 +1,42 @@
-from asyncio import run
-from unittest.mock import Mock
+import asyncio
 
 import pytest
 
-from app.services.documents import Document, DocumentRepository, LocalDocuments
+from app.db.documents import DocumentStore
+from app.db.sqlite import Database
+from app.services.documents import Document, LocalDocuments, UnknownDocument
 
 
 @pytest.fixture
-def documents():
-    repository = Mock(spec=DocumentRepository)
-    return repository, LocalDocuments(repository)
+def store(database_path):
+    database = Database(database_path)
+    database.initialize()
+    return DocumentStore(database)
 
 
-def test_resolve_uses_exact_ids_preserving_order_and_duplicates(documents):
-    repository, service = documents
-    a = Document(" A ", "Alpha", "first")
-    b = Document("a", "Beta", "second")
-    repository.fetch.return_value = {a.document_id: a, b.document_id: b}
-    assert run(service.resolve(["a", " A ", "a"])) == [b, a, b]
-    repository.fetch.assert_called_once_with(("a", " A "))
-    assert run(service.resolve([])) == []
-    assert repository.fetch.call_count == 1
+@pytest.fixture
+def documents(store):
+    return LocalDocuments(store)
+
+
+def test_resolve_matches_exact_ids_preserving_order_and_duplicates(store, documents):
+    padded = Document(" A ", "Alpha", "first")
+    lowercase = Document("a", "Beta", "second")
+    store.insert(padded)
+    store.insert(lowercase)
+
+    resolved = asyncio.run(documents.resolve(["a", " A ", "a"]))
+
+    assert resolved == [lowercase, padded, lowercase]
+
+
+def test_resolving_no_ids_returns_no_documents(documents):
+    assert asyncio.run(documents.resolve([])) == []
+
+
+@pytest.mark.parametrize("unknown_id", ["missing", "' OR 1=1 --"])
+def test_one_unknown_id_fails_the_whole_selection(store, documents, unknown_id):
+    store.insert(Document("known", "Notes", "text"))
+
+    with pytest.raises(UnknownDocument, match="^Unknown document ID$"):
+        asyncio.run(documents.resolve(["known", unknown_id]))

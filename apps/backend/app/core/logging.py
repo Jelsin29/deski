@@ -5,19 +5,22 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Mapping
 
 _KEY_PATTERN = re.compile(r"(sk-[A-Za-z0-9_-]{8,})")
 
 
+def _redact(value: object) -> object:
+    return _KEY_PATTERN.sub("sk-REDACTED", value) if isinstance(value, str) else value
+
+
 class SensitiveDataFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = _KEY_PATTERN.sub("sk-REDACTED", record.msg)
-        if record.args:
-            record.args = tuple(
-                _KEY_PATTERN.sub("sk-REDACTED", a) if isinstance(a, str) else a
-                for a in record.args
-            )
+        record.msg = _redact(record.msg)
+        if isinstance(record.args, Mapping):
+            record.args = {name: _redact(value) for name, value in record.args.items()}
+        elif record.args:
+            record.args = tuple(_redact(value) for value in record.args)
         return True
 
 

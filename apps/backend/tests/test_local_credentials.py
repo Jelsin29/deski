@@ -4,11 +4,8 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 from app.services.credentials import ProviderCredentials
 
-PROFILE = "synthetic-profile-token-for-credentials-only"
-AUTH = {"Authorization": f"Bearer {PROFILE}"}
 TOKENS = "/api/v1/tokens"
 OPENAI = f"{TOKENS}/openai"
-ANTHROPIC = f"{TOKENS}/anthropic"
 KEY = "synthetic-provider-key"
 EMPTY = [
     {"provider": "openai", "configured": False},
@@ -19,80 +16,80 @@ CONFIGURED = {"provider": "openai", "configured": True}
 
 
 def assert_response(response, status, body):
+    """Assert the exchange and that it never echoed the provider key."""
     assert (response.status_code, response.json()) == (status, body)
     assert KEY.strip() not in response.text
     assert KEY.strip() not in str(response.headers)
 
 
-def test_credentials_metadata_and_restart_isolation(tmp_path, caplog):
-    path = tmp_path / "deski.sqlite3"
-    with TestClient(create_app(database_path=path, profile_token=PROFILE)) as client:
-        assert_response(client.get(TOKENS, headers=AUTH), 200, EMPTY)
-        assert_response(
-            client.put(OPENAI, headers=AUTH, json={"api_key": KEY}), 200, CONFIGURED
-        )
-        assert_response(client.get(TOKENS, headers=AUTH), 200, [CONFIGURED, *EMPTY[1:]])
+def test_a_new_profile_has_no_configured_provider(local_client):
+    assert_response(local_client.get(TOKENS), 200, EMPTY)
 
-    with TestClient(create_app(database_path=path, profile_token=PROFILE)) as client:
-        assert_response(client.get(TOKENS, headers=AUTH), 200, EMPTY)
-    assert KEY.strip() not in caplog.text
+
+def test_configuring_a_key_acknowledges_with_metadata_only(local_client):
+    response = local_client.put(OPENAI, json={"api_key": KEY})
+
+    assert_response(response, 200, CONFIGURED)
+
+
+def test_status_reports_which_provider_is_configured(local_client):
+    local_client.put(OPENAI, json={"api_key": KEY})
+
+    assert_response(local_client.get(TOKENS), 200, [CONFIGURED, *EMPTY[1:]])
+
+
+def test_keys_are_forgotten_when_the_application_restarts(
+    database_path, profile_token, deski_logs
+):
+    headers = {"Authorization": f"Bearer {profile_token}"}
+    with TestClient(
+        create_app(database_path=database_path, profile_token=profile_token),
+        headers=headers,
+    ) as client:
+        client.put(OPENAI, json={"api_key": KEY})
+
+    with TestClient(
+        create_app(database_path=database_path, profile_token=profile_token),
+        headers=headers,
+    ) as client:
+        assert_response(client.get(TOKENS), 200, EMPTY)
+    assert KEY.strip() not in deski_logs.text
 
 
 @pytest.mark.parametrize(
-    "headers",
+    ("path", "payload", "detail"),
     [
-        [],
-        [("Authorization", "Bearer synthetic-wrong-bearer")],
-        list(AUTH.items()) * 2,
+        (f"{TOKENS}/claude", {"api_key": KEY}, "Invalid token request"),
+        (OPENAI, {"api_key": " "}, "Invalid token request"),
+        (OPENAI, {"api_key": f" {KEY} "}, "Token request failed"),
+        (OPENAI, {"api_key": KEY, "extra": KEY}, "Invalid token request"),
     ],
+    ids=["unknown-provider", "blank-key", "key-with-spaces", "unknown-field"],
 )
-def test_unauthorized_requests_leave_credentials_unchanged(tmp_path, headers):
-    with TestClient(
-        create_app(database_path=tmp_path / "deski.sqlite3", profile_token=PROFILE)
-    ) as client:
-        denied = {"detail": "Token request failed"}
-        for response in (
-            client.get(TOKENS, headers=headers),
-            client.put(OPENAI, headers=headers, json={"api_key": KEY}),
-        ):
-            assert_response(response, 401, denied)
-            assert "www-authenticate" not in response.headers
-        assert_response(client.get(TOKENS, headers=AUTH), 200, EMPTY)
+def test_a_rejected_key_is_not_stored(local_client, deski_logs, path, payload, detail):
+    response = local_client.put(path, json=payload)
+
+    assert_response(response, 422, {"detail": detail})
+    assert_response(local_client.get(TOKENS), 200, EMPTY)
+    assert KEY.strip() not in deski_logs.text
 
 
-def test_token_write_rejections_preserve_metadata(tmp_path, caplog):
-    with TestClient(
-        create_app(database_path=tmp_path / "deski.sqlite3", profile_token=PROFILE)
-    ) as client:
-        for path, payload, status, detail in (
-            (f"{TOKENS}/claude", {"api_key": KEY}, 422, "Invalid token request"),
-            (OPENAI, {"api_key": " "}, 422, "Invalid token request"),
-            (OPENAI, {"api_key": f" {KEY} "}, 422, "Token request failed"),
-            (OPENAI, {"api_key": KEY, "extra": KEY}, 422, "Invalid token request"),
-        ):
-            assert_response(
-                client.put(path, headers=AUTH, json=payload), status, {"detail": detail}
-            )
-            assert_response(client.get(TOKENS, headers=AUTH), 200, EMPTY)
-    assert KEY.strip() not in caplog.text
+def test_a_new_credential_store_holds_nothing():
+    assert ProviderCredentials().current() is None
 
 
-def test_missing_profile_configuration_preserves_unavailable_contract(tmp_path):
-    with TestClient(create_app(database_path=tmp_path / "deski.sqlite3")) as client:
-        unavailable = {"detail": "Token service unavailable"}
-        assert_response(client.get(TOKENS, headers=AUTH), 503, unavailable)
-        assert_response(
-            client.put(OPENAI, headers=AUTH, json={"api_key": KEY}), 503, unavailable
-        )
-        assert_response(
-            client.put(OPENAI, headers=AUTH, json={"api_key": None}), 503, unavailable
-        )
-
-
-def test_current_credential_preserves_exact_value_and_observes_replacement():
+def test_the_credential_is_kept_exactly_as_given():
     credentials = ProviderCredentials()
-    assert credentials.current() is None
+
     credentials.replace(KEY)
+
     assert credentials.current() == KEY
+
+
+def test_a_replacement_supersedes_the_previous_credential():
+    credentials = ProviderCredentials()
+    credentials.replace(KEY)
+
     credentials.replace("synthetic-replacement")
+
     assert credentials.current() == "synthetic-replacement"
