@@ -142,6 +142,7 @@ export function createComposer(
       results = await Promise.all(Array.from(files, (file) => readAttachment(file, newId())));
     } finally {
       reading -= 1;
+      syncSendButton();
     }
     const messages: string[] = [];
     for (const result of results) {

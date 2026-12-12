@@ -205,8 +205,11 @@ export function createApp(
   }
 
   async function deleteOrphan(remoteId: string): Promise<void> {
-    const result = await api.deleteChat(remoteId);
-    if (!result.ok && deletionOutcome(result) === 'failed') undeletedOrphanIds.add(remoteId);
+    // A bridge call that throws is just another failed attempt: keep the id pending.
+    const result = await api.deleteChat(remoteId).catch(() => null);
+    if (result === null || (!result.ok && deletionOutcome(result) === 'failed')) {
+      undeletedOrphanIds.add(remoteId);
+    }
   }
 
   async function loadRemoteMessages(chatId: string, remoteId: string): Promise<void> {

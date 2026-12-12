@@ -877,7 +877,7 @@ test('an orphan chat whose backend delete failed is deleted again after the next
   assert.deepEqual(titles(window), []);
 });
 
-test('an orphan delete that fails again on its sync retry stays pending until the next focus', async () => {
+test('an orphan delete that fails again on its sync retry stays pending', async () => {
   let finish;
   let lists = 0;
   const deleted = [];
@@ -941,7 +941,9 @@ async function orphanedChatApp(deleteOutcomes) {
     streamMessage: () => new Promise((resolve) => { finish = resolve; }),
     deleteChat: async (chatId) => {
       deleted.push(chatId);
-      return deleteOutcomes.shift() ?? { ok: true, data: undefined };
+      const outcome = deleteOutcomes.shift() ?? { ok: true, data: undefined };
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
     },
     listChats: async () => ({ ok: true, data: [] }),
   });
@@ -954,6 +956,17 @@ async function orphanedChatApp(deleteOutcomes) {
   const refocus = () => { window.dispatchEvent(new window.Event('focus')); return flush(); };
   return { window, deleted, refocus };
 }
+
+test('an orphan delete whose bridge call throws is retried on the next focus', async () => {
+  const { deleted, refocus } = await orphanedChatApp([new Error('bridge down')]);
+  assert.deepEqual(deleted, ['r1']);
+
+  await refocus();
+  assert.deepEqual(deleted, ['r1', 'r1']);
+
+  await refocus();
+  assert.deepEqual(deleted, ['r1', 'r1']);
+});
 
 test('an orphan delete that failed is retried when the window regains focus, even after the sync succeeded', async () => {
   const { window, deleted, refocus } = await orphanedChatApp([failure('offline')]);
