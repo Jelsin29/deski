@@ -58,6 +58,8 @@ async function whileBusy(button: HTMLButtonElement, action: () => Promise<void>)
 export function createSettingsPage(api: SettingsApi, options: SettingsPageOptions): SettingsPageView {
   let provider: Provider = DEFAULT_PROVIDER;
   let tokenStates: Partial<Record<Provider, boolean>> = {};
+  // Set while the token status could not be loaded; shown in place of the key hint.
+  let tokenError: string | null = null;
 
   const backendBadge = h('span', { className: 'status-badge' });
   const providerStatus = h('div', { className: 'form-status' });
@@ -148,15 +150,29 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     ]),
   ]);
 
-  function selectProvider(id: Provider, model?: string): void {
+  function renderTokenStatus(): void {
+    tokenConfigured.textContent = tokenError ?? (tokenStates[provider] ? tr.settings.token.configured : tr.settings.token.missing);
+  }
+
+  function renderModels(models: readonly string[], selected: string): void {
+    modelInput.replaceChildren(...models.map((name) => h('option', { text: name, attrs: { value: name } })));
+    modelInput.value = selected;
+  }
+
+  function selectProvider(id: Provider): void {
     provider = id;
     providerInputs.forEach((input) => { input.checked = input.value === id; });
-    const available = providerOption(id).models;
-    const models = model && !available.includes(model) ? [model, ...available] : available;
-    modelInput.replaceChildren(...models.map((name) => h('option', { text: name, attrs: { value: name } })));
-    modelInput.value = model ?? available[0]!;
-    tokenDescription.textContent = tr.settings.token.description(providerOption(id).name);
-    tokenConfigured.textContent = tokenStates[id] ? tr.settings.token.configured : tr.settings.token.missing;
+    const { models, name } = providerOption(id);
+    renderModels(models, models[0]!);
+    tokenDescription.textContent = tr.settings.token.description(name);
+    renderTokenStatus();
+  }
+
+  /** Selects a saved model, listing it first when it is not one of the suggestions. */
+  function selectSavedSettings(id: Provider, model: string): void {
+    selectProvider(id);
+    const { models } = providerOption(id);
+    renderModels(models.includes(model) ? models : [model, ...models], model);
   }
 
   function setBackendBadge(state: 'checking' | 'connected' | 'disconnected' | 'fake'): void {
@@ -182,7 +198,8 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       if (result.ok) {
         tokenInput.value = '';
         tokenStates[selectedProvider] = result.data.configured;
-        selectProvider(provider, modelInput.value);
+        tokenError = null;
+        renderTokenStatus();
       }
       const providerName = providerOption(selectedProvider).name;
       tokenStatus.replaceChildren(
@@ -197,15 +214,20 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     setBackendBadge('checking');
 
     const [health, settings, tokens] = await Promise.all([api.checkHealth(), api.getSettings(), api.getTokenStatus()]);
-    if (tokens.ok) tokenStates = Object.fromEntries(tokens.data.map((item) => [item.provider, item.configured]));
+    if (tokens.ok) {
+      tokenStates = Object.fromEntries(tokens.data.map((item) => [item.provider, item.configured]));
+      tokenError = null;
+    } else {
+      tokenError = errorMessage(tokens.error);
+    }
     if (api.backendMode === 'fake') setBackendBadge('fake');
     else setBackendBadge(health.ok ? 'connected' : 'disconnected');
     if (settings.ok) {
-      selectProvider(settings.data.provider, settings.data.model);
+      selectSavedSettings(settings.data.provider, settings.data.model);
     } else {
       providerStatus.replaceChildren(notice('warning', errorMessage(settings.error)));
     }
-    if (!tokens.ok) tokenConfigured.textContent = errorMessage(tokens.error);
+    renderTokenStatus();
   }
 
   selectProvider(provider);

@@ -23,6 +23,12 @@ function emptyState(): HTMLElement {
   ]);
 }
 
+function startStreaming(text: string): StreamingMessage {
+  const message = streamingMessage();
+  message.setText(text);
+  return message;
+}
+
 export function createMessageList(): MessageListView {
   const content = h('div', { className: 'message-list__content' });
   const element = h('div', { className: 'message-list', attrs: { 'aria-live': 'polite' } }, [content]);
@@ -39,11 +45,7 @@ export function createMessageList(): MessageListView {
     const messages = chat?.messages ?? [];
     const isEmpty = messages.length === 0 && streamingText === null;
 
-    streaming = null;
-    if (streamingText !== null) {
-      streaming = streamingMessage();
-      streaming.setText(streamingText);
-    }
+    streaming = streamingText === null ? null : startStreaming(streamingText);
 
     element.classList.toggle('is-empty', isEmpty);
     content.replaceChildren(

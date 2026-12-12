@@ -14,6 +14,8 @@ export function escapeHtml(text: string): string {
 
 const UNORDERED_ITEM = /^\s*[-*]\s+/;
 const ORDERED_ITEM = /^\s*\d+[.)]\s+/;
+// One to three hashes then a space or tab; `####` and `#text` stay paragraphs.
+const HEADING = /^(#{1,3})[ \t]\s*/;
 
 function renderInline(text: string): string {
   // Odd segments are inside backticks and must stay literal.
@@ -31,62 +33,71 @@ function renderInline(text: string): string {
 
 type ListTag = 'ul' | 'ol';
 
-interface OpenList {
+interface ListItem {
   tag: ListTag;
-  items: string[];
+  text: string;
 }
 
-function listTagOf(line: string): ListTag | null {
-  if (UNORDERED_ITEM.test(line)) return 'ul';
-  if (ORDERED_ITEM.test(line)) return 'ol';
+interface Heading {
+  level: number;
+  text: string;
+}
+
+type Segment =
+  | { kind: 'paragraph'; lines: string[] }
+  | { kind: 'list'; tag: ListTag; items: string[] }
+  | { kind: 'heading'; level: number; text: string };
+
+function listItemOf(line: string): ListItem | null {
+  if (UNORDERED_ITEM.test(line)) return { tag: 'ul', text: line.replace(UNORDERED_ITEM, '') };
+  if (ORDERED_ITEM.test(line)) return { tag: 'ol', text: line.replace(ORDERED_ITEM, '') };
   return null;
 }
 
-/** Renders one blank-line separated block, line by line. */
-function renderBlock(block: string): string {
-  const html: string[] = [];
-  let paragraph: string[] = [];
-  // Annotated via `as` so TypeScript does not narrow it to null; the flush helpers reassign it.
-  let list = null as OpenList | null;
+function headingOf(line: string): Heading | null {
+  const match = HEADING.exec(line);
+  if (!match) return null;
+  // # → h3, keeps replies below page titles
+  return { level: match[1]!.length + 2, text: line.slice(match[0].length) };
+}
 
-  const flushParagraph = (): void => {
-    if (paragraph.length > 0) html.push(`<p>${paragraph.map(renderInline).join('<br>')}</p>`);
-    paragraph = [];
-  };
-  const flushList = (): void => {
-    if (list) {
-      const items = list.items.map((item) => `<li>${renderInline(item)}</li>`).join('');
-      html.push(`<${list.tag}>${items}</${list.tag}>`);
-    }
-    list = null;
-  };
-
+/** Groups the lines of one block into paragraphs, lists and headings. */
+function segmentsOf(block: string): Segment[] {
+  const segments: Segment[] = [];
   for (const line of block.split('\n')) {
-    const tag = listTagOf(line);
-    if (tag) {
-      flushParagraph();
-      if (list?.tag !== tag) {
-        flushList();
-        list = { tag, items: [] };
-      }
-      list.items.push(line.replace(tag === 'ul' ? UNORDERED_ITEM : ORDERED_ITEM, ''));
-      continue;
-    }
-
-    flushList();
-    let hashes = 0;
-    while (line[hashes] === '#' && hashes < 4) hashes++;
-    if (hashes >= 1 && hashes <= 3 && (line[hashes] === ' ' || line[hashes] === '\t')) {
-      flushParagraph();
-      const level = hashes + 2; // # → h3, keeps replies below page titles
-      html.push(`<h${level}>${renderInline(line.slice(hashes).trimStart())}</h${level}>`);
+    const last = segments.at(-1);
+    const item = listItemOf(line);
+    const heading = item ? null : headingOf(line);
+    if (item) {
+      if (last?.kind === 'list' && last.tag === item.tag) last.items.push(item.text);
+      else segments.push({ kind: 'list', tag: item.tag, items: [item.text] });
+    } else if (heading) {
+      segments.push({ kind: 'heading', ...heading });
+    } else if (last?.kind === 'paragraph') {
+      last.lines.push(line);
     } else {
-      paragraph.push(line);
+      segments.push({ kind: 'paragraph', lines: [line] });
     }
   }
-  flushParagraph();
-  flushList();
-  return html.join('');
+  return segments;
+}
+
+function renderSegment(segment: Segment): string {
+  switch (segment.kind) {
+    case 'paragraph':
+      return `<p>${segment.lines.map(renderInline).join('<br>')}</p>`;
+    case 'list': {
+      const items = segment.items.map((item) => `<li>${renderInline(item)}</li>`).join('');
+      return `<${segment.tag}>${items}</${segment.tag}>`;
+    }
+    case 'heading':
+      return `<h${segment.level}>${renderInline(segment.text)}</h${segment.level}>`;
+  }
+}
+
+/** Renders one blank-line separated block. */
+function renderBlock(block: string): string {
+  return segmentsOf(block).map(renderSegment).join('');
 }
 
 function renderText(text: string): string {
@@ -98,22 +109,29 @@ function renderText(text: string): string {
     .join('');
 }
 
+type Piece = { kind: 'text' | 'code'; text: string };
+
+/** Splits the source into prose and fenced code; an unclosed fence runs to the end. */
+function* splitFences(source: string): Generator<Piece> {
+  let cursor = 0;
+  while (cursor < source.length) {
+    const start = source.indexOf('```', cursor);
+    if (start === -1) break;
+    const openingEnd = source.indexOf('\n', start + 3);
+    if (openingEnd === -1) break;
+    const closingStart = source.indexOf('```', openingEnd + 1);
+    const closed = closingStart !== -1;
+    yield { kind: 'text', text: source.slice(cursor, start) };
+    yield { kind: 'code', text: source.slice(openingEnd + 1, closed ? closingStart : source.length) };
+    cursor = closed ? closingStart + 3 : source.length;
+  }
+  yield { kind: 'text', text: source.slice(cursor) };
+}
+
 export function renderMarkdown(source: string): string {
   const normalized = source.replace(/\r\n?/g, '\n');
-  let html = '';
-  let cursor = 0;
-
-  while (cursor < normalized.length) {
-    const start = normalized.indexOf('```', cursor);
-    if (start === -1) break;
-    const openingEnd = normalized.indexOf('\n', start + 3);
-    if (openingEnd === -1) break;
-    const closingStart = normalized.indexOf('```', openingEnd + 1);
-    const contentEnd = closingStart === -1 ? normalized.length : closingStart;
-    const content = normalized.slice(openingEnd + 1, contentEnd);
-    html += renderText(normalized.slice(cursor, start));
-    html += `<pre><code>${escapeHtml(content.replace(/\n$/, ''))}</code></pre>`;
-    cursor = closingStart === -1 ? normalized.length : closingStart + 3;
-  }
-  return html + renderText(normalized.slice(cursor));
+  return [...splitFences(normalized)]
+    .map(({ kind, text }) =>
+      kind === 'text' ? renderText(text) : `<pre><code>${escapeHtml(text.replace(/\n$/, ''))}</code></pre>`)
+    .join('');
 }

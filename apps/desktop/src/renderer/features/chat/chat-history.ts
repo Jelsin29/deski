@@ -67,23 +67,29 @@ export function withRemoteId(chat: Chat, remoteId: string): Chat {
   return { ...chat, remoteId };
 }
 
+const later = (a: string, b: string): string => (a > b ? a : b);
+
+function refreshed(chat: Chat, summary: ChatSummary): Chat {
+  return { ...chat, title: summary.title, updatedAt: later(chat.updatedAt, summary.updated_at) };
+}
+
+function fromSummary(summary: ChatSummary): Chat {
+  return {
+    id: summary.chat_id,
+    remoteId: summary.chat_id,
+    title: summary.title,
+    updatedAt: summary.updated_at,
+    messages: [],
+  };
+}
+
 /** Keep local drafts while adding conversations found on the backend. */
 export function mergeRemoteChats(local: readonly Chat[], summaries: readonly ChatSummary[]): Chat[] {
   const merged = [...local];
   for (const summary of summaries) {
     const index = merged.findIndex((chat) => chat.remoteId === summary.chat_id);
-    if (index >= 0) {
-      const chat = merged[index]!;
-      merged[index] = { ...chat, title: summary.title, updatedAt: chat.updatedAt > summary.updated_at ? chat.updatedAt : summary.updated_at };
-    } else {
-      merged.push({
-        id: summary.chat_id,
-        remoteId: summary.chat_id,
-        title: summary.title,
-        updatedAt: summary.updated_at,
-        messages: [],
-      });
-    }
+    if (index >= 0) merged[index] = refreshed(merged[index]!, summary);
+    else merged.push(fromSummary(summary));
   }
   return sortByRecent(merged);
 }

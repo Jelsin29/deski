@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import path from 'node:path';
+import { taskkillTree } from './process.mjs';
 
 // Keep a live tree root after the command exits. taskkill cannot walk descendants
 // of an already-dead PID. The coordinator kills this wrapper and its whole tree.
@@ -16,12 +16,5 @@ process.once('message', ({ command, args }) => {
   });
 });
 process.once('disconnect', () => {
-  const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-  const killer = spawn(taskkill, ['/PID', String(process.pid), '/T', '/F'], {
-    shell: false, stdio: 'ignore',
-  });
-  killer.once('error', error => {
-    console.error(`Tree cleanup failed: ${error.message}`);
-    process.exitCode = 1;
-  });
+  void taskkillTree(process.pid, () => { process.exitCode = 1; });
 });

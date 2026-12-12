@@ -25,3 +25,17 @@ export function reportError(error) {
   console.error(error.message);
   process.exitCode = 1;
 }
+
+/** Windows has no process groups: taskkill /T /F ends a PID and all its descendants. */
+export function taskkillTree(pid, onError = () => {}) {
+  return new Promise(resolve => {
+    const taskkill = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    const killer = spawn(taskkill, ['/PID', String(pid), '/T', '/F'], { shell: false, stdio: 'ignore' });
+    killer.once('error', error => {
+      console.error(`Tree cleanup failed: ${error.message}`);
+      onError(error);
+      resolve();
+    });
+    killer.once('exit', resolve);
+  });
+}
