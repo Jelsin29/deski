@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { backend, root, uvEnv, execute, reportError } from './process.mjs';
 
@@ -8,6 +8,7 @@ async function build() {
     throw new Error('Usage: node scripts/build-backend.mjs [--verify]');
   }
   const output = path.join(backend, 'dist');
+  const wheel = path.join(output, 'deski_backend-0.1.0-py3-none-any.whl');
   await execute('uv', ['build', '--wheel', '--out-dir', output], { cwd: backend, env: uvEnv });
   if (args.includes('--verify')) {
     // A fresh directory plus -I prevents the source checkout shadowing the wheel.
@@ -18,13 +19,17 @@ async function build() {
     // uv.lock runtime pins (--locked fails on a stale lock) and install the
     // wheel together with those exact versions instead of resolving afresh.
     // Hashes are omitted because the wheel itself is an unhashed local artifact.
-    const lockedRequirements = path.join(cwd, 'locked-requirements.txt');
-    await execute('uv', ['export', '--locked', '--no-dev', '--no-emit-project', '--no-hashes',
-      '-o', lockedRequirements], { cwd: backend, env: uvEnv });
-    await execute('uv', ['run', '--isolated', '--no-project', '--python', '3.12',
-      '--with', path.join(output, 'deski_backend-0.1.0-py3-none-any.whl'),
-      '--with-requirements', lockedRequirements, 'python', '-I', path.join(root, 'scripts/verify-wheel.py'),
-      path.join(output, 'deski_backend-0.1.0-py3-none-any.whl'), backend], { cwd, env: uvEnv });
+    try {
+      const lockedRequirements = path.join(cwd, 'locked-requirements.txt');
+      await execute('uv', ['export', '--locked', '--no-dev', '--no-emit-project', '--no-hashes',
+        '-o', lockedRequirements], { cwd: backend, env: uvEnv });
+      await execute('uv', ['run', '--isolated', '--no-project', '--python', '3.12',
+        '--with', wheel,
+        '--with-requirements', lockedRequirements, 'python', '-I', path.join(root, 'scripts/verify-wheel.py'),
+        wheel, backend], { cwd, env: uvEnv });
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   }
 }
 

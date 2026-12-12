@@ -4,7 +4,7 @@ FastAPI HTTP contracts with a deterministic health route and injectable Chat,
 History, Document, Settings, and Token service boundaries. History, Documents, and
 Settings use SQLite and require a local profile bearer. The same bearer protects
 `/tokens`, which manages separate provider credentials in process memory, and both
-chat routes. Indexed retrieval is not wired; the backend does not issue profile
+chat routes. The backend does not issue profile
 tokens or manage the desktop process.
 
 ## Requirements and setup
@@ -132,7 +132,7 @@ table; existing attachment references are unchanged and do not supply document t
 Run lifespan integration tests with `create_app(database_path=..., profile_token=...)`,
 a synthetic bearer, and a private temporary directory, not the default user profile.
 
-POST `/chat/stream` uses a separate `ChatStreamService.open` async-generator seam;
+POST `/chat/stream` uses the `ChatService.open` async-generator seam;
 missing wiring returns the same Chat 503. Acquisition and the first start event
 are preflighted before HTTP 200. Success is `text/event-stream`, with blank-line
 framed `event:` and JSON `data:` lines. Events carry start `{chat_id}`, delta
@@ -235,7 +235,6 @@ modules. Create them only when real functionality needs them:
 | --- | --- |
 | `app/core/` | Validated settings and cross-cutting application policy |
 | `app/schemas/` | Shared domain schemas if later needed beyond the API boundary |
-| `app/rag/` | Retrieval and indexing workflows |
 
 Future routes should call application services rather than implement persistence
 or provider calls directly. Later schema upgrades, model providers, secrets,

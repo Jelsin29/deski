@@ -10,8 +10,6 @@ from app.api.v1.contracts import (
     ChatResponse,
     ChatStreamEvent,
     ChatSummary,
-    DocumentRequest,
-    DocumentResponse,
     HistoryMessage,
     Provider,
     SettingsPatch,
@@ -26,17 +24,15 @@ from app.llm.common import (
     ProviderTimeoutError,
 )
 from app.services import StorageUnavailable
-from app.services.chat import ChatUnavailable, CredentialUnavailable, LocalChat
+from app.services.chat import ChatUnavailable, CredentialUnavailable
 from app.services.credentials import ProviderCredentials, is_bearer_credential
-from app.services.documents import LocalDocuments, UnknownDocument
+from app.services.documents import UnknownDocument
 from app.services.history import ChatNotFound
 
 
 class ChatService(Protocol):
     async def send(self, payload: ChatRequest) -> ChatResponse: ...
 
-
-class ChatStreamService(Protocol):
     # Validate all document IDs before mutation; acquire before HTTP 200.
     # Producer: start, delta*, done|error; release resources in finally.
     async def open(
@@ -53,7 +49,7 @@ class HistoryService(Protocol):
 
 
 class DocumentService(Protocol):
-    async def create(self, payload: DocumentRequest) -> DocumentResponse: ...
+    async def create(self, document_name: str, content: str) -> str: ...
 
 
 class SettingsService(Protocol):
@@ -68,23 +64,6 @@ class TokenService(Protocol):
     async def configure(
         self, provider: Provider, payload: TokenRequest
     ) -> TokenResponse: ...
-
-
-def local_chat(request: Request) -> LocalChat:
-    service = getattr(request.app.state, "chat_service", None)
-    unavailable = "Chat service unavailable"
-    if service is None:
-        raise HTTPException(503, unavailable)
-    require_profile_access(request, unavailable)
-    return service
-
-
-def get_chat_service(request: Request) -> ChatService:
-    return local_chat(request)
-
-
-def get_chat_stream_service(request: Request) -> ChatStreamService:
-    return local_chat(request)
 
 
 @contextmanager
@@ -125,44 +104,32 @@ def require_profile_access(request: Request, unavailable: str) -> None:
         )
 
 
-def get_history_service(request: Request) -> HistoryService:
-    service = getattr(request.app.state, "history_service", None)
-    unavailable = "History service unavailable"
+def service_from_state(request: Request, name: str, unavailable: str):
+    service = getattr(request.app.state, name, None)
     if service is None:
         raise HTTPException(503, unavailable)
     require_profile_access(request, unavailable)
     return service
 
 
-class LocalDocumentHTTPService:
-    def __init__(self, documents: LocalDocuments) -> None:
-        self.documents = documents
+def get_chat_service(request: Request) -> ChatService:
+    return service_from_state(request, "chat_service", "Chat service unavailable")
 
-    async def create(self, payload: DocumentRequest) -> DocumentResponse:
-        document_id = await self.documents.create(
-            payload.document_name, payload.content
-        )
-        return DocumentResponse(
-            document_id=document_id, document_name=payload.document_name
-        )
+
+def get_history_service(request: Request) -> HistoryService:
+    return service_from_state(request, "history_service", "History service unavailable")
 
 
 def get_document_service(request: Request) -> DocumentService:
-    service = getattr(request.app.state, "document_service", None)
-    unavailable = "Document service unavailable"
-    if service is None:
-        raise HTTPException(503, unavailable)
-    require_profile_access(request, unavailable)
-    return service
+    return service_from_state(
+        request, "document_service", "Document service unavailable"
+    )
 
 
 def get_settings_service(request: Request) -> SettingsService:
-    service = getattr(request.app.state, "settings_service", None)
-    unavailable = "Settings service unavailable"
-    if service is None:
-        raise HTTPException(503, unavailable)
-    require_profile_access(request, unavailable)
-    return service
+    return service_from_state(
+        request, "settings_service", "Settings service unavailable"
+    )
 
 
 class LocalTokenHTTPService:

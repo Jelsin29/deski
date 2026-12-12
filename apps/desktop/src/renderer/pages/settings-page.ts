@@ -6,11 +6,10 @@ import { h } from '../dom.ts';
 import {
   DEFAULT_PROVIDER,
   PROVIDERS,
-  modelForProvider,
   providerOption,
   type ProviderOption,
 } from '../features/settings/providers.ts';
-import type { ThemePreference } from '../features/settings/theme.ts';
+import { THEME_PREFERENCES, type ThemePreference } from '../features/settings/theme.ts';
 import { tr } from '../i18n/tr.ts';
 
 type SettingsApi = Pick<
@@ -29,8 +28,6 @@ export interface SettingsPageView {
   /** Reloads backend state each time the page is shown. */
   open(): Promise<void>;
 }
-
-const THEMES: readonly ThemePreference[] = ['system', 'light', 'dark'];
 
 function section(title: string, description: HTMLElement, body: HTMLElement): HTMLElement {
   return h('section', { className: 'settings-section' }, [
@@ -127,7 +124,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
   const themePicker = h(
     'div',
     { className: 'segmented', attrs: { role: 'radiogroup', 'aria-label': tr.settings.appearance.title } },
-    THEMES.map((theme) =>
+    THEME_PREFERENCES.map((theme) =>
       h('label', { className: 'segmented__option' }, [
         h('input', {
           attrs: { type: 'radio', name: 'theme', value: theme, checked: theme === options.theme },
@@ -157,7 +154,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     const available = providerOption(id).models;
     const models = model && !available.includes(model) ? [model, ...available] : available;
     modelInput.replaceChildren(...models.map((name) => h('option', { text: name, attrs: { value: name } })));
-    modelInput.value = model ?? modelForProvider(id, '');
+    modelInput.value = model ?? available[0]!;
     tokenDescription.textContent = tr.settings.token.description(providerOption(id).name);
     tokenConfigured.textContent = tokenStates[id] ? tr.settings.token.configured : tr.settings.token.missing;
   }

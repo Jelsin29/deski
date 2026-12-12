@@ -3,13 +3,13 @@
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 const STORAGE_KEY = 'deski.theme';
-const PREFERENCES: readonly ThemePreference[] = ['system', 'light', 'dark'];
+export const THEME_PREFERENCES: readonly ThemePreference[] = ['system', 'light', 'dark'];
 
 type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 export function loadThemePreference(storage: KeyValueStorage): ThemePreference {
   const stored = storage.getItem(STORAGE_KEY);
-  return PREFERENCES.find((preference) => preference === stored) ?? 'system';
+  return THEME_PREFERENCES.find((preference) => preference === stored) ?? 'system';
 }
 
 export function saveThemePreference(storage: KeyValueStorage, preference: ThemePreference): void {

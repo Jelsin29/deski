@@ -5,7 +5,7 @@ import { flush, mountApp, send } from './support/mount-app.mjs';
 const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
 const storedChats = (...chats) => ({ 'deski.chats.v1': JSON.stringify(chats) });
 const chat = (id, overrides = {}) => ({
-  id, remoteId: null, title: `Sohbet ${id}`, createdAt: hoursAgo(2), updatedAt: hoursAgo(1), messages: [], ...overrides,
+  id, remoteId: null, title: `Sohbet ${id}`, updatedAt: hoursAgo(1), messages: [], ...overrides,
 });
 const titles = (window) => [...window.document.querySelectorAll('.chat-item__title')].map((node) => node.textContent);
 const messages = (window) => window.document.querySelector('.message-list').textContent;
@@ -25,7 +25,7 @@ test('a failed reply is shown as an error message, kept in history and not tied 
 });
 
 test('a reply stream that went silent is reported as a timeout, not a generic failure', async () => {
-  const { window } = mountApp({ streamMessage: async () => failure('failed', null, 'stream-idle-timeout') });
+  const { window } = mountApp({ streamMessage: async () => failure('timeout') });
 
   await send(window, 'Merhaba');
 

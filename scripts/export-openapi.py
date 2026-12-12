@@ -4,6 +4,6 @@ import json
 
 from app.main import app
 
-# Team-owned services deliberately remain HTTP 503 until their owners wire them.
-# Schema generation must not replace those boundaries with fake live success.
+# Importing the app builds the schema without starting it, so no profile
+# database is opened and no service is wired.
 print(json.dumps(app.openapi(), sort_keys=True, separators=(",", ":")))

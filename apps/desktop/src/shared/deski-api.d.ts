@@ -41,11 +41,12 @@ export interface TokenUpdate {
 /**
  * Why a backend call failed, in terms the UI can act on:
  * - offline: the backend could not be reached at all
+ * - timeout: the backend went silent past the deadline
  * - unavailable: the backend answered 503 (the operation is unavailable)
  * - invalid: the request was rejected by validation
  * - failed: any other error response
  */
-export type ApiErrorKind = 'offline' | 'unavailable' | 'invalid' | 'failed';
+export type ApiErrorKind = 'offline' | 'timeout' | 'unavailable' | 'invalid' | 'failed';
 
 export interface ApiError {
   kind: ApiErrorKind;

@@ -16,7 +16,6 @@ from app.llm.common import (
 CALL = {
     "model": "claude-fixture",
     "messages": [
-        {"role": "system", "content": "Be concise."},
         {"role": "user", "content": "Hello"},
     ],
     "credential": "sk-ant-fixture",
@@ -32,7 +31,6 @@ def test_completion_sends_messages_contract_and_joins_text_blocks():
             "model": "claude-fixture",
             "max_tokens": 4096,
             "messages": [{"role": "user", "content": "Hello"}],
-            "system": "Be concise.",
             "stream": False,
         }
         return httpx.Response(
@@ -218,7 +216,7 @@ def test_completion_rejects_malformed_payloads(payload):
         run_complete(payload)
 
 
-def test_empty_system_messages_are_omitted_from_the_request():
+def test_assistant_messages_are_forwarded_unchanged():
     seen = []
 
     def respond(request):
@@ -226,13 +224,9 @@ def test_empty_system_messages_are_omitted_from_the_request():
         return httpx.Response(200, json={"content": []})
 
     adapter = AnthropicChatAdapter(transport=httpx.MockTransport(respond))
-    messages = [
-        {"role": "system", "content": ""},
-        {"role": "assistant", "content": "Earlier"},
-    ]
+    messages = [{"role": "assistant", "content": "Earlier"}]
 
     assert asyncio.run(adapter.complete(**{**CALL, "messages": messages})) == ""
-    assert "system" not in seen[0]
     assert seen[0]["messages"] == [{"role": "assistant", "content": "Earlier"}]
 
 

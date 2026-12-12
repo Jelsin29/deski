@@ -25,7 +25,6 @@ export interface Chat {
   /** Identifier assigned by the backend after the first reply. */
   remoteId: string | null;
   title: string;
-  createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
 }
@@ -55,7 +54,6 @@ export function createChat(id: string, firstMessage: string, now: Date): Chat {
     id,
     remoteId: null,
     title: deriveTitle(firstMessage),
-    createdAt: timestamp,
     updatedAt: timestamp,
     messages: [],
   };
@@ -82,7 +80,6 @@ export function mergeRemoteChats(local: readonly Chat[], summaries: readonly Cha
         id: summary.chat_id,
         remoteId: summary.chat_id,
         title: summary.title,
-        createdAt: summary.updated_at,
         updatedAt: summary.updated_at,
         messages: [],
       });

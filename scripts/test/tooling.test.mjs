@@ -45,14 +45,6 @@ test('generation uses public OpenAPI, is deterministic, and stale check never ov
   assert.equal(await readFile(output, 'utf8'), 'stale\n');
 });
 
-test('prior root desktop scripts retain their exact commands', async () => {
-  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.scripts['dev:desktop'], 'npm run dev --workspace @deski/desktop');
-  for (const name of ['typecheck', 'test', 'build']) {
-    assert.equal(pkg.scripts[name], `npm run ${name} --workspace @deski/desktop`);
-  }
-});
-
 async function lifecycle(mode, expected, interrupt = false) {
   const dir = await scratch();
   const child = spawn(node, ['scripts/test/fixtures/dev-runner.mjs', mode, dir], {

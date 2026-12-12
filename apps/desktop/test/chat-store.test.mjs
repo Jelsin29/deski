@@ -7,7 +7,7 @@ function memoryStorage(initial = {}) {
   return { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
 }
 
-const chat = { id: 'c1', remoteId: null, title: 'Selam', createdAt: 'x', updatedAt: 'x', messages: [] };
+const chat = { id: 'c1', remoteId: null, title: 'Selam', updatedAt: 'x', messages: [] };
 
 test('round-trips saved chats', () => {
   const store = createChatStore(memoryStorage());
@@ -23,6 +23,12 @@ test('starts empty when storage is missing or corrupted', () => {
 test('skips entries that are not chats', () => {
   const storage = memoryStorage({ 'deski.chats.v1': JSON.stringify([chat, { id: 3 }, null]) });
   assert.deepEqual(createChatStore(storage).load(), [chat]);
+});
+
+test('still loads chats stored with the removed createdAt field', () => {
+  const stored = { ...chat, createdAt: '2026-11-10T10:00:00.000Z' };
+  const storage = memoryStorage({ 'deski.chats.v1': JSON.stringify([stored]) });
+  assert.deepEqual(createChatStore(storage).load(), [stored]);
 });
 
 test('treats stored data that is not a list as empty', () => {

@@ -43,12 +43,13 @@ async def verify():
         response = await client.get("/api/v1/health")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
-        # Team-owned missing services must remain unavailable in the artifact too.
+        # ASGITransport does not run the app lifespan, so no profile database is
+        # opened and Settings is unavailable: the installed app answers 503.
         response = await client.get("/api/v1/settings")
         assert response.status_code == 503
         assert response.json() == {"detail": "Settings service unavailable"}
     print(f"Installed app: {installed}")
-    print("Installed wheel health verified: 200; missing service: 503")
+    print("Installed wheel health verified: 200; settings without lifespan: 503")
 
 
 asyncio.run(verify())

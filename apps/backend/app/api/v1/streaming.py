@@ -18,11 +18,7 @@ from app.api.v1.contracts import (
     StreamError,
     StreamStart,
 )
-from app.api.v1.dependencies import (
-    ChatStreamService,
-    chat_http_errors,
-    get_chat_stream_service,
-)
+from app.api.v1.dependencies import ChatService, chat_http_errors, get_chat_service
 
 router = APIRouter()
 validator = TypeAdapter(ChatStreamEvent)
@@ -52,10 +48,11 @@ def frame(event: ChatStreamEvent) -> str:
 
 
 class EventStreamResponse(StreamingResponse):
-    def __init__(self, service: ChatStreamService, payload: ChatRequest):
+    def __init__(self, service: ChatService, payload: ChatRequest):
         self.service = service
         self.payload = payload
         self.upstream = None
+        self.first: StreamStart | None = None
         super().__init__(
             self.frames(),
             media_type="text/event-stream",
@@ -71,8 +68,10 @@ class EventStreamResponse(StreamingResponse):
                 raise ValueError("Expected start")
             self.first = first
         except HTTPException:
+            # Known failures were already mapped by chat_http_errors.
             raise
         except Exception:
+            # Anything else, including an invalid first event, stays generic.
             raise HTTPException(503, "Chat service unavailable") from None
 
     async def __call__(self, scope, receive, send):
@@ -142,6 +141,6 @@ class EventStreamResponse(StreamingResponse):
 )
 async def stream_chat(
     payload: ChatRequest,
-    service: Annotated[ChatStreamService, Depends(get_chat_stream_service)],
+    service: Annotated[ChatService, Depends(get_chat_service)],
 ) -> EventStreamResponse:
     return EventStreamResponse(service, payload)

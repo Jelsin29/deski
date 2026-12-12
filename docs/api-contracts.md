@@ -42,7 +42,8 @@ String lengths are inclusive character counts, not byte/upload limits:
 
 | Field | Minimum | Maximum |
 | --- | --- | --- |
-| Chat `message` (request and response) | 1 | 10,000 |
+| Chat `message` (request) | 1 | 10,000 |
+| Chat `message` (response) / history `content` | 1 | 100,000 |
 | `chat_id`, `document_id`, `message_id`, each `document_ids` entry | 1 | 128 |
 | `document_name` (request and response) | 1 | 255 |
 | Document `content` | 1 | 1,000,000 |
@@ -81,11 +82,11 @@ and invalid response fields fail with the ordinary safe 500 response.
 Services raise 404 `{"detail":"Chat not found"}` for missing history/deletion
 chats. `POST /chat` also declares a 404 response with a string `detail` for
 service-reported missing chats. Deletion delegates once and returns 204 without a
-body: the service owns
-removing messages and associations, never documents or user files. The service
+body: the service owns removing messages and attachment references. The service
 also owns persistent, non-AI title generation from the first message (max 80).
-Local SQLite deletes the chat, its messages, and message attachment references
-in one transaction. It does not delete documents or files. The first stored
+In one transaction, SQLite deletes the chat and the stored text of documents
+whose last chat reference was removed. Shared documents, unattached uploads,
+and original files are not removed. The first stored
 message supplies the persistent title (first 80 characters, without AI).
 
 `ChatService.send` must validate all document IDs before any mutation and raise
@@ -131,7 +132,7 @@ data: {"message_id":"m_9"}
 
 ```
 
-`ChatStreamService.open(ChatRequest)` asynchronously acquires an async generator.
+`ChatService.open(ChatRequest)` asynchronously acquires an async generator.
 It must validate document existence before mutation (unknown ID: HTTP 422
 `{"detail":"Unknown document ID"}`), and raise known unavailability as HTTP 503.
 The adapter awaits acquisition AND the first valid `StreamStart` before committing
@@ -141,8 +142,9 @@ Missing streaming wiring uses that same 503. Existing validation rules apply.
 
 Producer order is exactly one `StreamStart`, zero or more `StreamDelta`, then one
 `StreamDone` or `StreamError`. Payloads are respectively `{chat_id}`, `{text}`,
-`{message_id}`, `{detail}`. IDs reuse opaque-ID bounds; each delta/error text has a
-10,000-character ceiling (empty allowed). JSON escaping prevents embedded CR/LF,
+`{message_id}`, `{detail}`. IDs reuse opaque-ID bounds. Delta text has a
+100,000-character ceiling and may be empty; error detail has a 10,000-character
+ceiling. The live service rejects completed replies above 100,000 characters. JSON escaping prevents embedded CR/LF,
 quotes or backslashes from injecting frames. The adapter pulls one event at a
 time without accumulating the response. It validates payloads and order.
 After start, exceptions, premature exhaustion, repeated start, invalid events or
@@ -152,17 +154,27 @@ no further upstream event is read, and no done follows error. Cancellation is
 not converted to an error frame; disconnect/cancellation closes the upstream
 generator, whose `finally` must release resources. Cleanup exceptions are not
 exposed. Services must propagate cancellation and keep cleanup finite; the
-adapter provides no timeout, heartbeat, persistence rollback or provider logic.
+HTTP event adapter provides no timeout, heartbeat, persistence rollback or
+provider logic. Outbound provider calls have a 60-second read-inactivity budget
+and a 300-second total operation budget, with no automatic retries.
 OpenAPI advertises only `text/event-stream` for 200; its union describes decoded
 `{event,data}` frames, NOT a JSON response envelope. Generated TS exposes all four
 event/payload models; consumers must parse SSE framing before decoding data.
 
 ## Errors and secret handling
 
+Request bodies over 16 MiB are rejected with HTTP 413
+`{"detail":"Request too large"}`; provider token writes return
+`{"detail":"Token request failed"}` at the same status. The cap counts received
+bytes, not the declared Content-Length, and applies once a route reads the body.
+
 Missing service dependencies raise HTTP 503 with these exact JSON bodies. The
 History, Documents, and Settings bodies also apply when local storage is unavailable:
 
-- Chat: `{"detail":"Chat service unavailable"}`
+- Chat: `{"detail":"Chat service unavailable"}` (generic). Before a stream has
+  started, specific provider failures can return 503 with `Provider credential not
+  configured`, `Provider credential rejected`, `Provider rate limited`, or
+  `Provider timed out`. No upstream message or key is forwarded.
 - History (list/messages/delete): `{"detail":"History service unavailable"}`
 - Documents: `{"detail":"Document service unavailable"}`
 - GET/PATCH Settings: `{"detail":"Settings service unavailable"}`
@@ -228,11 +240,11 @@ independent of services and database readiness.
 Implement the corresponding asynchronous Protocol outside the HTTP layer:
 
 - `ChatService.send(ChatRequest) -> ChatResponse`
-- `ChatStreamService.open(ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]`
+- `ChatService.open(ChatRequest) -> AsyncGenerator[ChatStreamEvent, None]`
 - `HistoryService.list_chats() -> list[ChatSummary]`
 - `HistoryService.messages(chat_id: str) -> list[HistoryMessage]`
 - `HistoryService.delete(chat_id: str) -> None`
-- `DocumentService.create(DocumentRequest) -> DocumentResponse`
+- `DocumentService.create(document_name: str, content: str) -> str` (the route builds the `DocumentResponse`)
 - `SettingsService.get() -> SettingsResponse`
 - `SettingsService.update(SettingsPatch) -> SettingsResponse`
 - `TokenService.configure(Provider, TokenRequest) -> TokenResponse`

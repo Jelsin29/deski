@@ -133,7 +133,11 @@ test('opens a locked-down window on macOS in live mode and denies permissions', 
   assert.equal(state.permissionCheckHandler(), false);
 });
 
-test.each(['http://localhost:8001', 'https://[::1]:8001'])('accepts the configured loopback backend %s', async (url) => {
+test.each([
+  ['http://localhost:8001', 'http://localhost:8001'],
+  ['https://[::1]:8001', 'https://[::1]:8001'],
+  ['http://127.0.0.1:8002/', 'http://127.0.0.1:8002'],
+])('accepts the configured loopback backend %s', async (url, base) => {
   const requested = [];
   const state = await boot({ env: { DESKI_BACKEND_URL: url }, fetchImpl: async (target) => {
     requested.push(target);
@@ -141,13 +145,14 @@ test.each(['http://localhost:8001', 'https://[::1]:8001'])('accepts the configur
   } });
 
   assert.deepEqual(await ipcHandlers.get('backend:health')(trusted), { ok: true, data: { status: 'ok' } });
-  assert.deepEqual(requested, [`${url}/api/v1/health`]);
+  assert.deepEqual(requested, [`${base}/api/v1/health`]);
   assert.deepEqual(state.exitCodes, []);
 });
 
 test.each([
   'not a URL', 'https://backend.example.test', 'ftp://localhost',
   'http://name@localhost', 'http://localhost?unexpected=1', 'http://localhost#unexpected',
+  'http://localhost?', 'http://localhost#', 'http://localhost:8001/api',
 ])('rejects an invalid backend URL without opening a window or logging it: %s', async (url) => {
   const state = await boot({ env: { DESKI_BACKEND_URL: url }, fetchImpl: async () => {
     assert.fail('must reject the configuration before contacting the backend');

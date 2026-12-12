@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createFakeBackendClient, splitIntoChunks } from '../src/main/fake-backend.ts';
 
+const send = (client, request) => client.streamMessage(request, () => {});
+
 test('splits text into word chunks that join back exactly', () => {
   const text = 'Merhaba  dünya,\n\n- madde';
   assert.deepEqual(splitIntoChunks(text), ['Merhaba  ', 'dünya,\n\n', '- ', 'madde']);
   assert.equal(splitIntoChunks(text).join(''), text);
 });
 
-test('assigns sequential message ids across sends and streams per client', async () => {
+test('assigns sequential message ids across streams per client', async () => {
   const client = createFakeBackendClient({ wordDelayMs: 0 });
-  const first = await client.sendMessage({ message: 'Bir', chat_id: null });
+  const first = await send(client, { message: 'Bir', chat_id: null });
   assert.equal(first.ok, true);
   let streamed = '';
   const second = await client.streamMessage(
@@ -18,9 +20,9 @@ test('assigns sequential message ids across sends and streams per client', async
     (delta) => { streamed += delta; },
   );
   assert.equal(second.ok, true);
-  const third = await client.sendMessage({ message: 'Üç', chat_id: first.data.chat_id });
+  const third = await send(client, { message: 'Üç', chat_id: first.data.chat_id });
   const otherClient = createFakeBackendClient({ wordDelayMs: 0 });
-  const reset = await otherClient.sendMessage({ message: 'Yeni', chat_id: null });
+  const reset = await send(otherClient, { message: 'Yeni', chat_id: null });
   assert.equal(third.ok, true);
   assert.equal(reset.ok, true);
 
@@ -36,8 +38,8 @@ test('mentions only documents attached to the current turn and keeps the chat id
   const client = createFakeBackendClient({ wordDelayMs: 0 });
   const upload = await client.uploadDocument({ document_name: 'notlar.md', content: 'içerik' });
 
-  const first = await client.sendMessage({ message: 'Özetle', chat_id: null, document_ids: [upload.data.document_id] });
-  const second = await client.sendMessage({ message: 'Devam', chat_id: first.data.chat_id });
+  const first = await send(client, { message: 'Özetle', chat_id: null, document_ids: [upload.data.document_id] });
+  const second = await send(client, { message: 'Devam', chat_id: first.data.chat_id });
 
   assert.match(first.data.message, /`notlar\.md`/);
   assert.doesNotMatch(second.data.message, /`notlar\.md`/);
@@ -65,8 +67,8 @@ test('splits empty text into no chunks', () => {
 test('quotes long messages truncated to 120 characters and keeps short ones whole', async () => {
   const client = createFakeBackendClient({ wordDelayMs: 0 });
 
-  const long = await client.sendMessage({ message: 'a'.repeat(121), chat_id: null });
-  const exact = await client.sendMessage({ message: 'b'.repeat(120), chat_id: null });
+  const long = await send(client, { message: 'a'.repeat(121), chat_id: null });
+  const exact = await send(client, { message: 'b'.repeat(120), chat_id: null });
 
   assert.match(long.data.message, new RegExp(`“${'a'.repeat(119)}…”`));
   assert.match(exact.data.message, new RegExp(`“${'b'.repeat(120)}”`));
@@ -75,7 +77,7 @@ test('quotes long messages truncated to 120 characters and keeps short ones whol
 test('ignores unknown document ids and says no documents were added', async () => {
   const client = createFakeBackendClient({ wordDelayMs: 0 });
 
-  const reply = await client.sendMessage({ message: 'Selam', chat_id: null, document_ids: ['missing'] });
+  const reply = await send(client, { message: 'Selam', chat_id: null, document_ids: ['missing'] });
 
   assert.match(reply.data.message, /henüz belge eklenmedi/);
 });

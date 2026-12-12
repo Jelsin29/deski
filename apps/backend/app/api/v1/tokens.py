@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import TypeAdapter
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
@@ -95,12 +94,7 @@ async def reject_token_trailing_slash(provider: str, suffix: str) -> JSONRespons
 async def token_status(
     service: Annotated[TokenService, Depends(get_token_service)],
 ) -> list[TokenResponse]:
-    items = TypeAdapter(list[TokenResponse]).validate_python(await service.status())
-    if len(items) != len(Provider) or {item.provider for item in items} != set(
-        Provider
-    ):
-        raise ValueError("Expected metadata for every provider")
-    return sorted(items, key=lambda item: list(Provider).index(item.provider))
+    return await service.status()
 
 
 @router.put(

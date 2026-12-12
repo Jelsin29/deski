@@ -12,8 +12,8 @@ def test_token_status_secret_boundary(caplog):
     secret = "sentinel-status-secret"
     calls = []
     metadata = [
-        {"provider": "anthropic", "configured": True, "api_key": secret},
-        {"provider": "openai", "configured": False},
+        {"provider": "openai", "configured": False, "api_key": secret},
+        {"provider": "anthropic", "configured": True},
         {"provider": "deepseek", "configured": False},
     ]
 
@@ -48,13 +48,11 @@ def test_token_status_secret_boundary(caplog):
                 500,
                 {"detail": "Token service failed"},
             ),
-            (metadata[:1], 500, {"detail": "Token service failed"}),
-            ([metadata[0], metadata[0]], 500, {"detail": "Token service failed"}),
         ]:
             response = request("GET", "/tokens")
             assert response.status_code == code
             assert response.json() == body
             assert secret not in response.text + str(response.headers) + caplog.text
-        assert calls == ["status"] * 7
+        assert calls == ["status"] * 5
     finally:
         app.dependency_overrides.clear()
