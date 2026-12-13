@@ -26,19 +26,21 @@ test('reads as nothing when the file is missing or unreadable', () => {
   assert.equal(setup({ readError: Object.assign(new Error('missing'), { code: 'ENOENT' }) }).file.read(), undefined);
 });
 
-test('writes the text as UTF-8', () => {
+test('writes the text as UTF-8 and says it was saved', () => {
   const { file, written } = setup();
 
-  file.write('{}');
+  const saved = file.write('{}');
 
   assert.deepEqual(written, [['/data/dot.json', '{}', 'utf8']]);
+  assert.equal(saved, true);
 });
 
-test('reports a failed write and carries on', () => {
+test('reports a failed write, says it was not saved, and carries on', () => {
   const failure = new Error('disk full');
   const { file, errors } = setup({ writeError: failure });
 
-  file.write('{}');
+  const saved = file.write('{}');
 
+  assert.equal(saved, false);
   assert.deepEqual(errors, [['Unable to save Deski state:', failure]]);
 });

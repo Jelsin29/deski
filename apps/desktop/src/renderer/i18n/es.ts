@@ -80,6 +80,25 @@ export const es: Messages = {
       light: 'Claro',
       dark: 'Oscuro',
     },
+    shortcut: {
+      title: 'Atajo de teclado',
+      description: 'Pulsa este atajo en cualquier app para mostrar u ocultar el panel de chat rápido.',
+      none: 'Sin definir',
+      change: 'Cambiar',
+      reset: 'Restablecer',
+      recording: 'Pulsa el nuevo atajo. Esc cancela.',
+      saved: 'Atajo guardado.',
+      unsupported:
+        'Tu escritorio no permite que las apps registren atajos globales. En sus ajustes, asigna una tecla para ejecutar “deski --toggle”.',
+      errors: {
+        invalid: 'Ese atajo no es válido.',
+        needsModifierMac: 'Añade Cmd, Alt o Ctrl al atajo.',
+        needsModifierOther: 'Añade Ctrl, Alt o Super al atajo.',
+        reserved: 'Esc solo no puede ser un atajo.',
+        taken: 'Ese atajo lo usa el sistema u otra app.',
+        unsaved: 'No se pudo guardar el atajo.',
+      },
+    },
   },
   panel: {
     expand: 'Abrir en ventana completa',
@@ -94,10 +113,11 @@ export const es: Messages = {
   },
   tray: {
     tooltip: 'Deski',
-    openDeski: 'Abrir Deski',
+    open: 'Abrir',
     openFullWindow: 'Abrir ventana completa',
     showDot: 'Mostrar el punto',
     hideDot: 'Ocultar el punto',
+    launchAtLogin: 'Abrir al iniciar sesión',
     quit: 'Salir de Deski',
   },
   dot: {

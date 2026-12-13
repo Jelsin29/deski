@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createTray } from '../src/main/tray.ts';
 
-const labels = { tooltip: 'Deski', openDeski: 'Open Deski', openFullWindow: 'Open full window', showDot: 'Show floating dot', hideDot: 'Hide floating dot', quit: 'Quit Deski' };
+const labels = { tooltip: 'Deski', open: 'Open', openFullWindow: 'Open full window', showDot: 'Show the dot', hideDot: 'Hide the dot', launchAtLogin: 'Launch at login', quit: 'Quit Deski' };
 
-function setup(platform, dotVisible = true, shortcut = null) {
+function setup(platform, dotVisible = true, shortcut = null, { loginEnabled = false } = {}) {
   const events = { created: [], handlers: new Map(), popups: [], contextMenu: undefined, destroyed: 0, tooltip: undefined };
   const calls = [];
+  const login = { enabled: loginEnabled, changes: [], refuses: false };
   const image = (path) => ({
     path,
     resized: undefined,
@@ -56,9 +57,16 @@ function setup(platform, dotVisible = true, shortcut = null) {
     labels,
     dotVisible,
     shortcut,
+    launchAtLogin: {
+      isEnabled: () => login.enabled,
+      setEnabled: (enabled) => {
+        login.changes.push(enabled);
+        if (!login.refuses) login.enabled = enabled;
+      },
+    },
     actions: { activate: () => calls.push('activate'), openFullWindow: () => calls.push('openFullWindow'), toggleDot: () => calls.push('toggleDot'), quit: () => calls.push('quit') },
   });
-  return { events, calls, tray };
+  return { events, calls, tray, login };
 }
 
 test('macOS uses the monochrome template image so the menu bar can tint it', () => {
@@ -90,19 +98,19 @@ test.each(['darwin', 'win32'])('on %s a click activates and a right click opens 
 
   events.handlers.get('right-click')();
   assert.equal(events.popups.length, 1);
-  assert.deepEqual(events.popups[0].template.map((item) => item.label), ['Open Deski', 'Open full window', 'Hide floating dot', undefined, 'Quit Deski']);
+  assert.deepEqual(events.popups[0].template.map((item) => item.label), ['Open', 'Open full window', 'Hide the dot', undefined, 'Launch at login', undefined, 'Quit Deski']);
 });
 
 test('on Linux the menu is attached, since appindicator trays do not emit click', () => {
   const { events } = setup('linux');
 
   assert.equal(events.handlers.size, 0);
-  assert.deepEqual(events.contextMenu.template.map((item) => item.label), ['Open Deski', 'Open full window', 'Hide floating dot', undefined, 'Quit Deski']);
+  assert.deepEqual(events.contextMenu.template.map((item) => item.label), ['Open', 'Open full window', 'Hide the dot', undefined, 'Launch at login', undefined, 'Quit Deski']);
 });
 
-test('the menu items run their actions and a separator splits quit from the rest', () => {
+test('the menu items run their actions, and separators set launch at login and quit apart', () => {
   const { events, calls } = setup('linux');
-  const [open, full, toggleDot, separator, quit] = events.contextMenu.template;
+  const [open, full, toggleDot, separator, , lastSeparator, quit] = events.contextMenu.template;
 
   open.click();
   full.click();
@@ -111,6 +119,7 @@ test('the menu items run their actions and a separator splits quit from the rest
 
   assert.deepEqual(calls, ['activate', 'openFullWindow', 'toggleDot', 'quit']);
   assert.equal(separator.type, 'separator');
+  assert.equal(lastSeparator.type, 'separator');
 });
 
 test('destroy removes the tray icon', () => {
@@ -124,7 +133,7 @@ test('destroy removes the tray icon', () => {
 test('offers to show the dot while it is hidden', () => {
   const { events } = setup('linux', false);
 
-  assert.equal(events.contextMenu.template[2].label, 'Show floating dot');
+  assert.equal(events.contextMenu.template[2].label, 'Show the dot');
 });
 
 test('Linux gets a fresh menu when the dot is shown or hidden', () => {
@@ -132,7 +141,7 @@ test('Linux gets a fresh menu when the dot is shown or hidden', () => {
 
   tray.setDotVisible(false);
 
-  assert.equal(events.contextMenu.template[2].label, 'Show floating dot');
+  assert.equal(events.contextMenu.template[2].label, 'Show the dot');
 });
 
 test.each(['darwin', 'win32'])('%s opens the up-to-date menu on right click after the dot changed', (platform) => {
@@ -141,11 +150,11 @@ test.each(['darwin', 'win32'])('%s opens the up-to-date menu on right click afte
   tray.setDotVisible(false);
   events.handlers.get('right-click')();
 
-  assert.equal(events.popups[0].template[2].label, 'Show floating dot');
+  assert.equal(events.popups[0].template[2].label, 'Show the dot');
   assert.equal(events.contextMenu, undefined);
 });
 
-test('shows the global shortcut next to Open Deski without registering a second one', () => {
+test('shows the global shortcut next to Open without registering a second one', () => {
   const { events } = setup('linux', true, 'Alt+Space');
 
   const [open] = events.contextMenu.template;
@@ -160,11 +169,11 @@ test('shows no shortcut when none could be registered', () => {
   assert.equal('accelerator' in events.contextMenu.template[0], false);
 });
 
-test.each(['darwin', 'win32', 'linux'])('%s without floating windows offers only Open Deski and Quit', (platform) => {
+test.each(['darwin', 'win32', 'linux'])('%s without floating windows offers Open, launch at login and Quit only', (platform) => {
   const { events } = setup(platform, null);
   const menu = platform === 'linux' ? events.contextMenu : (events.handlers.get('right-click')(), events.popups[0]);
 
-  assert.deepEqual(menu.template.map((item) => item.label), ['Open Deski', undefined, 'Quit Deski']);
+  assert.deepEqual(menu.template.map((item) => item.label), ['Open', undefined, 'Launch at login', undefined, 'Quit Deski']);
 });
 
 test('setting the dot on a tray that has none changes nothing', () => {
@@ -172,5 +181,59 @@ test('setting the dot on a tray that has none changes nothing', () => {
 
   tray.setDotVisible(true);
 
-  assert.deepEqual(events.contextMenu.template.map((item) => item.label), ['Open Deski', undefined, 'Quit Deski']);
+  assert.deepEqual(events.contextMenu.template.map((item) => item.label), ['Open', undefined, 'Launch at login', undefined, 'Quit Deski']);
+});
+
+// --- launch at login, and a menu that is always up to date ------------------
+
+const loginItem = (menu) => menu.template.find((item) => item.label === 'Launch at login');
+
+test.each(['darwin', 'win32'])('%s menu has Launch at login as a check item that shows the current setting', (platform) => {
+  const off = setup(platform, true, null, { loginEnabled: false });
+  const on = setup(platform, true, null, { loginEnabled: true });
+  off.events.handlers.get('right-click')();
+  on.events.handlers.get('right-click')();
+
+  assert.deepEqual([loginItem(off.events.popups[0]).type, loginItem(off.events.popups[0]).checked], ['checkbox', false]);
+  assert.deepEqual([loginItem(on.events.popups[0]).type, loginItem(on.events.popups[0]).checked], ['checkbox', true]);
+});
+
+test('choosing Launch at login changes the setting to what the check item now shows', () => {
+  const { events, login } = setup('linux');
+
+  loginItem(events.contextMenu).click({ checked: true });
+  loginItem(events.contextMenu).click({ checked: false });
+
+  assert.deepEqual(login.changes, [true, false]);
+});
+
+test('Linux shows what the setting really is after a change, even when it could not be applied', () => {
+  const { events, login } = setup('linux');
+  login.refuses = true;
+
+  loginItem(events.contextMenu).click({ checked: true });
+
+  assert.equal(loginItem(events.contextMenu).checked, false);
+});
+
+test.each(['darwin', 'win32'])('%s opens a menu built from the current dot, shortcut and login setting each time', (platform) => {
+  const { events, tray, login } = setup(platform, true, 'Alt+Space');
+  tray.setShortcut('Ctrl+Alt+K');
+  login.enabled = true;
+
+  events.handlers.get('right-click')();
+
+  const [open] = events.popups[0].template;
+  assert.equal(open.accelerator, 'Ctrl+Alt+K');
+  assert.equal(loginItem(events.popups[0]).checked, true);
+});
+
+test('Linux gets a fresh menu when the shortcut changes, and drops it when there is none', () => {
+  const { events, tray } = setup('linux', true, 'Alt+Space');
+
+  tray.setShortcut('Ctrl+Alt+K');
+  assert.equal(events.contextMenu.template[0].accelerator, 'Ctrl+Alt+K');
+  tray.setShortcut(null);
+
+  assert.equal('accelerator' in events.contextMenu.template[0], false);
 });

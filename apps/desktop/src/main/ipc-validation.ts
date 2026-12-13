@@ -8,6 +8,7 @@ import type {
   PanelHoldRequest,
   Provider,
   SettingsPatch,
+  ShortcutRequest,
   TokenUpdate,
   WindowOffset,
 } from '../shared/deski-api.js';
@@ -103,6 +104,13 @@ export function parsePanelFullScreen(input: unknown): PanelFullScreenRequest | n
 
 export function parseDotVisibility(input: unknown): DotVisibilityRequest | null {
   return isRecord(input) && typeof input.visible === 'boolean' ? { visible: input.visible } : null;
+}
+
+/** An accelerator is a few short words joined by `+`; the bound only keeps absurd payloads out of the parser. */
+const MAX_SHORTCUT_LENGTH = 64;
+
+export function parseShortcutRequest(input: unknown): ShortcutRequest | null {
+  return isRecord(input) && isText(input.shortcut, MAX_SHORTCUT_LENGTH) ? { shortcut: input.shortcut } : null;
 }
 
 export function parseDocumentRequest(input: unknown): DocumentRequest | null {

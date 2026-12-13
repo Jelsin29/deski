@@ -59,11 +59,13 @@ src/
 │   ├── dot-state.ts        idle / working / attention / offline from backend activity (pure)
 │   ├── panel.ts            compact panel window: placement, hide on blur, full screen
 │   ├── placement.ts        screen geometry for the dot and the panel (pure)
-│   ├── tray.ts             tray entry and menu
-│   ├── shortcut.ts         global shortcut registration
+│   ├── tray.ts             tray entry and menu (rebuilt whenever what it shows changes)
+│   ├── shortcut.ts         the global shortcut: register, change live, remember
+│   ├── accelerator.ts      Electron accelerator rules and the normal spelling (pure)
+│   ├── login-item.ts       launch at login: Electron on macOS and Windows, XDG autostart on Linux
 │   ├── platform.ts         Wayland detection
-│   ├── labels.ts           the few strings main shows itself (tray menu)
-│   ├── state-file.ts       the small JSON file the dot keeps in the data folder
+│   ├── labels.ts           the tray's strings, taken from the renderer's i18n catalogs
+│   ├── state-file.ts       the small JSON files the app keeps in the data folder (dot, shortcut)
 │   ├── ipc.ts              IPC handlers (trusted sender check + validation)
 │   ├── ipc-validation.ts   payload validation mirroring the backend bounds
 │   ├── backend-client.ts   typed HTTP client for /api/v1
@@ -175,12 +177,37 @@ Deski can be reached without opening the full window. The design is
   `assets/logo.svg`; the test fails if the committed files drift from the script). Windows and Linux
   have no template images and their panels are light or dark independently of the app, so they use
   the colored app icon. A click toggles the panel and a right click opens the menu on macOS and
-  Windows; on Linux appindicator trays emit no click, so the menu opens on any click. Menu: Open
-  Deski (panel), Open full window, Show or Hide the dot (remembered), Quit.
+  Windows; on Linux appindicator trays emit no click, so the menu opens on any click. Menu, rebuilt each
+  time it opens so it is always current: **Open** (with the current shortcut shown beside it),
+  **Open full window**, **Hide the dot** / **Show the dot** (remembered), **Launch at login** (a
+  check item) and **Quit**. Where there is no panel (native Wayland) the menu is Open (the full
+  window), Launch at login and Quit. The tray's text comes from the same catalogs as the rest of the
+  UI (`tray` in `renderer/i18n/*.ts`, which `labels.ts` imports) and follows the system language.
+- **Launch at login.** macOS and Windows use Electron's `setLoginItemSettings` (on Windows it
+  registers the executable, plus the app folder while the app is not packaged). Linux has no such
+  call, so the tray item writes or removes an XDG autostart entry,
+  `$XDG_CONFIG_HOME/autostart/deski.desktop` (`~/.config/autostart/` by default). An unpackaged
+  checkout registers Electron with the app folder; a packaged build registers its own executable.
 - **Global shortcut.** `Alt+Space` (`Ctrl+Alt+Space` on Windows, where `Alt+Space` is the window
-  menu) toggles the panel. If it cannot be registered (another app holds it, or the system refuses)
-  the failure is logged and Deski carries on; the registered shortcut is passed to the renderer
-  (`--deski-shortcut=`) so the hint only shows a shortcut that works.
+  menu) toggles the panel, and it is configurable in **Settings → Keyboard shortcut**. *Change*
+  records the next key combination from the physical key (`code`) and *Reset to default* restores the
+  platform default; `Esc` cancels recording (the recorder listens first and takes every key, so the
+  panel is not hidden), as do a click elsewhere or the window losing focus. Rules, checked by main
+  (`accelerator.ts`, Electron's accelerator grammar) before anything is registered: it must parse,
+  and needs Cmd/Alt/Ctrl (Ctrl/Alt/Super off macOS) unless it is F1–F24; `Esc` alone is refused. A
+  shortcut the system or another app holds is refused with "That shortcut is taken by the system or
+  another app." and the old one stays. It is applied live (the new one is bound first, saved to
+  `shortcut.json` in the data folder, and only then is the old one released), so there is no
+  restart; the tray's Open label and the panel's hint update at once (`shortcut:changed`). If the
+  saved shortcut cannot be registered at launch the failure is logged and Deski carries on without
+  one; the registered shortcut is also passed to new windows (`--deski-shortcut=`) so the hint only
+  shows a shortcut that works.
+- **Single instance and `--toggle`.** Deski takes Electron's single-instance lock: a second launch
+  hands its arguments to the running app and exits. `--toggle` toggles the panel, any other launch
+  shows it, and a first launch with `--toggle` opens the panel once the app is up. Where the app
+  cannot register a shortcut itself, bind one in the desktop to run `deski --toggle` (an unpackaged
+  checkout runs `electron apps/desktop --toggle`). Without a panel (native Wayland) either brings the
+  full window forward.
 - **Security.** Every window goes through `secure-window.ts`: sandbox, context isolation, no Node.js
   or webviews, denied new windows, redirects and navigation (reloading the page stays allowed) and
   the same preload. All of them load the same `index.html`, so the trusted-sender check in `ipc.ts`
@@ -230,10 +257,14 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
 5. **Attach** a file with the paperclip: the native picker opens and the panel stays open afterwards
    (on Windows and Linux the picker takes the focus, so this is the case most likely to need work).
 6. **Expand** with the header button and with `Ctrl+Enter`: the full window opens on the same chat.
-7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app. With
+7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app.
+   Settings → Keyboard shortcut → Change records another one (try one without a modifier, `Esc`, and one
+   another app holds) and the tray's Open label follows it. Running the app a second time, with and
+   without `--toggle`, shows or toggles the panel instead of starting another Deski. With
    another app holding the shortcut, Deski still starts, logs the failure, and the panel hint shows no
    shortcut.
-8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. Windows: click toggles
+8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. *Launch at login* is a
+   check item: on Linux it creates and removes `~/.config/autostart/deski.desktop`. Windows: click toggles
    the panel, right click opens the menu. Linux: any click opens the menu. Open Deski, Open full window,
    Hide the dot (and Show the dot again, also after a relaunch), and Quit all work.
 9. **Offline**: start with `npm run dev:desktop` and no backend: the dot is greyed with a cross. Start the

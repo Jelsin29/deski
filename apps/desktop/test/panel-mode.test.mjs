@@ -122,6 +122,38 @@ test('the hint is worded in the UI language', () => {
   assert.equal(query(window, '.panel-hint').textContent.replace(/\s+/g, ' ').trim(), '⌥ Space mostrar u ocultar · ⌘ ↵ ventana completa');
 });
 
+const hintKeys = (window) => [...window.document.querySelectorAll('.panel-hint .kbd')].map((key) => key.textContent);
+
+test('the hint follows the shortcut when it is changed, and drops it when none is registered', () => {
+  const { window, calls } = panelApp({ shortcut: 'Alt+Space' });
+
+  calls.shortcutChange[0]('Ctrl+Alt+K');
+  assert.deepEqual(hintKeys(window), ['⌃', '⌥', 'K', '⌘', '↵']);
+  calls.shortcutChange[0](null);
+
+  assert.deepEqual(hintKeys(window), ['⌘', '↵']);
+  assert.equal(window.document.querySelectorAll('.panel-hint').length, 1);
+});
+
+test('a hint changed while the settings are open stays out of sight until the chat is back', async () => {
+  const { window, calls } = panelApp({ shortcut: 'Alt+Space' });
+  query(window, 'button[aria-label="Settings"]').click();
+  await flush();
+
+  calls.shortcutChange[0]('Ctrl+Alt+K');
+  assert.equal(query(window, '.panel-hint').hidden, true);
+  query(window, 'button[aria-label="Back to chat"]').click();
+
+  assert.equal(query(window, '.panel-hint').hidden, false);
+  assert.deepEqual(hintKeys(window), ['⌃', '⌥', 'K', '⌘', '↵']);
+});
+
+test('the full window never listens for shortcut changes', () => {
+  const { calls } = mountApp({}, { languages: ['en'] });
+
+  assert.deepEqual(calls.shortcutChange, []);
+});
+
 test('the file picker holds the panel open until a file is chosen or the picker is cancelled', () => {
   const { window, calls } = panelApp();
   const fileInput = query(window, 'input[type="file"]');

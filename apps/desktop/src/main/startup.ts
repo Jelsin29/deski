@@ -2,7 +2,7 @@ import type * as Electron from 'electron';
 import type * as NodeFs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, WindowMode } from '../shared/deski-api.js';
+import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, ShortcutChangeEvent, WindowMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createDot } from './dot.ts';
 import { createDotState } from './dot-state.ts';
@@ -12,7 +12,8 @@ import { mainLabels } from './labels.ts';
 import { createSecureWindow } from './secure-window.ts';
 import { createPanel } from './panel.ts';
 import { supportsFloatingWindows } from './platform.ts';
-import { registerPanelShortcut } from './shortcut.ts';
+import { createShortcutController } from './shortcut.ts';
+import { createLaunchAtLogin } from './login-item.ts';
 import { createStateFile, type StateFile } from './state-file.ts';
 import { createTray } from './tray.ts';
 
@@ -28,8 +29,10 @@ export interface HostEnvironment {
   platform: NodeJS.Platform;
   env: Record<string, string | undefined>;
   fetch: typeof fetch;
-  /** The file system, for the small state file in the app's data folder. */
-  fs: Pick<typeof NodeFs, 'readFileSync' | 'writeFileSync'>;
+  /** The file system: the small state files in the app's data folder, and the Linux autostart entry. */
+  fs: Pick<typeof NodeFs, 'readFileSync' | 'writeFileSync' | 'existsSync' | 'mkdirSync' | 'rmSync'>;
+  /** The executable that started the app, which launch at login registers. */
+  execPath: string;
   /** Where startup failures are reported; the console unless a host supplies its own. */
   log?: Pick<Console, 'error'>;
 }
@@ -41,7 +44,10 @@ const RENDERER_PATH = resolve('../renderer/index.html');
 const PRELOAD_PATH = resolve('../preload/index.cjs');
 const ICON_PATH = resolve('../../assets/icon.png');
 const TRAY_TEMPLATE_PATH = resolve('../../assets/tray/trayTemplate.png');
+/** What `deski --toggle` passes, and what a desktop shortcut runs where the app cannot register its own. */
+const TOGGLE_FLAG = '--toggle';
 const CHAT_OPEN: ChatOpenEvent = 'chat:open';
+const SHORTCUT_CHANGED: ShortcutChangeEvent = 'shortcut:changed';
 const DOT_VISIBILITY: DotVisibilityEvent = 'dot:visibility-changed';
 // The exact URL the renderer document is served from; IPC is bound to it.
 const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
@@ -68,6 +74,11 @@ export function loopbackBackendUrl(value: string | undefined): string | undefine
 
 export function startDeski(electron: ElectronMain, host: HostEnvironment): void {
   const { app, BrowserWindow, nativeTheme, session, ipcMain, screen, globalShortcut } = electron;
+  // One Deski runs at a time: a second launch hands its arguments to the first and exits.
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
   const profileToken = host.env.DESKI_PROFILE_TOKEN;
   delete host.env.DESKI_PROFILE_TOKEN;
   // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
@@ -77,11 +88,37 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
   // Wayland cannot place a window or keep it on top: without the dot and the
   // panel, the tray and the full window are what is left.
   const floating = supportsFloatingWindows(host.platform, host.env, host.argv);
-  // Known once the shortcut is registered, which happens before any panel opens.
-  let shortcut: string | null = null;
+  const stateFiles = new Map<string, StateFile>();
+  /** A small JSON file in the app's data folder, which is only known once the app is ready. */
+  const stateFile = (name: string): StateFile => ({
+    read: () => stateFileNamed(name).read(),
+    write: (text) => stateFileNamed(name).write(text),
+  });
+  function stateFileNamed(name: string): StateFile {
+    let file = stateFiles.get(name);
+    if (file === undefined) {
+      file = createStateFile(host.fs, join(app.getPath('userData'), name), log);
+      stateFiles.set(name, file);
+    }
+    return file;
+  }
+
+  // Whoever changes the shortcut tells these, so the panel's hint and the tray never drift from it.
+  const shortcutListeners: Array<(shortcut: string | null) => void> = [
+    (shortcut) => panel.send(SHORTCUT_CHANGED, { shortcut }),
+  ];
+  const shortcutController = createShortcutController({
+    globalShortcut,
+    platform: host.platform,
+    supported: floating,
+    file: stateFile('shortcut.json'),
+    toggle: () => togglePanel(),
+    log,
+    onChange: (shortcut) => shortcutListeners.forEach((listener) => listener(shortcut)),
+  });
   const secureWindow = (mode: WindowMode, options: Electron.BrowserWindowConstructorOptions) =>
     createSecureWindow(
-      { BrowserWindow, preloadPath: PRELOAD_PATH, rendererUrl: RENDERER_URL, backendMode, shortcut: () => shortcut },
+      { BrowserWindow, preloadPath: PRELOAD_PATH, rendererUrl: RENDERER_URL, backendMode, shortcut: shortcutController.current },
       mode,
       options,
     );
@@ -92,11 +129,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
   const dot = createDot({
     screen,
     platform: host.platform,
-    // Resolved on first use: the data folder is only known once the app is ready.
-    file: {
-      read: () => dotFile().read(),
-      write: (text) => dotFile().write(text),
-    },
+    file: stateFile('dot.json'),
     openWindow: async (options) => {
       const window = secureWindow('dot', options);
       await window.loadFile(RENDERER_PATH);
@@ -124,6 +157,12 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     isAttended: () => (mainWindow?.isFocused() ?? false) || panel.isVisible(),
     onChange: dot.setState,
   });
+
+  const reopen = (): void => void openFullWindow().catch(failStartup);
+  // Without floating windows there is no panel: the full window is what opens.
+  const panelFailed = (error: unknown): void => log.error('Unable to open the panel:', error);
+  const showPanel = floating ? (): void => void panel.show().catch(panelFailed) : reopen;
+  const togglePanel = floating ? (): void => void panel.toggle().catch(panelFailed) : reopen;
 
   /** Shows the full window, bringing the open one to the front or creating it. */
   async function openFullWindow(): Promise<void> {
@@ -162,18 +201,12 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     await window.loadFile(RENDERER_PATH);
   }
 
-  let dotStateFile: StateFile | undefined;
-  function dotFile(): StateFile {
-    dotStateFile ??= createStateFile(host.fs, join(app.getPath('userData'), 'dot.json'), log);
-    return dotStateFile;
-  }
-
   function failStartup(error: unknown): void {
     log.error('Unable to open Deski:', error);
     app.exit(1);
   }
 
-  app.whenReady().then(async () => {
+  const started = app.whenReady().then(async () => {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
       callback(false);
     });
@@ -191,10 +224,6 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       dotVisibilityListeners.forEach((listener) => listener(dot.isVisible()));
     };
     const checkBackend = (): void => void backend.health().then(dotState.healthChecked);
-    const reopen = (): void => void openFullWindow().catch(failStartup);
-    const togglePanel = floating
-      ? (): void => void panel.toggle().catch((error: unknown) => log.error('Unable to open the panel:', error))
-      : reopen;
     registerIpcHandlers(backend, ipcMain, RENDERER_URL, {
       moveWindow: (sender, { dx, dy }) => {
         const window = BrowserWindow.fromWebContents(sender);
@@ -225,6 +254,8 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
           .then(() => mainWindow?.webContents.send(CHAT_OPEN, chatId))
           .catch(failStartup);
       },
+      shortcutInfo: shortcutController.info,
+      setShortcut: shortcutController.set,
       holdPanel: (sender, held) => {
         if (panel.owns(sender)) panel.hold(held);
       },
@@ -232,7 +263,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       activity: dotState,
     });
     app.dock?.setIcon(ICON_PATH);
-    if (floating) shortcut = registerPanelShortcut(globalShortcut, host.platform, togglePanel, log);
+    shortcutController.start();
     await createWindow();
     if (floating) {
       // The dot is a convenience: failing to open it must not take the app down.
@@ -245,7 +276,17 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       appIconPath: ICON_PATH,
       labels: mainLabels([app.getLocale()]),
       dotVisible: floating ? dot.isVisible() : null,
-      shortcut,
+      shortcut: shortcutController.current(),
+      launchAtLogin: createLaunchAtLogin({
+        app,
+        platform: host.platform,
+        env: host.env,
+        fs: host.fs,
+        execPath: host.execPath,
+        appPath: app.getAppPath(),
+        isPackaged: app.isPackaged,
+        log,
+      }),
       actions: {
         activate: togglePanel,
         openFullWindow: reopen,
@@ -254,12 +295,20 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       },
     });
     dotVisibilityListeners.push(tray.setDotVisible);
+    shortcutListeners.push(tray.setShortcut);
     app.on('will-quit', () => {
       tray.destroy();
       globalShortcut.unregisterAll();
     });
     app.on('activate', reopen);
+    // A first launch with --toggle opens the panel once the app is up.
+    if (host.argv.includes(TOGGLE_FLAG)) showPanel();
   }).catch(failStartup);
+
+  // A second launch's arguments: --toggle toggles the panel, anything else shows it.
+  app.on('second-instance', (_event, argv) => {
+    void started.then(argv.includes(TOGGLE_FLAG) ? togglePanel : showPanel);
+  });
 
   app.on('window-all-closed', () => {
     if (host.platform !== 'darwin') app.quit();

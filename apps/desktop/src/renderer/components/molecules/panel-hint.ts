@@ -1,12 +1,7 @@
 import { h } from '../../dom.ts';
 import { expandKeys, shortcutKeys } from '../../features/panel/shortcut-keys.ts';
 import { t } from '../../i18n/index.ts';
-
-const kbd = (key: string): HTMLElement => h('span', { className: 'kbd', text: key });
-
-function keys(caps: readonly string[]): (HTMLElement | string)[] {
-  return caps.flatMap((key, index) => (index === 0 ? [kbd(key)] : [' ', kbd(key)]));
-}
+import { keyCaps as keys } from './key-caps.ts';
 
 /**
  * The footer under the composer: the global shortcut (when one is registered)

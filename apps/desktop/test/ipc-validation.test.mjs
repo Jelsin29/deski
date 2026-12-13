@@ -9,6 +9,7 @@ import {
   parseDotVisibility,
   parsePanelFullScreen,
   parsePanelHold,
+  parseShortcutRequest,
   parseWindowOffset,
   parseDocumentRequest,
   parseSettingsPatch,
@@ -161,3 +162,14 @@ test.each([[true], [false]])('accepts the dot visibility request visible=%s', (v
 test.each([[undefined], [false], [{}], [{ visible: 'no' }], [{ visible: 0 }], [{ on: true }]])('rejects the dot visibility request %j', (input) => {
   assert.equal(parseDotVisibility(input), null);
 });
+
+test.each([['Alt+Space'], ['Ctrl+Shift+K'], ['x'.repeat(64)]])('accepts the shortcut request %j', (shortcut) => {
+  assert.deepEqual(parseShortcutRequest({ shortcut, extra: 1 }), { shortcut });
+});
+
+test.each([[undefined], ['Alt+Space'], [{}], [{ shortcut: '' }], [{ shortcut: '   ' }], [{ shortcut: 5 }], [{ shortcut: null }], [{ shortcut: 'x'.repeat(65) }], [[]]])(
+  'rejects the shortcut request %j',
+  (input) => {
+    assert.equal(parseShortcutRequest(input), null);
+  },
+);

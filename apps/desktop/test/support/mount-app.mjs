@@ -52,6 +52,15 @@ function createBridge(calls, overrides) {
       calls.dotVisibility.push(listener);
       return () => {};
     },
+    getShortcut: async () => ({ ok: true, data: { shortcut: 'Alt+Space', default: 'Alt+Space', supported: true } }),
+    setShortcut: async (shortcut) => {
+      calls.shortcuts.push(shortcut);
+      return { ok: true, data: { saved: true, shortcut } };
+    },
+    onShortcutChange: (listener) => {
+      calls.shortcutChange.push(listener);
+      return () => {};
+    },
     onOpenChat: (listener) => {
       calls.openChat.push(listener);
       return () => {};
@@ -108,7 +117,7 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true, n
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
 
   const alerts = [];
-  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [], dot: [], dotVisibility: [] };
+  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [], dot: [], dotVisibility: [], shortcuts: [], shortcutChange: [] };
   createApp(window.document.getElementById('app'), createBridge(calls, overrides), window.localStorage, {
     confirm,
     alert: (message) => alerts.push(message),

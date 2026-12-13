@@ -80,6 +80,25 @@ export const en: Messages = {
       light: 'Light',
       dark: 'Dark',
     },
+    shortcut: {
+      title: 'Keyboard shortcut',
+      description: 'Press this shortcut in any app to show or hide the quick chat panel.',
+      none: 'Not set',
+      change: 'Change',
+      reset: 'Reset to default',
+      recording: 'Press the new shortcut. Esc cancels.',
+      saved: 'Shortcut saved.',
+      unsupported:
+        'Your desktop does not let apps register global shortcuts. In its settings, bind a key to run “deski --toggle” instead.',
+      errors: {
+        invalid: 'That is not a valid shortcut.',
+        needsModifierMac: 'Add Cmd, Alt or Ctrl to the shortcut.',
+        needsModifierOther: 'Add Ctrl, Alt or Super to the shortcut.',
+        reserved: 'Esc alone cannot be a shortcut.',
+        taken: 'That shortcut is taken by the system or another app.',
+        unsaved: 'The shortcut could not be saved.',
+      },
+    },
   },
   panel: {
     expand: 'Open in full window',
@@ -94,10 +113,11 @@ export const en: Messages = {
   },
   tray: {
     tooltip: 'Deski',
-    openDeski: 'Open Deski',
+    open: 'Open',
     openFullWindow: 'Open full window',
     showDot: 'Show the dot',
     hideDot: 'Hide the dot',
+    launchAtLogin: 'Launch at login',
     quit: 'Quit Deski',
   },
   dot: {

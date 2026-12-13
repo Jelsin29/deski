@@ -148,6 +148,15 @@ export function createApp(
         footer: panelHint(api.platform, api.shortcut),
       }
     : null;
+  // The hint always shows the shortcut that works now, whoever changed it.
+  if (panel) {
+    api.onShortcutChange((shortcut) => {
+      const next = panelHint(api.platform, shortcut);
+      next.hidden = view !== 'chat';
+      panel.footer.replaceWith(next);
+      panel.footer = next;
+    });
+  }
   const shell = panel
     ? h('div', { className: 'app app--panel' }, [
         h('main', { className: 'app__main' }, [panel.header.element, chatPage.element, settingsPage.element, panel.footer]),

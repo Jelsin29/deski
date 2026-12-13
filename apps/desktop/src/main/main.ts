@@ -6,5 +6,5 @@ import { startDeski } from './startup.ts';
 // process globals. Everything else receives them as arguments.
 startDeski(
   { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, session, Tray },
-  { argv: process.argv, platform: process.platform, env: process.env, fetch, fs },
+  { argv: process.argv, platform: process.platform, env: process.env, fetch, fs, execPath: process.execPath },
 );

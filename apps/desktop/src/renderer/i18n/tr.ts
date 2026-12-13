@@ -79,6 +79,25 @@ export const tr = {
       light: 'Açık',
       dark: 'Koyu',
     },
+    shortcut: {
+      title: 'Klavye kısayolu',
+      description: 'Hızlı sohbet panelini göstermek veya gizlemek için bu kısayolu herhangi bir uygulamada kullanın.',
+      none: 'Ayarlanmadı',
+      change: 'Değiştir',
+      reset: 'Varsayılana dön',
+      recording: 'Yeni kısayola basın. Esc iptal eder.',
+      saved: 'Kısayol kaydedildi.',
+      unsupported:
+        'Masaüstünüz uygulamaların genel kısayol tanımlamasına izin vermiyor. Bunun yerine masaüstü ayarlarında bir tuşu “deski --toggle” komutuna bağlayın.',
+      errors: {
+        invalid: 'Bu geçerli bir kısayol değil.',
+        needsModifierMac: 'Kısayola Cmd, Alt veya Ctrl ekleyin.',
+        needsModifierOther: 'Kısayola Ctrl, Alt veya Super ekleyin.',
+        reserved: 'Esc tek başına kısayol olamaz.',
+        taken: 'Bu kısayol sistem veya başka bir uygulama tarafından kullanılıyor.',
+        unsaved: 'Kısayol kaydedilemedi.',
+      },
+    },
   },
   panel: {
     expand: 'Tam pencerede aç',
@@ -93,10 +112,11 @@ export const tr = {
   },
   tray: {
     tooltip: 'Deski',
-    openDeski: 'Deski’yi aç',
+    open: 'Aç',
     openFullWindow: 'Tam pencereyi aç',
     showDot: 'Noktayı göster',
     hideDot: 'Noktayı gizle',
+    launchAtLogin: 'Oturum açıldığında başlat',
     quit: 'Deski’den çık',
   },
   dot: {

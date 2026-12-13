@@ -44,6 +44,8 @@ function setup() {
   const host = {
     moveWindow: (sender, position) => moves.push([sender, position]),
     activateDot: (sender) => dots.push(['activate', sender]),
+    shortcutInfo: () => ({ shortcut: 'Alt+Space', default: 'Alt+Space', supported: true }),
+    setShortcut: (shortcut) => (dots.push(['shortcut', shortcut]), { saved: true, shortcut }),
     dotVisible: () => true,
     setDotVisible: (sender, visible) => (dots.push(['visible', sender, visible]), visible),
     setPanelFullScreen: (sender, on) => (panels.push(['fullscreen', sender, on]), on),
@@ -99,6 +101,8 @@ test.each([
   ['panel:fullscreen', undefined],
   ['dot:set-visibility', { visible: 1 }],
   ['dot:set-visibility', undefined],
+  ['shortcut:set', { shortcut: '' }],
+  ['shortcut:set', undefined],
   ['documents:upload', { document_name: '', content: 'x' }],
   ['tokens:save', { provider: 'gemini', apiKey: 'k' }],
   ['chats:messages', ''],
@@ -320,3 +324,26 @@ test.each([['panel:hide', undefined], ['panel:expand', { chatId: null }], ['pane
     assert.deepEqual(panels, []);
   },
 );
+
+test('shortcut:get answers the shortcut, the default and whether shortcuts are supported', async () => {
+  const { invoke } = setup();
+
+  assert.deepEqual(await invoke('shortcut:get'), { ok: true, data: { shortcut: 'Alt+Space', default: 'Alt+Space', supported: true } });
+});
+
+test('shortcut:set reaches the host and answers its outcome', async () => {
+  const { dots, invoke } = setup();
+
+  const result = await invoke('shortcut:set', { shortcut: 'Alt+K' });
+
+  assert.deepEqual(result, { ok: true, data: { saved: true, shortcut: 'Alt+K' } });
+  assert.deepEqual(dots, [['shortcut', 'Alt+K']]);
+});
+
+test.each([['shortcut:get', undefined], ['shortcut:set', { shortcut: 'Alt+K' }]])('rejects %s from an untrusted sender', async (channel, payload) => {
+  const { dots, invoke } = setup();
+
+  await assert.rejects(invoke(channel, payload, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), new RegExp(`Rejected IPC call on ${channel}`));
+
+  assert.deepEqual(dots, []);
+});

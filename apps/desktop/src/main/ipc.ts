@@ -6,6 +6,8 @@ import type {
   ChatStreamChunk,
   IpcChannel,
   IpcContract,
+  ShortcutInfo,
+  ShortcutOutcome,
   WindowOffset,
 } from '../shared/deski-api.js';
 import type { BackendClient } from './backend-client.ts';
@@ -20,6 +22,7 @@ import {
   parsePanelFullScreen,
   parsePanelHold,
   parseSettingsPatch,
+  parseShortcutRequest,
   parseTokenUpdate,
   parseWindowOffset,
 } from './ipc-validation.ts';
@@ -38,6 +41,10 @@ const noPayload = (): undefined => undefined;
 export interface WindowHost {
   moveWindow(sender: WebContents, offset: WindowOffset): void;
   activateDot(sender: WebContents): void;
+  /** The global shortcut and whether it can be changed here. */
+  shortcutInfo(): ShortcutInfo;
+  /** Applies a new global shortcut live. */
+  setShortcut(shortcut: string): ShortcutOutcome;
   /** Whether the user wants the dot shown. */
   dotVisible(): boolean;
   /** Hides or shows the dot on behalf of the panel; answers the resulting state. */
@@ -132,6 +139,8 @@ export function registerIpcHandlers(
     host.holdPanel(event.sender, held);
     return { ok: true, data: undefined };
   });
+  handle('shortcut:get', noPayload, async () => ({ ok: true, data: host.shortcutInfo() }));
+  handle('shortcut:set', parseShortcutRequest, async ({ shortcut }) => ({ ok: true, data: host.setShortcut(shortcut) }));
   handle('panel:fullscreen', parsePanelFullScreen, async ({ on }, event) => ({
     ok: true,
     data: { on: host.setPanelFullScreen(event.sender, on) },

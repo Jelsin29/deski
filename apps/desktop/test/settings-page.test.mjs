@@ -15,7 +15,10 @@ const optionValues = (select) => [...select.options].map((option) => option.valu
 function mountSettings(overrides = {}, pageOptions = {}) {
   const window = installDom();
   const api = {
+    platform: 'darwin',
     backendMode: 'live',
+    getShortcut: async () => ({ ok: true, data: { shortcut: 'Alt+Space', default: 'Alt+Space', supported: true } }),
+    setShortcut: async (shortcut) => ({ ok: true, data: { saved: true, shortcut } }),
     checkHealth: async () => ({ ok: true, data: { status: 'ok' } }),
     getSettings: async () => ({ ok: true, data: { provider: 'openai', model: 'gpt-5' } }),
     updateSettings: async (patch) => ({ ok: true, data: patch }),
@@ -382,4 +385,183 @@ test('a provider save that finishes during a new load does not re-enable the sav
   reload.resolve(settingsOf('openai', 'gpt-5'));
   await reopening;
   assert.equal(providerSave(window).disabled, false);
+});
+
+// --- keyboard shortcut -------------------------------------------------------
+
+const shortcutKeys = (window) => [...window.document.querySelectorAll('.shortcut-setting__keys .kbd')].map((key) => key.textContent);
+const shortcutButton = (window, label) => [...window.document.querySelectorAll('.shortcut-setting__keys ~ .form-actions button')].find((button) => button.textContent === label);
+const shortcutStatus = (window) => window.document.querySelector('.shortcut-setting__keys ~ .form-actions .form-status').textContent.trim();
+const pressKey = (window, init) => {
+  const event = new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+  window.document.body.dispatchEvent(event);
+  return event;
+};
+
+test('shows the current shortcut as key caps under its own section', async () => {
+  const window = await openSettings();
+
+  assert.equal(window.document.querySelector('.settings-section__title:last-of-type') !== null, true);
+  assert.deepEqual(shortcutKeys(window), ['⌥', 'Space']);
+  assert.equal(shortcutButton(window, 'Değiştir').disabled, false);
+  assert.equal(shortcutButton(window, 'Varsayılana dön').disabled, false);
+});
+
+test('says so when no shortcut is registered', async () => {
+  const window = await openSettings({ getShortcut: async () => ({ ok: true, data: { shortcut: null, default: 'Alt+Space', supported: true } }) });
+
+  assert.deepEqual(shortcutKeys(window), []);
+  assert.equal(window.document.querySelector('.shortcut-setting__keys').textContent, 'Ayarlanmadı');
+});
+
+test('where the desktop owns global shortcuts it explains how to bind --toggle instead of offering to record', async () => {
+  const window = await openSettings({ getShortcut: async () => ({ ok: true, data: { shortcut: null, default: 'Alt+Space', supported: false } }) });
+
+  assert.match(window.document.querySelector('.shortcut-setting__keys').textContent, /deski --toggle/);
+  assert.equal(window.document.querySelector('.shortcut-setting__keys ~ .form-actions').hidden, true);
+});
+
+test('a shortcut that cannot be read shows an error and no way to change it', async () => {
+  const refused = await openSettings({ getShortcut: async () => failure('failed') });
+  const broken = await openSettings({ getShortcut: async () => { throw new Error('ipc'); } });
+
+  for (const window of [refused, broken]) {
+    assert.equal(window.document.querySelector('.shortcut-setting__keys ~ .form-actions').hidden, true);
+    assert.equal(shortcutStatus(window), 'Beklenmeyen bir hata oluştu.');
+  }
+});
+
+test('Change records the next key combination and applies it', async () => {
+  const calls = [];
+  const window = await openSettings({ setShortcut: async (shortcut) => (calls.push(shortcut), { ok: true, data: { saved: true, shortcut } }) });
+
+  shortcutButton(window, 'Değiştir').click();
+  assert.equal(shortcutStatus(window), 'Yeni kısayola basın. Esc iptal eder.');
+  assert.equal(shortcutButton(window, 'Değiştir').disabled, true);
+  assert.equal(shortcutButton(window, 'Varsayılana dön').disabled, true);
+  const modifierOnly = pressKey(window, { code: 'ControlLeft', ctrlKey: true });
+  const combination = pressKey(window, { code: 'KeyK', ctrlKey: true, shiftKey: true });
+  await flush();
+
+  assert.deepEqual(calls, ['Ctrl+Shift+K']);
+  assert.deepEqual([modifierOnly.defaultPrevented, combination.defaultPrevented], [true, true]);
+  assert.deepEqual(shortcutKeys(window), ['⌃', '⇧', 'K']);
+  assert.equal(shortcutStatus(window), 'Kısayol kaydedildi.');
+  assert.equal(shortcutButton(window, 'Değiştir').disabled, false);
+});
+
+test('while recording, keys are taken before any other handler sees them, so Esc does not hide the panel', async () => {
+  const window = await openSettings();
+  const seen = [];
+  window.document.addEventListener('keydown', (event) => seen.push(event.key), true);
+  window.document.addEventListener('keydown', (event) => seen.push(event.key));
+
+  shortcutButton(window, 'Değiştir').click();
+  pressKey(window, { key: 'Escape', code: 'Escape' });
+  pressKey(window, { key: 'a', code: 'KeyA' });
+
+  assert.deepEqual(seen, ['a', 'a']);
+});
+
+test('Esc cancels recording and changes nothing', async () => {
+  const calls = [];
+  const window = await openSettings({ setShortcut: async (shortcut) => (calls.push(shortcut), { ok: true, data: { saved: true, shortcut } }) });
+
+  shortcutButton(window, 'Değiştir').click();
+  pressKey(window, { code: 'Escape' });
+  const later = pressKey(window, { code: 'KeyK', ctrlKey: true });
+  await flush();
+
+  assert.deepEqual(calls, []);
+  assert.deepEqual(shortcutKeys(window), ['⌥', 'Space']);
+  assert.equal(shortcutStatus(window), '');
+  assert.equal(shortcutButton(window, 'Değiştir').disabled, false);
+  assert.equal(later.defaultPrevented, false);
+});
+
+test.each([
+  ['a click elsewhere', (window) => window.document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }))],
+  ['the window losing focus', (window) => window.dispatchEvent(new window.Event('blur'))],
+])('%s gives up recording, so later keys go where they were meant', async (_name, interrupt) => {
+  const window = await openSettings();
+  shortcutButton(window, 'Değiştir').click();
+
+  interrupt(window);
+  const later = pressKey(window, { code: 'KeyK', ctrlKey: true });
+
+  assert.equal(later.defaultPrevented, false);
+  assert.equal(shortcutStatus(window), '');
+  assert.equal(shortcutButton(window, 'Değiştir').disabled, false);
+});
+
+test('opening the page again stops a recording that was left running', async () => {
+  const { window, page } = mountSettings();
+  await page.open();
+  shortcutButton(window, 'Değiştir').click();
+
+  await page.open();
+
+  assert.equal(pressKey(window, { code: 'KeyK', ctrlKey: true }).defaultPrevented, false);
+  assert.equal(shortcutButton(window, 'Değiştir').disabled, false);
+});
+
+test.each([
+  ['invalid', 'Bu geçerli bir kısayol değil.'],
+  ['reserved', 'Esc tek başına kısayol olamaz.'],
+  ['taken', 'Bu kısayol sistem veya başka bir uygulama tarafından kullanılıyor.'],
+  ['unsaved', 'Kısayol kaydedilemedi.'],
+  ['unsupported', 'Masaüstünüz uygulamaların genel kısayol tanımlamasına izin vermiyor. Bunun yerine masaüstü ayarlarında bir tuşu “deski --toggle” komutuna bağlayın.'],
+])('a refused shortcut (%s) is explained and the old one stays', async (reason, message) => {
+  const window = await openSettings({ setShortcut: async () => ({ ok: true, data: { saved: false, reason } }) });
+
+  shortcutButton(window, 'Değiştir').click();
+  pressKey(window, { code: 'KeyK', altKey: true });
+  await flush();
+
+  assert.equal(shortcutStatus(window), message);
+  assert.deepEqual(shortcutKeys(window), ['⌥', 'Space']);
+});
+
+test.each([
+  ['darwin', 'Kısayola Cmd, Alt veya Ctrl ekleyin.'],
+  ['linux', 'Kısayola Ctrl, Alt veya Super ekleyin.'],
+])('a shortcut with no modifier is refused in the words of %s', async (platform, message) => {
+  const window = await openSettings({ platform, setShortcut: async () => ({ ok: true, data: { saved: false, reason: 'needs-modifier' } }) });
+
+  shortcutButton(window, 'Değiştir').click();
+  pressKey(window, { code: 'KeyK' });
+  await flush();
+
+  assert.equal(shortcutStatus(window), message);
+});
+
+test('a shortcut call that fails or is rejected says so', async () => {
+  const rejected = await openSettings({ setShortcut: async () => failure('invalid') });
+  const broken = await openSettings({ setShortcut: async () => { throw new Error('ipc'); } });
+
+  for (const window of [rejected, broken]) {
+    shortcutButton(window, 'Değiştir').click();
+    pressKey(window, { code: 'KeyK', altKey: true });
+    await flush();
+    assert.notEqual(shortcutStatus(window), '');
+    assert.deepEqual(shortcutKeys(window), ['⌥', 'Space']);
+  }
+  assert.equal(shortcutStatus(rejected), 'İstek geçersiz.');
+  assert.equal(shortcutStatus(broken), 'Beklenmeyen bir hata oluştu.');
+});
+
+test('Reset to default applies the platform default shortcut', async () => {
+  const calls = [];
+  const window = await openSettings({
+    getShortcut: async () => ({ ok: true, data: { shortcut: 'Ctrl+Alt+K', default: 'Ctrl+Alt+Space', supported: true } }),
+    setShortcut: async (shortcut) => (calls.push(shortcut), { ok: true, data: { saved: true, shortcut } }),
+    platform: 'win32',
+  });
+  assert.deepEqual(shortcutKeys(window), ['Ctrl', 'Alt', 'K']);
+
+  shortcutButton(window, 'Varsayılana dön').click();
+  await flush();
+
+  assert.deepEqual(calls, ['Ctrl+Alt+Space']);
+  assert.deepEqual(shortcutKeys(window), ['Ctrl', 'Alt', 'Space']);
 });

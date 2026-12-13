@@ -55,6 +55,30 @@ export interface PanelFullScreen {
   on: boolean;
 }
 
+export interface ShortcutRequest {
+  shortcut: string;
+}
+
+/**
+ * Why a shortcut was not applied: it is not a valid accelerator (`invalid`),
+ * has no Cmd, Alt or Ctrl (`needs-modifier`), is Esc alone (`reserved`), is held
+ * by the system or another app (`taken`), cannot exist here (`unsupported`:
+ * native Wayland), or could not be saved (`unsaved`).
+ */
+export type ShortcutRefusal = 'invalid' | 'needs-modifier' | 'reserved' | 'taken' | 'unsupported' | 'unsaved';
+
+export type ShortcutOutcome = { saved: true; shortcut: string } | { saved: false; reason: ShortcutRefusal };
+
+/** What a window needs to show the shortcut setting. */
+export interface ShortcutInfo {
+  /** The shortcut that toggles the panel now, or null when none is registered. */
+  shortcut: string | null;
+  /** The platform's default. */
+  default: string;
+  /** False where the desktop owns global shortcuts (native Wayland). */
+  supported: boolean;
+}
+
 export interface DotVisibilityRequest {
   visible: boolean;
 }
@@ -145,6 +169,8 @@ export interface IpcContract {
   'panel:hide': { request: undefined; response: ApiResult<void> };
   'panel:expand': { request: PanelExpandRequest; response: ApiResult<void> };
   'panel:hold': { request: PanelHoldRequest; response: ApiResult<void> };
+  'shortcut:get': { request: undefined; response: ApiResult<ShortcutInfo> };
+  'shortcut:set': { request: ShortcutRequest; response: ApiResult<ShortcutOutcome> };
   'panel:fullscreen': { request: PanelFullScreenRequest; response: ApiResult<PanelFullScreen> };
 }
 
@@ -161,6 +187,9 @@ export type DotStateEvent = 'dot:state';
 
 /** Main → panel event: the dot was hidden or shown (from the tray). */
 export type DotVisibilityEvent = 'dot:visibility-changed';
+
+/** Main → panel event: the global shortcut changed (null: none is registered). */
+export type ShortcutChangeEvent = 'shortcut:changed';
 
 /** The narrow API that the preload script exposes as `window.deski`. */
 export interface DeskiApi {
@@ -197,10 +226,16 @@ export interface DeskiApi {
   getDotVisibility(): Promise<ApiResult<DotVisibility>>;
   /** Hides or shows the floating dot (and remembers it); resolves with the resulting state. */
   setDotVisibility(visible: boolean): Promise<ApiResult<DotVisibility>>;
+  /** The global shortcut, the platform default, and whether shortcuts work in this session. */
+  getShortcut(): Promise<ApiResult<ShortcutInfo>>;
+  /** Applies a new global shortcut live; resolves with whether it was saved or why not. */
+  setShortcut(shortcut: string): Promise<ApiResult<ShortcutOutcome>>;
   /** Calls `listener` with each chat main asks this window to show; returns how to stop. */
   onOpenChat(listener: (chatId: string | null) => void): () => void;
   /** Calls `listener` with every dot state main sends; returns how to stop. */
   onDotState(listener: (state: DotState) => void): () => void;
+  /** Calls `listener` with the new shortcut whenever it changes (null: none is registered); returns how to stop. */
+  onShortcutChange(listener: (shortcut: string | null) => void): () => void;
   /** Calls `listener` whenever the dot is hidden or shown from outside the panel; returns how to stop. */
   onDotVisibility(listener: (visible: boolean) => void): () => void;
 }

@@ -52,7 +52,7 @@ export function createDot({ screen, platform, file, openWindow, schedule }: DotO
   let state: DotState = { kind: 'idle', unread: 0 };
   let cancelSettle: (() => void) | null = null;
 
-  const persist = (): void => file.write(JSON.stringify(memory));
+  const persist = (): void => void file.write(JSON.stringify(memory));
   const send = (): void => window?.webContents.send(STATE_EVENT, state);
 
   /** Brings the dot back to an edge of the screen after a display was removed or resized. */

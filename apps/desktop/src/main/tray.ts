@@ -1,5 +1,6 @@
 import type * as Electron from 'electron';
 import type { MainLabels } from './labels.ts';
+import type { LaunchAtLogin } from './login-item.ts';
 
 export type TrayElectron = Pick<typeof Electron, 'Tray' | 'Menu' | 'nativeImage'>;
 
@@ -11,10 +12,12 @@ export interface TrayActions {
   quit(): void;
 }
 
-/** The tray entry, which has to be kept alive and told when the dot changes. */
+/** The tray entry, which has to be kept alive and told when what its menu shows changes. */
 export interface TrayHandle {
-  /** Changes the dot item between "Hide" and "Show". */
+  /** Changes the dot item between "Hide the dot" and "Show the dot". */
   setDotVisible(visible: boolean): void;
+  /** The shortcut shown beside Open; null when there is none. */
+  setShortcut(shortcut: string | null): void;
   destroy(): void;
 }
 
@@ -28,11 +31,12 @@ export interface TrayOptions {
   /**
    * Whether the floating dot is shown, or null when this system cannot float
    * windows (Wayland): then the menu offers neither the dot nor a second way
-   * to the full window, which Open Deski already is.
+   * to the full window, which Open already is.
    */
   dotVisible: boolean | null;
-  /** The registered global shortcut, shown beside Open Deski; null when there is none. */
+  /** The registered global shortcut, shown beside Open; null when there is none. */
   shortcut: string | null;
+  launchAtLogin: LaunchAtLogin;
   actions: TrayActions;
 }
 
@@ -43,12 +47,13 @@ const COLOR_TRAY_SIZE = { width: 32, height: 32 };
 
 /**
  * The system tray entry. On macOS and Windows a click activates and a right
- * click opens the menu; on Linux appindicator trays emit no click, so the menu
- * is attached and opens on any click.
+ * click opens the menu, built when it opens so it is always current; on Linux
+ * appindicator trays emit no click and only see a menu that is set again, so
+ * the menu is attached and set again whenever something it shows changes.
  */
 export function createTray(
   { Tray, Menu, nativeImage }: TrayElectron,
-  { platform, templateIconPath, appIconPath, labels, dotVisible, shortcut, actions }: TrayOptions,
+  { platform, templateIconPath, appIconPath, labels, dotVisible, shortcut, launchAtLogin, actions }: TrayOptions,
 ): TrayHandle {
   let icon: Electron.NativeImage;
   if (platform === 'darwin') {
@@ -61,13 +66,15 @@ export function createTray(
   tray.setToolTip(labels.tooltip);
 
   const floating = dotVisible !== null;
-  const buildMenu = (dotShown: boolean): Electron.Menu =>
+  let dotShown = dotVisible ?? false;
+  let accelerator = shortcut;
+  const buildMenu = (): Electron.Menu =>
     Menu.buildFromTemplate([
       {
-        label: labels.openDeski,
+        label: labels.open,
         click: actions.activate,
         // Only displayed: the shortcut itself is registered globally, once.
-        ...(shortcut === null ? {} : { accelerator: shortcut, registerAccelerator: false }),
+        ...(accelerator === null ? {} : { accelerator, registerAccelerator: false }),
       },
       ...(floating
         ? [
@@ -76,21 +83,35 @@ export function createTray(
           ]
         : []),
       { type: 'separator' },
+      {
+        label: labels.launchAtLogin,
+        type: 'checkbox',
+        checked: launchAtLogin.isEnabled(),
+        click: ({ checked }) => {
+          launchAtLogin.setEnabled(checked);
+          refresh();
+        },
+      },
+      { type: 'separator' },
       { label: labels.quit, click: actions.quit },
     ]);
-  let menu = buildMenu(dotVisible ?? false);
-  if (platform === 'linux') {
-    tray.setContextMenu(menu);
-  } else {
+  const refresh = (): void => {
+    if (platform === 'linux') tray.setContextMenu(buildMenu());
+  };
+  refresh();
+  if (platform !== 'linux') {
     tray.on('click', actions.activate);
-    tray.on('right-click', () => tray.popUpContextMenu(menu));
+    tray.on('right-click', () => tray.popUpContextMenu(buildMenu()));
   }
   return {
     setDotVisible(visible) {
       if (!floating) return;
-      menu = buildMenu(visible);
-      // Appindicator trays only see a menu that is set again.
-      if (platform === 'linux') tray.setContextMenu(menu);
+      dotShown = visible;
+      refresh();
+    },
+    setShortcut(next) {
+      accelerator = next;
+      refresh();
     },
     destroy: () => tray.destroy(),
   };
