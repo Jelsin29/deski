@@ -219,22 +219,40 @@ Deski can be reached without opening the full window. The design is
 
 ### Platform support and limits
 
-| | macOS | Windows | Linux X11 | Linux Wayland |
-| --- | --- | --- | --- | --- |
-| Floating dot, always on top | yes (over full-screen apps too) | yes | yes | **no** |
-| Compact panel beside the dot | yes | yes | yes | **no** |
-| Global shortcut | `Alt+Space` | `Ctrl+Alt+Space` | `Alt+Space` | **not registered** |
-| Tray icon | menu bar template | colored icon | colored icon (needs a tray host) | colored icon (needs a tray host) |
-| Verified here | **yes** | no | no | no |
+| | macOS | Windows | Linux X11 | Linux GNOME Wayland (XWayland) | Linux native Wayland (Hyprland, forced) |
+| --- | --- | --- | --- | --- | --- |
+| Floating dot, always on top | yes (over full-screen apps too) | yes | yes | yes | **no** |
+| Compact panel placed beside the dot | yes | yes | yes | yes | **no** (tray and full window) |
+| Global shortcut | `Alt+Space` | `Ctrl+Alt+Space` | `Alt+Space` | `Alt+Space`, **only while an X11 window has focus** | **not registered** |
+| `deski --toggle` from a desktop shortcut | works | works | works | **the way to get a shortcut** | **the way to get a shortcut** |
+| Tray icon | menu bar template | colored icon | colored icon (needs a tray host) | colored icon (needs a tray host) | colored icon (needs a tray host) |
+| Launch at login | Electron login item | Electron login item | XDG autostart entry | XDG autostart entry | XDG autostart entry |
+| Verified here | **yes** | no | no | no | no |
 
-Wayland compositors do not let an application position its own windows or keep them on top, and
-global shortcuts need a desktop portal Electron does not enable by default. `platform.ts` treats a
-Linux session as Wayland when `XDG_SESSION_TYPE=wayland`, unless `--ozone-platform=x11` (or
-`--ozone-platform-hint=x11`, or `ELECTRON_OZONE_PLATFORM_HINT=x11`) forces XWayland, which can place
-windows; `--ozone-platform=wayland` forces the degraded mode. There Deski opens no dot or panel and
-registers no shortcut: the tray menu is Open Deski (the full window) and Quit, and the dot is not
-probed. On any platform the tray may be hidden by the desktop (GNOME without an extension); the dot
-or the full window are then the way in.
+`platform.ts` (`planDisplay`) decides how Deski draws on a Linux session:
+
+- **X11**: nothing special.
+- **Wayland that is not Hyprland, with `DISPLAY` set (XWayland, the usual GNOME case)**: Deski runs
+  under XWayland, so the dot, the panel placement and the shortcut work as on X11. Chromium chooses
+  its windowing backend before any script runs, so a flag set from JavaScript would come too late:
+  at launch Deski gives the single-instance lock back, calls `app.relaunch()` with
+  `--ozone-platform=x11` added and exits, and the new process is the app. A second launch never
+  does this (it only hands its arguments to the running app). To skip the restart, start Deski with
+  `--ozone-platform=x11` yourself. The shortcut grab only sees keys while an X11 window has focus,
+  because XWayland does not see keys typed into native Wayland windows; so also add a **GNOME custom
+  shortcut** (Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts) that runs `deski --toggle`
+  and works everywhere.
+- **Native Wayland** (Hyprland, a Wayland session without XWayland, `--ozone-platform=wayland`,
+  `--ozone-platform-hint=wayland` or `ELECTRON_OZONE_PLATFORM_HINT=wayland`): the compositor places
+  windows, so Deski opens no dot and no panel, registers no shortcut (Settings explains it) and does
+  not probe the backend for a dot that is not there. The tray menu is Open (the full window), Launch
+  at login and Quit. Bind a key to run `deski --toggle`, which brings the full window forward; on
+  Hyprland: `bind = ALT, SPACE, exec, deski --toggle`.
+
+Where the executable is not called `deski` (an unpackaged checkout) the command is
+`electron apps/desktop --toggle`. On any platform the tray may be hidden by the desktop (GNOME
+without an AppIndicator extension); the dot or the full window are then the way in. Launch at login
+on Linux writes `~/.config/autostart/deski.desktop`.
 
 ### Manual check list: Windows and Linux
 
@@ -271,9 +289,12 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
    backend and click the dot: it returns to normal.
 10. **Closing** the full window: Windows keeps running in the tray; Linux keeps running while the dot
     is shown and quits when it is hidden.
-11. **Wayland session**: no dot and no panel appear, no shortcut is registered, the tray menu has only
-    Open Deski and Quit, and closing the window quits. Then launch with `--ozone-platform=x11`: the dot
-    and panel return.
+11. **Linux sessions**: on GNOME Wayland, Deski restarts once at launch and then shows the dot and the
+    panel; `Alt+Space` works while an X11 window (for example the dot's panel) has focus, and a GNOME custom
+    shortcut running `deski --toggle` works from anywhere (a second launch toggles the panel and exits). On
+    Hyprland, or with `--ozone-platform=wayland`: no dot and no panel appear, no shortcut is registered
+    (Settings explains it), the tray menu has only Open, Launch at login and Quit, closing the window quits,
+    and a `bind` running `deski --toggle` brings the window forward.
 12. **High DPI / mixed scale factors** (Windows): the dot is not clipped and its badge is fully visible.
 
 ## Window dragging (macOS)

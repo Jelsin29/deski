@@ -72,12 +72,26 @@ again.
 - **Chat history** stored in a local SQLite database. It is listed newest first
   in the sidebar, and a chat can be deleted.
 - **Settings** for provider, model, API key, light or dark theme and language.
-- **Quick access.** A floating Deski dot on the desktop opens a compact chat
-  panel beside it; a menu bar or tray icon and the global shortcut
-  (`Alt+Space`, `Ctrl+Alt+Space` on Windows) do the same, and the panel can be
-  expanded into the full window on the same chat. On Linux Wayland the dot and
-  panel are skipped and the tray and full window remain. See
+- **Quick access.** A floating Deski dot on the desktop (it snaps to the nearest
+  screen edge) opens a compact chat panel beside it. The panel has Settings
+  inside, a full-screen mode, and expands into the full window on the same
+  chat. A menu bar or tray icon and a global shortcut do the same.
+  On native Wayland (Hyprland) the dot and panel are skipped and the tray and
+  full window remain; GNOME Wayland runs under XWayland. Details:
   [apps/desktop/README.md](apps/desktop/README.md#quick-access-dot-panel-and-tray).
+
+  | Shortcut | Does |
+  | --- | --- |
+  | `Alt+Space` (`Ctrl+Alt+Space` on Windows) | shows or hides the panel from any app; changeable in **Settings → Keyboard shortcut** |
+  | `Esc` in the panel | leaves full screen if on, otherwise hides the panel |
+  | `⌘Shift+F` / `Ctrl+Shift+F` in the panel | full screen on or off |
+  | `⌘Enter` / `Ctrl+Enter` in the panel | opens the full window on the same chat |
+  | `⌘N` / `Ctrl+N` in the panel | new chat |
+  | `deski --toggle` | toggles the panel of the running app (starts it if needed); the way to bind a key on Wayland |
+
+  The tray (menu bar on macOS) menu has **Open** (with the shortcut),
+  **Open full window**, **Hide the dot** / **Show the dot**, **Launch at login**
+  and **Quit**.
 - **Demo mode** (`--fake-api`) for UI work without a backend.
 - **Turkish, English and Spanish UI.** By default the app follows the system
   language and falls back to English. You can choose a language in
@@ -200,8 +214,12 @@ Run the checks that cover your change before you open a PR. Details are in
 - It is verified on macOS only. The floating dot, panel, tray and shortcut
   follow the same code on Windows and Linux but are untested there; a manual
   check list is in [apps/desktop/README.md](apps/desktop/README.md#manual-check-list-windows-and-linux).
-- On Linux Wayland an app cannot place a window or keep it on top, so the dot
-  and panel are not offered there; Deski uses the tray icon and the full window.
+- On native Linux Wayland (Hyprland, or forced) an app cannot place a window or
+  keep it on top, so the dot and panel are not offered there; Deski uses the
+  tray icon and the full window, and a key bound to `deski --toggle`. On GNOME
+  Wayland Deski restarts once at launch to run under XWayland, where the shortcut
+  only sees keys while an X11 window has focus: add a GNOME custom shortcut that
+  runs `deski --toggle`. Launch at login writes an XDG autostart entry on Linux.
 - The dot works with `npm run dev`, which starts the backend for the app. The
   desktop app does not start the backend itself yet, so launched on its own it
   shows the dot as offline until a backend is running.

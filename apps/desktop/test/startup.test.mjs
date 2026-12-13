@@ -26,6 +26,8 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
     loginItemSets: [],
     loginItemQueries: [],
     lockRequests: 0,
+    lockReleases: 0,
+    relaunches: [],
     screenHandlers: new Map(),
     windows: [],
     ipcHandlers: new Map(),
@@ -163,6 +165,10 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
         state.lockRequests += 1;
         return lockAvailable;
       },
+      releaseSingleInstanceLock: () => {
+        state.lockReleases += 1;
+      },
+      relaunch: (options) => state.relaunches.push(options),
       getLoginItemSettings: (query) => {
         state.loginItemQueries.push(query);
         return loginItem;
@@ -1282,6 +1288,50 @@ test('an X11 session keeps the dot', async () => {
   const { dotWindow } = await boot({ platform: 'linux', env: { XDG_SESSION_TYPE: 'x11' }, argv: ['--fake-api'] });
 
   assert.ok(dotWindow());
+});
+
+// --- GNOME on Wayland runs under XWayland -----------------------------------------
+
+const gnomeWayland = {
+  platform: 'linux',
+  env: { XDG_SESSION_TYPE: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME', DISPLAY: ':0' },
+  argv: ['--fake-api'],
+};
+
+test('on GNOME Wayland with XWayland Deski restarts itself on X11 before doing anything else', async () => {
+  const { state, windows, trays, ipcHandlers, shortcuts, exitCodes } = await boot(gnomeWayland);
+
+  assert.deepEqual(state.relaunches, [{ args: ['main', '--fake-api', '--ozone-platform=x11'] }]);
+  assert.equal(state.lockReleases, 1);
+  assert.deepEqual(exitCodes, [0]);
+  assert.deepEqual([windows.length, trays.length, ipcHandlers.size, shortcuts.length], [0, 0, 0, 0]);
+});
+
+test('once started on X11 (the flag is there) GNOME Wayland gets the dot, the panel and the shortcut', async () => {
+  const { state, dotWindow, shortcuts, exitCodes } = await boot({ ...gnomeWayland, argv: ['--fake-api', '--ozone-platform=x11'] });
+
+  assert.deepEqual(state.relaunches, []);
+  assert.deepEqual(exitCodes, []);
+  assert.ok(dotWindow());
+  assert.equal(shortcuts.length, 1);
+});
+
+test('a second launch on GNOME Wayland only hands its arguments over: it does not restart on X11 first', async () => {
+  const { state, exitCodes } = await boot({ ...gnomeWayland, lockAvailable: false });
+
+  assert.equal(state.quits, 1);
+  assert.deepEqual([state.relaunches, state.lockReleases, exitCodes], [[], 0, []]);
+});
+
+test('on Hyprland (native Wayland) there is no restart: the tray and the full window stay', async () => {
+  const hyprland = { ...gnomeWayland, env: { ...gnomeWayland.env, HYPRLAND_INSTANCE_SIGNATURE: 'abc' } };
+
+  const { state, dotWindow, shortcuts, fullWindows } = await boot(hyprland);
+
+  assert.deepEqual(state.relaunches, []);
+  assert.equal(dotWindow(), undefined);
+  assert.deepEqual(shortcuts, []);
+  assert.equal(fullWindows().length, 1);
 });
 
 // --- configurable shortcut ---------------------------------------------------

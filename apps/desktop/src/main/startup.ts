@@ -11,7 +11,7 @@ import { registerIpcHandlers } from './ipc.ts';
 import { mainLabels } from './labels.ts';
 import { createSecureWindow } from './secure-window.ts';
 import { createPanel } from './panel.ts';
-import { supportsFloatingWindows } from './platform.ts';
+import { planDisplay, X11_FLAG } from './platform.ts';
 import { createShortcutController } from './shortcut.ts';
 import { createLaunchAtLogin } from './login-item.ts';
 import { createStateFile, type StateFile } from './state-file.ts';
@@ -79,15 +79,25 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     app.quit();
     return;
   }
+  const display = planDisplay(host.platform, host.env, host.argv);
+  if (display.needsX11) {
+    // Chromium picks its windowing backend before any script runs, so the
+    // flag only counts on a new process. The lock goes back first: the new
+    // one is the instance that keeps it.
+    app.releaseSingleInstanceLock();
+    app.relaunch({ args: [...host.argv.slice(1), X11_FLAG] });
+    app.exit(0);
+    return;
+  }
   const profileToken = host.env.DESKI_PROFILE_TOKEN;
   delete host.env.DESKI_PROFILE_TOKEN;
   // `npm run dev:fake` passes --fake-api to answer with the development stand-in.
   const backendMode: BackendMode = host.argv.includes('--fake-api') ? 'fake' : 'live';
 
   const log = host.log ?? console;
-  // Wayland cannot place a window or keep it on top: without the dot and the
-  // panel, the tray and the full window are what is left.
-  const floating = supportsFloatingWindows(host.platform, host.env, host.argv);
+  // Native Wayland cannot place a window or keep it on top: without the dot and
+  // the panel, the tray and the full window are what is left.
+  const { floating } = display;
   const stateFiles = new Map<string, StateFile>();
   /** A small JSON file in the app's data folder, which is only known once the app is ready. */
   const stateFile = (name: string): StateFile => ({
