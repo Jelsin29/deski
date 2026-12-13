@@ -40,10 +40,10 @@ test('exposes only named operations, never the IPC renderer itself', () => {
   const { api } = build();
 
   assert.deepEqual(Object.keys(api).sort(), [
-    'activateDot', 'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'dropDot', 'expandPanel',
-    'getChatMessages', 'getSettings', 'getTokenStatus', 'hidePanel', 'holdPanel', 'listChats', 'moveWindow',
-    'onDotState', 'onOpenChat', 'platform', 'saveToken', 'shortcut', 'streamMessage', 'updateSettings',
-    'uploadDocument', 'windowMode',
+    'activateDot', 'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'expandPanel',
+    'getChatMessages', 'getDotVisibility', 'getSettings', 'getTokenStatus', 'hidePanel', 'holdPanel', 'listChats', 'moveWindow',
+    'onDotState', 'onDotVisibility', 'onOpenChat', 'platform', 'saveToken', 'setDotVisibility', 'setPanelFullScreen',
+    'shortcut', 'streamMessage', 'updateSettings', 'uploadDocument', 'windowMode',
   ]);
 });
 
@@ -147,7 +147,7 @@ test.each([
 
 test.each([
   ['activateDot', 'dot:activate'],
-  ['dropDot', 'dot:drop'],
+  ['getDotVisibility', 'dot:visibility'],
 ])('%s invokes %s without a payload', async (method, channel) => {
   const { api, ipc } = build();
 
@@ -191,6 +191,32 @@ test('hidePanel, expandPanel and holdPanel invoke their channels', async () => {
     ['panel:expand', { chatId: null }],
     ['panel:hold', { held: true }],
   ]);
+});
+
+test('setPanelFullScreen and setDotVisibility invoke their channels with a flag', async () => {
+  const { api, ipc } = build();
+
+  await api.setPanelFullScreen(true);
+  await api.setDotVisibility(false);
+
+  assert.deepEqual(ipc.invokes, [
+    ['panel:fullscreen', { on: true }],
+    ['dot:set-visibility', { visible: false }],
+  ]);
+});
+
+test('delivers each dot visibility change main sends until unsubscribed', () => {
+  const { api, ipc } = build();
+  const seen = [];
+
+  const stop = api.onDotVisibility((visible) => seen.push(visible));
+  const listener = ipc.listeners.get('dot:visibility-changed');
+  listener({}, { visible: false });
+  listener({}, { visible: true });
+  stop();
+
+  assert.deepEqual(seen, [false, true]);
+  assert.equal(ipc.listeners.has('dot:visibility-changed'), false);
 });
 
 test('delivers each chat main asks to open until unsubscribed', () => {

@@ -83,9 +83,22 @@ export const es: Messages = {
   },
   panel: {
     expand: 'Abrir en ventana completa',
-    close: 'Cerrar panel',
+    settings: 'Ajustes',
+    hideDot: 'Ocultar el punto',
+    showDot: 'Mostrar el punto',
+    fullScreen: 'Pantalla completa',
+    exitFullScreen: 'Salir de pantalla completa',
+    hide: 'Ocultar',
     hintToggle: 'mostrar u ocultar',
     hintExpand: 'ventana completa',
+  },
+  tray: {
+    tooltip: 'Deski',
+    openDeski: 'Abrir Deski',
+    openFullWindow: 'Abrir ventana completa',
+    showDot: 'Mostrar el punto',
+    hideDot: 'Ocultar el punto',
+    quit: 'Salir de Deski',
   },
   dot: {
     idle: 'Deski, abrir chat rápido',

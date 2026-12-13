@@ -2,7 +2,9 @@ import type {
   ChatRequest,
   ChatStreamRequest,
   DocumentRequest,
+  DotVisibilityRequest,
   PanelExpandRequest,
+  PanelFullScreenRequest,
   PanelHoldRequest,
   Provider,
   SettingsPatch,
@@ -93,6 +95,14 @@ export function parsePanelExpand(input: unknown): PanelExpandRequest | null {
 
 export function parsePanelHold(input: unknown): PanelHoldRequest | null {
   return isRecord(input) && typeof input.held === 'boolean' ? { held: input.held } : null;
+}
+
+export function parsePanelFullScreen(input: unknown): PanelFullScreenRequest | null {
+  return isRecord(input) && typeof input.on === 'boolean' ? { on: input.on } : null;
+}
+
+export function parseDotVisibility(input: unknown): DotVisibilityRequest | null {
+  return isRecord(input) && typeof input.visible === 'boolean' ? { visible: input.visible } : null;
 }
 
 export function parseDocumentRequest(input: unknown): DocumentRequest | null {

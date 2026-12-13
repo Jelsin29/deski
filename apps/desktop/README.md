@@ -54,10 +54,10 @@ src/
 │   ├── main.ts             composition root: hands Electron and process globals to startup.ts
 │   ├── startup.ts          composition of the windows, tray, shortcut and IPC (Electron injected)
 │   ├── secure-window.ts    the hardening every window gets (sandbox, isolation, denied navigation)
-│   ├── dot.ts              floating dot window: position memory, drag drop, state
+│   ├── dot.ts              floating dot window: position memory, snap after a drag, state
 │   ├── dot-memory.ts       what the dot remembers per display (pure)
 │   ├── dot-state.ts        idle / working / attention / offline from backend activity (pure)
-│   ├── panel.ts            compact panel window: placement, hide on blur
+│   ├── panel.ts            compact panel window: placement, hide on blur, full screen
 │   ├── placement.ts        screen geometry for the dot and the panel (pure)
 │   ├── tray.ts             tray entry and menu
 │   ├── shortcut.ts         global shortcut registration
@@ -128,13 +128,16 @@ selected chat provider is unavailable. The health check reports process liveness
 Deski can be reached without opening the full window. The design is
 `design/deski-dot/02-floating-dot.html`.
 
-- **Floating dot.** A small frameless, transparent, always-on-top window shows the brand mark. It
-  never takes focus when clicked. Drag it anywhere: it is moved by the pointer's relative travel
-  through `window:move` (the same technique as the macOS headers) and on release `dot:drop` snaps it
-  to the nearer side edge and remembers the position **per display** in `dot.json` in the app data
-  folder (`app.getPath('userData')`; `dot-memory.ts` validates the file and keeps a stale position on
-  screen). A click toggles the panel. It follows the screen: a removed display or a resolution
-  change moves it back into view.
+- **Floating dot.** A frameless, transparent, always-on-top window of 72 px shows the brand mark in
+  a 66 px disc. It never takes focus when clicked. Drag it anywhere: it is moved by the pointer's
+  relative travel through `window:move` (the same technique as the macOS headers). Once it has not
+  moved for 300 ms the drag is over: main (`dot.ts`) snaps it to the **nearest edge of its monitor,
+  on any side, 12 px inside it**, and remembers the position **per display** in `dot.json` in the app
+  data folder (`app.getPath('userData')`; `dot-memory.ts` validates the file and snaps a remembered
+  position again at launch, because the displays may have changed). First launch: the right edge of
+  the primary display, vertically centered. A click toggles the panel. A removed display or a
+  resolution change snaps it back into view. With the system's **Reduce motion** setting nothing
+  animates: the working ring and the attention glow stay still.
 - **States.** The main process derives them (`dot-state.ts`) from the backend traffic it already
   sees and sends them to the dot: **working** while a reply streams (ring turns), **attention** when
   a reply or an error finished while neither the full window nor the panel was in front (red badge
@@ -142,23 +145,38 @@ Deski can be reached without opening the full window. The design is
   unreachable (greyed with a cross; clicking retries the health check), otherwise idle. The
   backend is probed at launch, on a click while offline, and by every stream; it is not polled.
 - **Compact panel.** The same renderer in window mode `panel` (`--deski-window-mode=panel` read by
-  the preload): no sidebar or settings, a compact header (new chat, open in full window, close), the
-  composer and a shortcut hint. It opens beside the dot on the side with room (flipping near screen
-  edges), or in the top-right corner of the display under the cursor when the dot is hidden. `Esc` or
-  losing focus hides it. `⌘↵` / `Ctrl+Enter` expands to the full window on the same chat (the chat
-  is local, so the full window reads it from `localStorage`; chats saved by one window appear in the
-  other through the `storage` event, but never while a reply is streaming). `⌘N` / `Ctrl+N` starts a new chat. The native
-  file picker would blur the panel, so the attach button tells main (`panel:hold`) to ignore that one
-  blur. On macOS the panel is a non-activating `NSPanel` (`type: 'panel'`): it takes the keyboard
-  without activating Deski or pulling the full window forward. A click that blurs the panel and
-  arrives as a toggle within 300 ms is treated as the same gesture, so it does not reopen it.
+  the preload): 420 × 640 px with 20 px corners, translucent on macOS (`vibrancy: 'hud'`), no
+  sidebar. The header has icon buttons with tooltips: new chat, **Settings** (the settings page
+  opens inside the panel), **Hide the dot** (an eye; it becomes *Show the dot* while the dot is
+  hidden), **Full screen**, open in the full window, and **Hide**. It opens beside the dot on the
+  side with more room, vertically centered on the dot and 12 px inside the screen. `Esc` goes, in
+  order: an `Esc` that something inside the panel already handled (`preventDefault`) is left alone;
+  in full screen it restores the panel; otherwise it hides it. Losing focus hides it too.
+  `⌘↵` / `Ctrl+Enter` expands to the full window on the same chat (the chat is local, so the full
+  window reads it from `localStorage`; chats saved by one window appear in the other through the
+  `storage` event, but never while a reply is streaming). `⌘N` / `Ctrl+N` starts a new chat. The
+  native file picker would blur the panel, so the attach button tells main (`panel:hold`) to ignore
+  that one blur. On macOS the panel is a non-activating `NSPanel` (`type: 'panel'`): it takes the
+  keyboard without activating Deski or pulling the full window forward. A click that blurs the panel
+  and arrives as a toggle within 300 ms is treated as the same gesture, so it does not reopen it.
+- **Full screen.** The header button, or `⌘⇧F` (`Ctrl+Shift+F` elsewhere) while the panel has
+  focus, makes the panel fill the work area of its display (`panel:fullscreen`): the menu bar and the
+  Dock stay visible, and it is not a macOS Space. The frame before is remembered and restored (kept
+  on a display that still exists). While it is full screen the panel is not moved when it opens, and
+  the conversation and composer use a centered 780 px reading column.
+- **Hiding the dot.** The tray item *Hide the dot* / *Show the dot* and the eye button in the panel
+  header (`dot:set-visibility`; the tray tells an open panel through `dot:visibility-changed`) hide
+  or show the dot and save the choice in `dot.json`. With the dot hidden, the shortcut and the
+  tray's Open place the panel where it was last hidden if that is on the display under the pointer,
+  otherwise at the right edge of that display, vertically centered (the last spot is kept in memory,
+  not across launches).
 - **Tray.** A monochrome template glyph on macOS (`assets/tray/trayTemplate.png` and `@2x`,
   generated by `node apps/desktop/scripts/make-tray-icons.mjs` from the ring, stem and dot of
   `assets/logo.svg`; the test fails if the committed files drift from the script). Windows and Linux
   have no template images and their panels are light or dark independently of the app, so they use
   the colored app icon. A click toggles the panel and a right click opens the menu on macOS and
   Windows; on Linux appindicator trays emit no click, so the menu opens on any click. Menu: Open
-  Deski (panel), Open full window, Show or Hide floating dot (remembered), Quit.
+  Deski (panel), Open full window, Show or Hide the dot (remembered), Quit.
 - **Global shortcut.** `Alt+Space` (`Ctrl+Alt+Space` on Windows, where `Alt+Space` is the window
   menu) toggles the panel. If it cannot be registered (another app holds it, or the system refuses)
   the failure is logged and Deski carries on; the registered shortcut is passed to the renderer
@@ -196,13 +214,16 @@ or the full window are then the way in.
 Only macOS was exercised with a real Electron run (dot, drag, panel, blur, expand, states). Run this on
 Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relying on it there:
 
-1. **Dot appears** at the bottom-right of the primary display, above other windows, with no taskbar
+1. **Dot appears** at the right edge of the primary display, vertically centered, above other windows, with no taskbar
    entry. Clicking it does not take focus from the app you were typing in.
 2. **Drag** the dot (press, move, release): it follows the pointer without running away, rests
-   against the nearer side edge and stays there after quitting and relaunching. Drag it to a second
+   against the nearest screen edge (any side, 12 px inside it) about 300 ms after you stop, and stays there after quitting and relaunching. Drag it to a second
    display and relaunch: it returns to that display. Unplug that display: it moves back into view.
 3. **Click** the dot: the panel opens beside it (flipping to the other side near the screen edge),
-   with focus in the composer. Click again, press `Esc`, or click another app: it hides. Clicking the
+   with focus in the composer. Click again, press `Esc`, or click another app: it hides. The header
+   buttons show tooltips; *Full screen* (or `Ctrl+Shift+F`) fills the work area of that display with a
+   centered reading column, and `Esc` restores the panel before a second `Esc` hides it. The eye
+   hides the dot; the shortcut then opens the panel at the right edge of the display under the pointer. Clicking the
    dot while the panel is open closes it instead of closing and reopening it.
 4. **Panel**: send a message and watch the reply stream. The dot ring turns while it streams. With
    another app in front, finish a reply: the dot shows a red badge with `1`; opening the panel clears it.
@@ -214,7 +235,7 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
    shortcut.
 8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. Windows: click toggles
    the panel, right click opens the menu. Linux: any click opens the menu. Open Deski, Open full window,
-   Hide floating dot (and Show floating dot again, also after a relaunch), and Quit all work.
+   Hide the dot (and Show the dot again, also after a relaunch), and Quit all work.
 9. **Offline**: start with `npm run dev:desktop` and no backend: the dot is greyed with a cross. Start the
    backend and click the dot: it returns to normal.
 10. **Closing** the full window: Windows keeps running in the tray; Linux keeps running while the dot

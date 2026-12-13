@@ -150,8 +150,23 @@
   display: block;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-panel);
   background: var(--color-bg);
+}
+
+/* macOS vibrancy shows through the panel; the tint keeps text readable on any wallpaper. */
+:root[data-platform="darwin"][data-window="panel"] .app--panel {
+  background: color-mix(in srgb, var(--color-bg) 72%, transparent);
+}
+
+/* Full screen: the window fills the work area, so the card loses its rounded
+   corners and the conversation keeps a centered reading column. */
+:root[data-fullscreen] {
+  --content-width: var(--reading-width);
+}
+
+:root[data-fullscreen] .app--panel {
+  border-radius: 0;
 }
 
 .app--panel .app__main {

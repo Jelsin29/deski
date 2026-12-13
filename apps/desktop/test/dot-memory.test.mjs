@@ -59,22 +59,22 @@ test('remembers whether the dot is hidden', () => {
   assert.equal(EMPTY_MEMORY.hidden, false);
 });
 
-test('opens in the default corner of the primary display when nothing is remembered', () => {
-  assert.deepEqual(startPlacement(EMPTY_MEMORY, [left, right], 1), { displayId: 1, position: { x: 1344, y: 804 } });
+test('opens at the right edge of the primary display, vertically centered, when nothing is remembered', () => {
+  assert.deepEqual(startPlacement(EMPTY_MEMORY, [left, right], 1), { displayId: 1, position: { x: 1356, y: 426 } });
 });
 
-test('opens at the remembered spot on the display it was last on', () => {
+test('opens at the remembered spot on the display it was last on, snapped to its nearest edge', () => {
   const memory = rememberPosition(rememberPosition(EMPTY_MEMORY, 1, { x: 8, y: 100 }), 2, { x: 3200, y: 500 });
 
-  assert.deepEqual(startPlacement(memory, [left, right], 1), { displayId: 2, position: { x: 3200, y: 500 } });
+  assert.deepEqual(startPlacement(memory, [left, right], 1), { displayId: 2, position: { x: 3276, y: 500 } });
 });
 
-test('falls back to the primary display when the last one is gone, and keeps a stale spot on screen', () => {
+test('falls back to the primary display when the last one is gone, and snaps a stale spot back onto it', () => {
   const gone = rememberPosition(EMPTY_MEMORY, 9, { x: 50, y: 50 });
   assert.deepEqual(startPlacement(gone, [left, right], 2).displayId, 2);
 
   const stale = rememberPosition(EMPTY_MEMORY, 1, { x: 5000, y: 5000 });
-  assert.deepEqual(startPlacement(stale, [left, right], 1).position, { x: 1368, y: 828 });
+  assert.deepEqual(startPlacement(stale, [left, right], 1).position, { x: 1356, y: 816 });
 });
 
 test('uses the first display when the primary one is not listed', () => {

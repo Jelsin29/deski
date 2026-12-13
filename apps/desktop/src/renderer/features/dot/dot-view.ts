@@ -5,19 +5,19 @@ import { setLocale, t } from '../../i18n/index.ts';
 import { loadLanguagePreference, resolveLocale } from '../settings/language.ts';
 import { loadThemePreference, resolveTheme } from '../settings/theme.ts';
 
-type DotApi = Pick<DeskiApi, 'moveWindow' | 'activateDot' | 'dropDot' | 'onDotState'>;
+type DotApi = Pick<DeskiApi, 'moveWindow' | 'activateDot' | 'onDotState'>;
 
 /** Pointer travel under which a press is still a click, in pixels. */
 const DRAG_THRESHOLD = 4;
 const MAX_BADGE = 99;
-const MARK_SIZE = 48;
+const MARK_SIZE = 66;
 
 /**
- * Draws the floating dot: the brand mark as a button whose ring, badge and
- * grey-out show the state main sends. A press that travels past a few pixels
- * drags the window (by relative pointer travel, like the macOS headers, since
- * absolute screen positions feed back while the window moves); a click
- * activates the dot.
+ * Draws the floating dot: the brand mark in a disc, as a button whose ring,
+ * badge and grey-out show the state main sends. A press that travels past a few
+ * pixels drags the window (by relative pointer travel, like the macOS headers,
+ * since absolute screen positions feed back while the window moves; main snaps
+ * the dot to an edge once it has rested); a click activates the dot.
  */
 export function createDotView(
   root: HTMLElement,
@@ -69,7 +69,6 @@ export function createDotView(
   let pendingY = 0;
 
   function release(): void {
-    if (pressed && dragged) ignoreFailure(api.dropDot());
     pressed = false;
   }
 

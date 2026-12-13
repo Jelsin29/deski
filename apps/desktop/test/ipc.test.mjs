@@ -44,7 +44,9 @@ function setup() {
   const host = {
     moveWindow: (sender, position) => moves.push([sender, position]),
     activateDot: (sender) => dots.push(['activate', sender]),
-    dropDot: (sender) => dots.push(['drop', sender]),
+    dotVisible: () => true,
+    setDotVisible: (sender, visible) => (dots.push(['visible', sender, visible]), visible),
+    setPanelFullScreen: (sender, on) => (panels.push(['fullscreen', sender, on]), on),
     hidePanel: (sender) => panels.push(['hide', sender]),
     expandPanel: (sender, chatId) => panels.push(['expand', sender, chatId]),
     holdPanel: (sender, held) => panels.push(['hold', sender, held]),
@@ -93,6 +95,10 @@ test.each([
   ['panel:expand', { chatId: 5 }],
   ['panel:hold', { held: 'yes' }],
   ['panel:hold', undefined],
+  ['panel:fullscreen', { on: 'yes' }],
+  ['panel:fullscreen', undefined],
+  ['dot:set-visibility', { visible: 1 }],
+  ['dot:set-visibility', undefined],
   ['documents:upload', { document_name: '', content: 'x' }],
   ['tokens:save', { provider: 'gemini', apiKey: 'k' }],
   ['chats:messages', ''],
@@ -192,23 +198,46 @@ test('stops sending chunks once the sender is destroyed', async () => {
   assert.deepEqual(sent, [['chat:chunk', { streamId: 's1', delta: 'a' }]]);
 });
 
-test.each([
-  ['dot:activate', 'activate'],
-  ['dot:drop', 'drop'],
-])('%s tells the host which web contents sent it', async (channel, action) => {
+test('dot:activate tells the host which web contents sent it', async () => {
   const { dots, invoke } = setup();
   const sender = { id: 'dot' };
 
-  const result = await invoke(channel, undefined, { ...trusted, sender });
+  const result = await invoke('dot:activate', undefined, { ...trusted, sender });
 
   assert.deepEqual(result, { ok: true, data: undefined });
-  assert.deepEqual(dots, [[action, sender]]);
+  assert.deepEqual(dots, [['activate', sender]]);
 });
 
-test.each(['dot:activate', 'dot:drop'])('rejects %s from an untrusted sender', async (channel) => {
+test.each([[true], [false]])('panel:fullscreen on=%s reaches the host, which answers with the resulting state', async (on) => {
+  const { panels, invoke } = setup();
+  const sender = { id: 'panel' };
+
+  const result = await invoke('panel:fullscreen', { on }, { ...trusted, sender });
+
+  assert.deepEqual(result, { ok: true, data: { on } });
+  assert.deepEqual(panels, [['fullscreen', sender, on]]);
+});
+
+test('dot:visibility answers whether the dot is shown', async () => {
+  const { invoke } = setup();
+
+  assert.deepEqual(await invoke('dot:visibility'), { ok: true, data: { visible: true } });
+});
+
+test.each([[true], [false]])('dot:set-visibility visible=%s reaches the host, which answers with the resulting state', async (visible) => {
+  const { dots, invoke } = setup();
+  const sender = { id: 'panel' };
+
+  const result = await invoke('dot:set-visibility', { visible }, { ...trusted, sender });
+
+  assert.deepEqual(result, { ok: true, data: { visible } });
+  assert.deepEqual(dots, [['visible', sender, visible]]);
+});
+
+test.each([['dot:activate', undefined], ['dot:visibility', undefined], ['dot:set-visibility', { visible: true }]])('rejects %s from an untrusted sender', async (channel, payload) => {
   const { dots, invoke } = setup();
 
-  await assert.rejects(invoke(channel, undefined, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), new RegExp(`Rejected IPC call on ${channel}`));
+  await assert.rejects(invoke(channel, payload, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), new RegExp(`Rejected IPC call on ${channel}`));
 
   assert.deepEqual(dots, []);
 });
@@ -281,7 +310,7 @@ test.each([[true], [false]])('panel:hold %s reaches the host', async (held) => {
   assert.deepEqual(panels, [['hold', sender, held]]);
 });
 
-test.each([['panel:hide', undefined], ['panel:expand', { chatId: null }], ['panel:hold', { held: true }]])(
+test.each([['panel:hide', undefined], ['panel:expand', { chatId: null }], ['panel:hold', { held: true }], ['panel:fullscreen', { on: true }]])(
   'rejects %s from an untrusted sender',
   async (channel, payload) => {
     const { panels, invoke } = setup();

@@ -6,6 +6,8 @@ import {
   parseChatRequest,
   parseChatStreamRequest,
   parsePanelExpand,
+  parseDotVisibility,
+  parsePanelFullScreen,
   parsePanelHold,
   parseWindowOffset,
   parseDocumentRequest,
@@ -142,4 +144,20 @@ test.each([[true], [false]])('accepts the panel hold request held=%s', (held) =>
 
 test.each([[undefined], [true], [{}], [{ held: 'true' }], [{ held: 1 }]])('rejects the panel hold request %j', (input) => {
   assert.equal(parsePanelHold(input), null);
+});
+
+test.each([[true], [false]])('accepts the panel full-screen request on=%s', (on) => {
+  assert.deepEqual(parsePanelFullScreen({ on, extra: 1 }), { on });
+});
+
+test.each([[undefined], [true], [{}], [{ on: 'true' }], [{ on: 1 }], [{ held: true }]])('rejects the panel full-screen request %j', (input) => {
+  assert.equal(parsePanelFullScreen(input), null);
+});
+
+test.each([[true], [false]])('accepts the dot visibility request visible=%s', (visible) => {
+  assert.deepEqual(parseDotVisibility({ visible, extra: 1 }), { visible });
+});
+
+test.each([[undefined], [false], [{}], [{ visible: 'no' }], [{ visible: 0 }], [{ on: true }]])('rejects the dot visibility request %j', (input) => {
+  assert.equal(parseDotVisibility(input), null);
 });

@@ -114,6 +114,10 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
       this.bounds = { ...this.bounds, x, y };
     }
 
+    setBounds(bounds) {
+      this.bounds = bounds;
+    }
+
     isFocused() {
       return this.focusedNow;
     }
@@ -622,7 +626,7 @@ test('the tray icon is the template glyph on macOS and the app icon elsewhere', 
 test('the tray menu is localized', async () => {
   const { trays } = await boot({ platform: 'linux', locale: 'es-419' });
 
-  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir Deski', 'Abrir ventana completa', 'Ocultar el punto flotante', undefined, 'Salir de Deski']);
+  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir Deski', 'Abrir ventana completa', 'Ocultar el punto', undefined, 'Salir de Deski']);
 });
 
 test('opening the full window from the tray menu brings the open window to the front', async () => {
@@ -729,22 +733,22 @@ test('IPC from the dot window passes the same trusted-sender check as the main w
     ipcHandlers.get('dot:activate')({ senderFrame: { url: 'file:///tmp/other.html', parent: null }, sender }),
     /Rejected IPC call on dot:activate/,
   );
-  assert.deepEqual(await ipcHandlers.get('dot:drop')({ ...trusted, sender }), { ok: true, data: undefined });
+  assert.deepEqual(await ipcHandlers.get('dot:activate')({ ...trusted, sender }), { ok: true, data: undefined });
 });
 
-test('opens the dot in the default bottom-right corner of the primary display', async () => {
+test('opens the dot at the right edge of the primary display, vertically centered', async () => {
   const { dotWindow } = await boot();
 
-  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [1344, 804]);
+  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [1356, 426]);
   assert.deepEqual([dotWindow().options.width, dotWindow().options.height], [72, 72]);
 });
 
-test('opens the dot where it was left', async () => {
+test('opens the dot where it was left, snapped to the nearest edge', async () => {
   const files = { [DOT_FILE]: JSON.stringify({ displayId: 2, positions: { 2: { x: 3000, y: 300 } } }) };
 
   const { dotWindow } = await boot({ files });
 
-  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [3000, 300]);
+  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [3276, 300]);
 });
 
 test('a click on the dot opens the panel beside it, and a second click closes it', async () => {
@@ -756,48 +760,62 @@ test('a click on the dot opens the panel beside it, and a second click closes it
 
   await click();
   assert.equal(panelWindow().visibleNow, true);
-  assert.deepEqual(panelWindow().position, [956, 376]);
+  assert.deepEqual(panelWindow().position, [928, 142]);
   await click();
 
   assert.equal(panelWindow().visibleNow, false);
   assert.equal(window.focused, 0);
 });
 
-test('dot:activate and dot:drop from any other window are ignored', async () => {
+test('dot:activate from any other window is ignored, and so is its movement', async () => {
   const { ipcHandlers, window, written, panelWindow } = await boot({ argv: ['--fake-api'] });
   const sender = window.webContents;
 
-  await ipcHandlers.get('dot:activate')({ ...trusted, sender });
-  await ipcHandlers.get('dot:drop')({ ...trusted, sender });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await ipcHandlers.get('dot:activate')({ ...trusted, sender });
+    await ipcHandlers.get('window:move')({ ...trusted, sender }, { dx: 5, dy: 5 });
+    vi.advanceTimersByTime(1000);
+  } finally {
+    vi.useRealTimers();
+  }
 
   assert.equal(panelWindow(), undefined);
   assert.deepEqual(written, []);
 });
 
-test('dropping the dot snaps it to an edge and remembers its place on that display', async () => {
+test('a dot that has not moved for 300 ms snaps to the nearest edge and remembers its place on that display', async () => {
   const { ipcHandlers, dotWindow, written } = await boot({ argv: ['--fake-api'] });
   const dot = dotWindow();
   const move = (offset) => ipcHandlers.get('window:move')({ ...trusted, sender: dot.webContents }, offset);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await move({ dx: -1000, dy: -300 });
+    vi.advanceTimersByTime(299);
+    await move({ dx: -5, dy: 0 });
+    vi.advanceTimersByTime(299);
+    assert.deepEqual(dot.position, [351, 126]);
+    vi.advanceTimersByTime(1);
 
-  await move({ dx: -1000, dy: -300 });
-  await ipcHandlers.get('dot:drop')({ ...trusted, sender: dot.webContents });
-
-  assert.deepEqual(dot.position, [8, 504]);
-  assert.deepEqual(JSON.parse(written.at(-1)[1]), { hidden: false, displayId: 1, positions: { 1: { x: 8, y: 504 } } });
-  assert.equal(written.at(-1)[0], DOT_FILE);
+    assert.deepEqual(dot.position, [351, 37]);
+    assert.deepEqual(JSON.parse(written.at(-1)[1]), { hidden: false, displayId: 1, positions: { 1: { x: 351, y: 37 } } });
+    assert.equal(written.at(-1)[0], DOT_FILE);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('the tray offers to hide the dot, and the choice survives a restart', async () => {
   const first = await boot({ platform: 'linux', argv: ['--fake-api'] });
-  assert.equal(first.trays[0].contextMenu.template[2].label, 'Hide floating dot');
+  assert.equal(first.trays[0].contextMenu.template[2].label, 'Hide the dot');
 
   first.trays[0].contextMenu.template[2].click();
 
   assert.equal(first.dotWindow().hidden, 1);
-  assert.equal(first.trays[0].contextMenu.template[2].label, 'Show floating dot');
+  assert.equal(first.trays[0].contextMenu.template[2].label, 'Show the dot');
   const second = await boot({ platform: 'linux', argv: ['--fake-api'], files: first.files });
   assert.equal(second.dotWindow().inactiveShows, 0);
-  assert.equal(second.trays[0].contextMenu.template[2].label, 'Show floating dot');
+  assert.equal(second.trays[0].contextMenu.template[2].label, 'Show the dot');
 
   second.trays[0].contextMenu.template[2].click();
 
@@ -982,14 +1000,14 @@ test('a click on the tray toggles the panel, and Open Deski in its menu opens it
   assert.equal(linux.panelWindow().visibleNow, true);
 });
 
-test('the panel opens in the corner when the dot is hidden', async () => {
+test('with the dot hidden the panel opens at the right edge of the display, vertically centered', async () => {
   const files = { [DOT_FILE]: JSON.stringify({ hidden: true }) };
   const { shortcuts, panelWindow } = await boot({ files });
 
   shortcuts[0][1]();
   await flush();
 
-  assert.deepEqual(panelWindow().position, [1044, 33]);
+  assert.deepEqual(panelWindow().position, [1008, 142]);
 });
 
 test('a panel that cannot open is reported and the app stays up', async () => {
@@ -1066,6 +1084,73 @@ test('panel:hold keeps the panel open through the focus a file picker takes, onc
   panel.windowListeners.get('blur')();
 
   assert.equal(panel.visibleNow, false);
+});
+
+test('panel:fullscreen fills the work area of the panel display and answers the state; turning it off restores the frame', async () => {
+  const { call, panelWindow } = await withPanel();
+  const before = panelWindow().bounds;
+
+  assert.deepEqual(await call('panel:fullscreen', { on: true }), { ok: true, data: { on: true } });
+  assert.deepEqual(panelWindow().bounds, DISPLAYS[0].workArea);
+  assert.deepEqual(await call('panel:fullscreen', { on: false }), { ok: true, data: { on: false } });
+
+  assert.deepEqual(panelWindow().bounds, before);
+});
+
+test('panel:fullscreen from any other window changes nothing and answers the panel as it is', async () => {
+  const { call, panelWindow, ipcHandlers, window } = await withPanel();
+  const before = panelWindow().bounds;
+
+  const result = await ipcHandlers.get('panel:fullscreen')({ ...trusted, sender: window.webContents }, { on: true });
+
+  assert.deepEqual(result, { ok: true, data: { on: false } });
+  assert.deepEqual(panelWindow().bounds, before);
+  await call('panel:fullscreen', { on: true });
+  const again = await ipcHandlers.get('panel:fullscreen')({ ...trusted, sender: window.webContents }, { on: false });
+  assert.deepEqual(again, { ok: true, data: { on: true } });
+});
+
+test('dot:visibility answers whether the dot is shown', async () => {
+  const shown = await boot({ argv: ['--fake-api'] });
+  const hidden = await boot({ argv: ['--fake-api'], files: { [DOT_FILE]: JSON.stringify({ hidden: true }) } });
+  const ask = (booted) => booted.ipcHandlers.get('dot:visibility')({ ...trusted, sender: booted.window.webContents });
+
+  assert.deepEqual(await ask(shown), { ok: true, data: { visible: true } });
+  assert.deepEqual(await ask(hidden), { ok: true, data: { visible: false } });
+});
+
+test('the eye button (dot:set-visibility from the panel) hides and shows the dot, saves it and relabels the tray', async () => {
+  const { call, dotWindow, trays, written, panelWindow } = await withPanel({ platform: 'linux', argv: ['--fake-api'] });
+
+  assert.deepEqual(await call('dot:set-visibility', { visible: false }), { ok: true, data: { visible: false } });
+
+  assert.equal(dotWindow().hidden, 1);
+  assert.equal(trays[0].contextMenu.template[2].label, 'Show the dot');
+  assert.equal(JSON.parse(written.at(-1)[1]).hidden, true);
+  assert.deepEqual(panelWindow().sent.at(-1), ['dot:visibility-changed', { visible: false }]);
+
+  assert.deepEqual(await call('dot:set-visibility', { visible: true }), { ok: true, data: { visible: true } });
+
+  assert.equal(dotWindow().inactiveShows, 2);
+  assert.equal(trays[0].contextMenu.template[2].label, 'Hide the dot');
+});
+
+test('dot:set-visibility from any other window is ignored', async () => {
+  const { ipcHandlers, window, dotWindow, written } = await boot({ argv: ['--fake-api'] });
+
+  const result = await ipcHandlers.get('dot:set-visibility')({ ...trusted, sender: window.webContents }, { visible: false });
+
+  assert.deepEqual(result, { ok: true, data: { visible: true } });
+  assert.equal(dotWindow().hidden, 0);
+  assert.deepEqual(written, []);
+});
+
+test('hiding the dot from the tray tells an open panel, so its eye button follows', async () => {
+  const { trays, panelWindow } = await withPanel({ platform: 'linux', argv: ['--fake-api'] });
+
+  trays[0].contextMenu.template[2].click();
+
+  assert.deepEqual(panelWindow().sent, [['dot:visibility-changed', { visible: false }]]);
 });
 
 test('panel:hide, panel:expand and panel:hold from any other window are ignored', async () => {

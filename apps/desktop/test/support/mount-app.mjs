@@ -39,6 +39,19 @@ function createBridge(calls, overrides) {
       calls.panel.push(['hold', held]);
       return { ok: true, data: undefined };
     },
+    setPanelFullScreen: async (on) => {
+      calls.panel.push(['fullscreen', on]);
+      return { ok: true, data: { on } };
+    },
+    getDotVisibility: async () => ({ ok: true, data: { visible: true } }),
+    setDotVisibility: async (visible) => {
+      calls.dot.push(visible);
+      return { ok: true, data: { visible } };
+    },
+    onDotVisibility: (listener) => {
+      calls.dotVisibility.push(listener);
+      return () => {};
+    },
     onOpenChat: (listener) => {
       calls.openChat.push(listener);
       return () => {};
@@ -95,7 +108,7 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true, n
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
 
   const alerts = [];
-  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [] };
+  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [], dot: [], dotVisibility: [] };
   createApp(window.document.getElementById('app'), createBridge(calls, overrides), window.localStorage, {
     confirm,
     alert: (message) => alerts.push(message),

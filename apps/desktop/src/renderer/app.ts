@@ -1,7 +1,6 @@
 import type { ChatReply, DeskiApi } from '../shared/deski-api.js';
 import { errorMessage } from './api/error-message.ts';
 import { panelHint } from './components/molecules/panel-hint.ts';
-import { createPanelHeader } from './components/organisms/panel-header.ts';
 import { createSidebar } from './components/organisms/sidebar.ts';
 import { h } from './dom.ts';
 import {
@@ -38,6 +37,7 @@ import {
   saveLanguagePreference,
   type LanguagePreference,
 } from './features/settings/language.ts';
+import { createPanelChrome } from './features/panel/panel-chrome.ts';
 import { enableWindowDrag } from './features/window/window-drag.ts';
 import { setLocale, t } from './i18n/index.ts';
 import { createChatPage } from './pages/chat-page.ts';
@@ -108,8 +108,9 @@ export function createApp(
   applyTheme();
   const panelMode = api.windowMode === 'panel';
   if (panelMode) document.documentElement.dataset.window = 'panel';
-  // Only macOS hides the native title bar, so only there do the headers move the window.
-  if (api.platform === 'darwin') enableWindowDrag(document, api);
+  // Only macOS hides the native title bar, so only there do the headers move the
+  // window; the panel has no title bar and is placed by main, not dragged.
+  if (api.platform === 'darwin' && !panelMode) enableWindowDrag(document, api);
 
   // Views
   const sidebar = createSidebar(
@@ -137,20 +138,19 @@ export function createApp(
     onThemeChange: changeTheme,
     onLanguageChange: changeLanguage,
   });
-  const shell = panelMode
+  const panel = panelMode
+    ? {
+        header: createPanelChrome(document, api, {
+          newChat: () => showChat(null),
+          openSettings,
+          activeChatId: () => activeChatId,
+        }),
+        footer: panelHint(api.platform, api.shortcut),
+      }
+    : null;
+  const shell = panel
     ? h('div', { className: 'app app--panel' }, [
-        h('main', { className: 'app__main' }, [
-          createPanelHeader(
-            {
-              onNewChat: () => showChat(null),
-              onExpand: () => ignoreFailure(api.expandPanel(activeChatId)),
-              onClose: () => ignoreFailure(api.hidePanel()),
-            },
-            api.backendMode,
-          ),
-          chatPage.element,
-          panelHint(api.platform, api.shortcut),
-        ]),
+        h('main', { className: 'app__main' }, [panel.header.element, chatPage.element, settingsPage.element, panel.footer]),
       ])
     : h('div', { className: 'app' }, [
         sidebar.element,
@@ -158,7 +158,6 @@ export function createApp(
       ]);
   root.replaceChildren(shell);
   render();
-  if (panelMode) document.addEventListener('keydown', onPanelKeydown, true);
   // Chats saved by another window (the panel, the full window) appear here
   // once nothing is streaming: a list merged mid-reply would lose the turn.
   win.addEventListener('storage', (event) => {
@@ -186,23 +185,6 @@ export function createApp(
     void call.catch(() => undefined);
   }
 
-  /** Escape hides the panel; Command or Ctrl with Enter expands it, with N starts a chat. */
-  function onPanelKeydown(event: KeyboardEvent): void {
-    const chord = event.metaKey || event.ctrlKey;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      ignoreFailure(api.hidePanel());
-    } else if (chord && event.key === 'Enter') {
-      // Captured before the composer, which would send the draft.
-      event.preventDefault();
-      event.stopPropagation();
-      ignoreFailure(api.expandPanel(activeChatId));
-    } else if (chord && event.key.toLowerCase() === 'n') {
-      event.preventDefault();
-      showChat(null);
-    }
-  }
-
   function findChat(chatId: string | null): Chat | null {
     return chats.find((chat) => chat.id === chatId) ?? null;
   }
@@ -214,6 +196,7 @@ export function createApp(
       settingsOpen: view === 'settings',
     });
     chatPage.element.hidden = view !== 'chat';
+    if (panel) panel.footer.hidden = view !== 'chat';
     settingsPage.element.hidden = view !== 'settings';
     chatPage.render({
       chat: findChat(activeChatId),

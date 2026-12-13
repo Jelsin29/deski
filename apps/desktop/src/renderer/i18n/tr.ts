@@ -82,9 +82,22 @@ export const tr = {
   },
   panel: {
     expand: 'Tam pencerede aç',
-    close: 'Paneli kapat',
+    settings: 'Ayarlar',
+    hideDot: 'Noktayı gizle',
+    showDot: 'Noktayı göster',
+    fullScreen: 'Tam ekran',
+    exitFullScreen: 'Tam ekrandan çık',
+    hide: 'Gizle',
     hintToggle: 'göster veya gizle',
     hintExpand: 'tam pencere',
+  },
+  tray: {
+    tooltip: 'Deski',
+    openDeski: 'Deski’yi aç',
+    openFullWindow: 'Tam pencereyi aç',
+    showDot: 'Noktayı göster',
+    hideDot: 'Noktayı gizle',
+    quit: 'Deski’den çık',
   },
   dot: {
     idle: 'Deski, hızlı sohbeti aç',

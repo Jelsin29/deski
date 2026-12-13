@@ -2,7 +2,7 @@ import type * as Electron from 'electron';
 import type * as NodeFs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { BackendMode, ChatOpenEvent, WindowMode } from '../shared/deski-api.js';
+import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, WindowMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createDot } from './dot.ts';
 import { createDotState } from './dot-state.ts';
@@ -42,6 +42,7 @@ const PRELOAD_PATH = resolve('../preload/index.cjs');
 const ICON_PATH = resolve('../../assets/icon.png');
 const TRAY_TEMPLATE_PATH = resolve('../../assets/tray/trayTemplate.png');
 const CHAT_OPEN: ChatOpenEvent = 'chat:open';
+const DOT_VISIBILITY: DotVisibilityEvent = 'dot:visibility-changed';
 // The exact URL the renderer document is served from; IPC is bound to it.
 const RENDERER_URL = pathToFileURL(RENDERER_PATH).href;
 
@@ -100,6 +101,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       const window = secureWindow('dot', options);
       await window.loadFile(RENDERER_PATH);
       return window;
+    },
+    schedule: (callback, delay) => {
+      const timer = setTimeout(callback, delay);
+      return () => clearTimeout(timer);
     },
   });
   const panel = createPanel({
@@ -177,6 +182,14 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       backendMode === 'fake'
         ? createFakeBackendClient()
         : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, profileToken);
+    // Whoever shows the dot (the tray, the panel) tells these, so they never drift apart.
+    const dotVisibilityListeners: Array<(visible: boolean) => void> = [
+      (visible) => panel.send(DOT_VISIBILITY, { visible }),
+    ];
+    const setDotVisible = (visible: boolean): void => {
+      dot.setVisible(visible);
+      dotVisibilityListeners.forEach((listener) => listener(dot.isVisible()));
+    };
     const checkBackend = (): void => void backend.health().then(dotState.healthChecked);
     const reopen = (): void => void openFullWindow().catch(failStartup);
     const togglePanel = floating
@@ -188,6 +201,8 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         if (window === null) return;
         const { x, y } = window.getBounds();
         window.setPosition(x + dx, y + dy);
+        // The dot snaps to an edge once it has stopped moving.
+        if (dot.owns(sender)) dot.moved();
       },
       activateDot: (sender) => {
         if (!dot.owns(sender)) return;
@@ -195,8 +210,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         if (dotState.get().kind === 'offline') checkBackend();
         togglePanel();
       },
-      dropDot: (sender) => {
-        if (dot.owns(sender)) dot.drop();
+      dotVisible: dot.isVisible,
+      setDotVisible: (sender, visible) => {
+        if (panel.owns(sender)) setDotVisible(visible);
+        return dot.isVisible();
       },
       hidePanel: (sender) => {
         if (panel.owns(sender)) panel.hide();
@@ -211,6 +228,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       holdPanel: (sender, held) => {
         if (panel.owns(sender)) panel.hold(held);
       },
+      setPanelFullScreen: (sender, on) => (panel.owns(sender) ? panel.setFullScreen(on) : panel.isFullScreen()),
       activity: dotState,
     });
     app.dock?.setIcon(ICON_PATH);
@@ -231,13 +249,11 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       actions: {
         activate: togglePanel,
         openFullWindow: reopen,
-        toggleDot: () => {
-          dot.setVisible(!dot.isVisible());
-          tray.setDotVisible(dot.isVisible());
-        },
+        toggleDot: () => setDotVisible(!dot.isVisible()),
         quit: () => app.quit(),
       },
     });
+    dotVisibilityListeners.push(tray.setDotVisible);
     app.on('will-quit', () => {
       tray.destroy();
       globalShortcut.unregisterAll();
