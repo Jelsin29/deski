@@ -1,7 +1,8 @@
-import type { DeskiApi, Provider } from '../../shared/deski-api.js';
+import type { DeskiApi, Provider, ShortcutInfo, ShortcutRefusal } from '../../shared/deski-api.js';
 import { LIMITS } from '../../shared/limits.ts';
 import { errorMessage } from '../api/error-message.ts';
 import { iconButton } from '../components/atoms/icon-button.ts';
+import { keyCaps } from '../components/molecules/key-caps.ts';
 import { notice } from '../components/molecules/notice.ts';
 import { h } from '../dom.ts';
 import {
@@ -15,12 +16,22 @@ import {
   LANGUAGE_PREFERENCES,
   type LanguagePreference,
 } from '../features/settings/language.ts';
+import { shortcutKeys } from '../features/panel/shortcut-keys.ts';
+import { recordKey } from '../features/settings/shortcut-recorder.ts';
 import { THEME_PREFERENCES, type ThemePreference } from '../features/settings/theme.ts';
 import { t } from '../i18n/index.ts';
 
 type SettingsApi = Pick<
   DeskiApi,
-  'backendMode' | 'checkHealth' | 'getSettings' | 'updateSettings' | 'saveToken' | 'getTokenStatus'
+  | 'platform'
+  | 'backendMode'
+  | 'checkHealth'
+  | 'getSettings'
+  | 'updateSettings'
+  | 'saveToken'
+  | 'getTokenStatus'
+  | 'getShortcut'
+  | 'setShortcut'
 >;
 
 export interface SettingsPageOptions {
@@ -61,6 +72,20 @@ async function whileBusy(button: HTMLButtonElement, action: () => Promise<void>)
   } finally {
     button.disabled = false;
   }
+}
+
+/** The message for a refused shortcut, worded for the platform's own modifier names. */
+function refusalMessage(reason: ShortcutRefusal, platform: string): string {
+  const { errors, unsupported } = t.settings.shortcut;
+  const messages: Record<ShortcutRefusal, string> = {
+    invalid: errors.invalid,
+    'needs-modifier': platform === 'darwin' ? errors.needsModifierMac : errors.needsModifierOther,
+    reserved: errors.reserved,
+    taken: errors.taken,
+    unsupported,
+    unsaved: errors.unsaved,
+  };
+  return messages[reason];
 }
 
 export function createSettingsPage(api: SettingsApi, options: SettingsPageOptions): SettingsPageView {
@@ -170,6 +195,16 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     ),
   ]);
 
+  // Keyboard shortcut
+  let shortcut: ShortcutInfo | null = null;
+  let stopRecording: (() => void) | null = null;
+  const shortcutKeysView = h('div', { className: 'shortcut-setting__keys' });
+  const shortcutStatus = h('div', { className: 'form-status' });
+  const shortcutChange = h('button', { className: 'button', text: t.settings.shortcut.change, attrs: { type: 'button' }, on: { click: () => startRecording() } });
+  const shortcutReset = h('button', { className: 'button', text: t.settings.shortcut.reset, attrs: { type: 'button' }, on: { click: () => void applyShortcut(shortcut!.default) } });
+  const shortcutActions = h('div', { className: 'form-actions' }, [shortcutChange, shortcutReset, shortcutStatus]);
+  const shortcutBody = h('div', { className: 'settings-section__body' }, [shortcutKeysView, shortcutActions]);
+
   const element = h('section', { className: 'page settings-page' }, [
     h('header', { className: 'page-header titlebar-drag' }, [
       iconButton({ icon: 'arrowLeft', label: t.settings.back, onClick: options.onBack }),
@@ -180,6 +215,7 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       section(t.settings.provider.title, description(t.settings.provider.description), providerForm),
       section(t.settings.token.title, tokenDescription, tokenForm),
       section(t.settings.appearance.title, description(t.settings.appearance.description), appearanceBody),
+      section(t.settings.shortcut.title, description(t.settings.shortcut.description), shortcutBody),
     ]),
   ]);
 
@@ -266,7 +302,82 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
     });
   }
 
+  /** Shows the shortcut, or why it cannot be changed here. */
+  function renderShortcut(): void {
+    const supported = shortcut?.supported ?? false;
+    shortcutActions.hidden = !supported;
+    if (shortcut === null) {
+      shortcutKeysView.replaceChildren();
+    } else if (!supported) {
+      shortcutKeysView.replaceChildren(h('p', { className: 'field__hint', text: t.settings.shortcut.unsupported }));
+    } else if (shortcut.shortcut === null) {
+      shortcutKeysView.replaceChildren(h('span', { className: 'field__hint', text: t.settings.shortcut.none }));
+    } else {
+      shortcutKeysView.replaceChildren(...keyCaps(shortcutKeys(shortcut.shortcut, api.platform)));
+    }
+  }
+
+  async function loadShortcut(): Promise<void> {
+    stopRecording?.();
+    shortcutStatus.replaceChildren();
+    const result = await api.getShortcut().catch(() => null);
+    shortcut = result?.ok ? result.data : null;
+    renderShortcut();
+    if (shortcut === null) shortcutStatus.replaceChildren(notice('error', t.errors.failed));
+  }
+
+  /** Listens for the next key combination, taking every key so none reaches the page (Esc included). */
+  function startRecording(): void {
+    const win = element.ownerDocument.defaultView!;
+    shortcutChange.disabled = true;
+    shortcutReset.disabled = true;
+    shortcutStatus.replaceChildren(notice('warning', t.settings.shortcut.recording));
+    const stop = (): void => {
+      win.removeEventListener('keydown', onKey, true);
+      win.removeEventListener('mousedown', onInterrupt, true);
+      win.removeEventListener('blur', onInterrupt);
+      shortcutChange.disabled = false;
+      shortcutReset.disabled = false;
+      stopRecording = null;
+    };
+    // Capture phase on the window, ahead of every other handler, and marked as handled.
+    const onKey = (pressed: KeyboardEvent): void => {
+      pressed.preventDefault();
+      pressed.stopPropagation();
+      const recorded = recordKey(pressed);
+      if (recorded.kind === 'pending') return;
+      stop();
+      if (recorded.kind === 'cancel') shortcutStatus.replaceChildren();
+      else void applyShortcut(recorded.accelerator);
+    };
+    // Clicking anywhere else, or leaving the window, gives up recording.
+    const onInterrupt = (): void => {
+      stop();
+      shortcutStatus.replaceChildren();
+    };
+    win.addEventListener('keydown', onKey, true);
+    win.addEventListener('mousedown', onInterrupt, true);
+    win.addEventListener('blur', onInterrupt);
+    stopRecording = stop;
+  }
+
+  async function applyShortcut(accelerator: string): Promise<void> {
+    const result = await api.setShortcut(accelerator).catch(() => null);
+    if (result === null) {
+      shortcutStatus.replaceChildren(notice('error', t.errors.failed));
+    } else if (!result.ok) {
+      shortcutStatus.replaceChildren(notice('error', errorMessage(result.error)));
+    } else if (result.data.saved) {
+      shortcut = { ...shortcut!, shortcut: result.data.shortcut };
+      renderShortcut();
+      shortcutStatus.replaceChildren(notice('success', t.settings.shortcut.saved));
+    } else {
+      shortcutStatus.replaceChildren(notice('error', refusalMessage(result.data.reason, api.platform)));
+    }
+  }
+
   async function open(): Promise<void> {
+    void loadShortcut();
     const generation = ++loadGeneration;
     providerStatus.replaceChildren();
     tokenStatus.replaceChildren();
@@ -299,5 +410,6 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
   }
 
   selectProvider(provider);
+  renderShortcut();
   return { element, open };
 }

@@ -1,5 +1,5 @@
-/* The floating dot (window mode "dot"): the brand mark on a transparent
-   window, with a ring, a badge or a grey-out for its state. */
+/* The floating dot (window mode "dot"): the brand mark in a 66 px disc inside
+   a 72 px transparent window, with a ring, a badge or a grey-out for its state. */
 
 :root[data-window="dot"],
 :root[data-window="dot"] body {
@@ -13,14 +13,14 @@
 }
 
 .dot {
-  --size: 48px;
+  --size: 66px;
   position: relative;
   width: var(--size);
   height: var(--size);
   flex-shrink: 0;
   padding: 0;
   border: 0;
-  border-radius: 25%;
+  border-radius: 50%;
   background: none;
   box-shadow: var(--shadow-md);
   user-select: none;
@@ -30,16 +30,17 @@
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: 50%;
   pointer-events: none;
 }
 
 .dot--working::before {
   position: absolute;
-  inset: -5px;
+  inset: -3px;
   border: 2px solid transparent;
   border-top-color: var(--color-brand);
   border-right-color: var(--color-brand);
-  border-radius: calc(var(--size) * 0.38);
+  border-radius: 50%;
   animation: dot-spin 1s linear infinite;
   content: "";
 }
@@ -58,7 +59,7 @@
 .dot--attention::after {
   position: absolute;
   inset: 0;
-  border-radius: calc(var(--size) * 0.25);
+  border-radius: 50%;
   box-shadow: 0 0 0 0 var(--color-danger);
   animation: dot-ping 1.8s ease-out infinite;
   content: "";
@@ -71,14 +72,30 @@
   }
 
   100% {
-    box-shadow: 0 0 0 12px transparent;
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+/* Reduce motion: nothing moves. The ring and the glow stay, so the state still reads. */
+@media (prefers-reduced-motion: reduce) {
+  .dot--working::before,
+  .dot--attention::after {
+    animation: none;
+  }
+
+  .dot--working::before {
+    border-color: var(--color-brand);
+  }
+
+  .dot--attention::after {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 55%, transparent);
   }
 }
 
 .dot__badge {
   position: absolute;
-  top: -5px;
-  right: -5px;
+  top: -2px;
+  right: -2px;
   display: grid;
   min-width: 18px;
   height: 18px;

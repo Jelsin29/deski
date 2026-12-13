@@ -22,3 +22,10 @@ export function iconButton(options: IconButtonOptions): HTMLButtonElement {
     [icon(options.icon)],
   );
 }
+
+/** Gives a button made by `iconButton` another icon and name, for a control that has two states. */
+export function setIconButton(button: HTMLButtonElement, name: IconName, label: string): void {
+  button.setAttribute('aria-label', label);
+  button.title = label;
+  button.replaceChildren(icon(name));
+}

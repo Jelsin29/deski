@@ -1,4 +1,5 @@
-// Pure screen geometry for the floating dot and, later, the panel beside it.
+// Pure screen geometry for the floating dot and the panel, in screen pixels
+// of a display's work area (the menu bar and the Dock are outside it).
 
 export interface Point {
   x: number;
@@ -12,74 +13,97 @@ export interface Size {
 
 export interface Rectangle extends Point, Size {}
 
-/** The dot's window is a little larger than the 48 px mark so its ring and badge are not clipped. */
+/** The dot's window is a little larger than its 66 px disc so its ring and badge are not clipped. */
 export const DOT_WINDOW_SIZE: Size = { width: 72, height: 72 };
 
-const DEFAULT_MARGIN = 24;
-const SNAP_MARGIN = 8;
+/** How far from the screen edge the dot rests, and the panel keeps. */
+export const EDGE_MARGIN = 12;
+
+/** The compact panel. */
+export const PANEL_SIZE: Size = { width: 420, height: 640 };
+
+const PANEL_GAP = 8;
 
 const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), Math.max(min, max));
 
-/** Moves a window of `size` the shortest way that keeps it inside `workArea`. */
-export function clampToWorkArea(point: Point, size: Size, workArea: Rectangle): Point {
+/** Moves a window of `size` the shortest way that keeps it `margin` px inside `workArea`; the start wins when it cannot fit. */
+export function clampToWorkArea(point: Point, size: Size, workArea: Rectangle, margin = 0): Point {
   return {
-    x: clamp(point.x, workArea.x, workArea.x + workArea.width - size.width),
-    y: clamp(point.y, workArea.y, workArea.y + workArea.height - size.height),
+    x: clamp(point.x, workArea.x + margin, workArea.x + workArea.width - size.width - margin),
+    y: clamp(point.y, workArea.y + margin, workArea.y + workArea.height - size.height - margin),
   };
 }
 
-/** The first position: the bottom-right corner, where the design puts the dot. */
-export function defaultDotPosition(workArea: Rectangle): Point {
-  return clampToWorkArea(
-    {
-      x: workArea.x + workArea.width - DOT_WINDOW_SIZE.width - DEFAULT_MARGIN,
-      y: workArea.y + workArea.height - DOT_WINDOW_SIZE.height - DEFAULT_MARGIN,
-    },
-    DOT_WINDOW_SIZE,
-    workArea,
-  );
+/** The right edge, vertically centered: where the dot starts and where a panel with no dot opens. */
+function rightEdgeCentered(size: Size, workArea: Rectangle): Point {
+  return {
+    x: workArea.x + workArea.width - size.width - EDGE_MARGIN,
+    y: workArea.y + Math.floor((workArea.height - size.height) / 2),
+  };
 }
 
-/** After a drag the dot rests against the nearer left or right edge; its height is kept. */
-export function snapToEdge(point: Point, size: Size, workArea: Rectangle): Point {
-  const inside = clampToWorkArea(point, size, workArea);
-  const left = workArea.x + SNAP_MARGIN;
-  const right = workArea.x + workArea.width - size.width - SNAP_MARGIN;
-  const center = inside.x + size.width / 2;
-  const middle = workArea.x + workArea.width / 2;
-  return { x: center < middle ? left : right, y: inside.y };
-}
-
-/** The compact panel, as drawn in the design. */
-export const PANEL_SIZE: Size = { width: 380, height: 500 };
-
-const PANEL_GAP = 8;
-const CORNER_MARGIN = { x: 16, y: 8 };
+/** The first position of the dot: the right edge, vertically centered. */
+export const defaultDotPosition = (workArea: Rectangle): Point => rightEdgeCentered(DOT_WINDOW_SIZE, workArea);
 
 /**
- * The panel opens on the side of the dot with more room, so it flips to the
- * dot's left near the right edge of the screen. It lines up with the dot's
- * bottom edge when the dot is in the lower half of the screen and with its
- * top edge otherwise, then is pulled back inside the work area.
+ * After a drag the dot rests against the nearest edge, on any side, 12 px
+ * inside it, and keeps its place along that edge. Ties prefer left, right,
+ * top, then bottom.
+ */
+export function snapToEdge(point: Point, size: Size, workArea: Rectangle): Point {
+  const along = clampToWorkArea(point, size, workArea, EDGE_MARGIN);
+  const distances = [
+    point.x - workArea.x,
+    workArea.x + workArea.width - (point.x + size.width),
+    point.y - workArea.y,
+    workArea.y + workArea.height - (point.y + size.height),
+  ];
+  const nearest = distances.indexOf(Math.min(...distances));
+  if (nearest === 0) return { x: workArea.x + EDGE_MARGIN, y: along.y };
+  if (nearest === 1) return { x: workArea.x + workArea.width - size.width - EDGE_MARGIN, y: along.y };
+  if (nearest === 2) return { x: along.x, y: workArea.y + EDGE_MARGIN };
+  return { x: along.x, y: workArea.y + workArea.height - size.height - EDGE_MARGIN };
+}
+
+/**
+ * The panel opens on the side of the dot with more room (to the right when
+ * both are equal), centered on the dot vertically, then is pulled back inside
+ * the work area.
  */
 export function panelBesideDot(dot: Rectangle, panel: Size, workArea: Rectangle): Point {
-  const opensLeft = dot.x + dot.width / 2 > workArea.x + workArea.width / 2;
-  const opensUp = dot.y + dot.height / 2 > workArea.y + workArea.height / 2;
+  const roomLeft = dot.x - workArea.x;
+  const roomRight = workArea.x + workArea.width - (dot.x + dot.width);
   return clampToWorkArea(
     {
-      x: opensLeft ? dot.x - PANEL_GAP - panel.width : dot.x + dot.width + PANEL_GAP,
-      y: opensUp ? dot.y + dot.height - panel.height : dot.y,
+      x: roomRight >= roomLeft ? dot.x + dot.width + PANEL_GAP : dot.x - PANEL_GAP - panel.width,
+      y: dot.y + dot.height / 2 - panel.height / 2,
     },
     panel,
     workArea,
+    EDGE_MARGIN,
   );
 }
 
-/** With no dot to sit beside, the panel drops from the top-right, where menu bar and tray entries live. */
-export function panelInCorner(panel: Size, workArea: Rectangle): Point {
-  return clampToWorkArea(
-    { x: workArea.x + workArea.width - panel.width - CORNER_MARGIN.x, y: workArea.y + CORNER_MARGIN.y },
-    panel,
-    workArea,
-  );
+/**
+ * With the dot hidden the panel goes back where it was last hidden when that
+ * spot is on this display (pulled inside it); otherwise it opens at the right
+ * edge, vertically centered.
+ */
+export function panelAlone(remembered: Point | null, panel: Size, workArea: Rectangle): Point {
+  if (remembered !== null) {
+    const centerX = remembered.x + panel.width / 2;
+    const centerY = remembered.y + panel.height / 2;
+    const onThisDisplay =
+      centerX >= workArea.x &&
+      centerX < workArea.x + workArea.width &&
+      centerY >= workArea.y &&
+      centerY < workArea.y + workArea.height;
+    if (onThisDisplay) return clampToWorkArea(remembered, panel, workArea, EDGE_MARGIN);
+  }
+  return rightEdgeCentered(panel, workArea);
+}
+
+/** The frame to return to after full screen: the one before, kept inside a display that still exists. */
+export function restoreFrame(before: Rectangle, workArea: Rectangle): Rectangle {
+  return { ...before, ...clampToWorkArea(before, before, workArea, EDGE_MARGIN) };
 }

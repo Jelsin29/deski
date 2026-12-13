@@ -7,7 +7,7 @@ import {
   startPlacement,
   type DotMemory,
 } from './dot-memory.ts';
-import { clampToWorkArea, DOT_WINDOW_SIZE, snapToEdge, type Rectangle } from './placement.ts';
+import { DOT_WINDOW_SIZE, snapToEdge, type Rectangle } from './placement.ts';
 import type { StateFile } from './state-file.ts';
 
 export type DotScreen = Pick<Electron.Screen, 'getAllDisplays' | 'getPrimaryDisplay' | 'getDisplayMatching' | 'on'>;
@@ -19,6 +19,8 @@ export interface DotOptions {
   file: StateFile;
   /** Opens a window in dot mode with the app's usual hardening and loads the renderer into it. */
   openWindow(options: Electron.BrowserWindowConstructorOptions): Promise<Electron.BrowserWindow>;
+  /** Runs `callback` after `delay` ms; the returned function cancels it. */
+  schedule(callback: () => void, delay: number): () => void;
 }
 
 export interface Dot {
@@ -31,27 +33,46 @@ export interface Dot {
   bounds(): Rectangle | null;
   /** Whether these web contents are the dot's own. */
   owns(contents: Electron.WebContents): boolean;
-  /** Snaps the dot to the nearest edge and remembers where it rests. */
-  drop(): void;
+  /**
+   * The user moved the dot. Once it has not moved for 300 ms the drag is over:
+   * the dot snaps to the nearest edge and remembers where it rests.
+   */
+  moved(): void;
 }
+
+/** How long the dot must stay still before a drag counts as finished. */
+export const DRAG_SETTLE_MS = 300;
 
 const STATE_EVENT: DotStateEvent = 'dot:state';
 
 /** The small frameless, transparent, always-on-top window that carries the mark. */
-export function createDot({ screen, platform, file, openWindow }: DotOptions): Dot {
+export function createDot({ screen, platform, file, openWindow, schedule }: DotOptions): Dot {
   let memory: DotMemory = parseDotMemory(undefined);
   let window: Electron.BrowserWindow | null = null;
   let state: DotState = { kind: 'idle', unread: 0 };
+  let cancelSettle: (() => void) | null = null;
 
-  const persist = (): void => file.write(JSON.stringify(memory));
+  const persist = (): void => void file.write(JSON.stringify(memory));
   const send = (): void => window?.webContents.send(STATE_EVENT, state);
 
-  /** Brings the dot back inside the screen after a display was removed or resized. */
+  /** Brings the dot back to an edge of the screen after a display was removed or resized. */
   function keepOnScreen(): void {
     if (window === null) return;
     const bounds = window.getBounds();
-    const { x, y } = clampToWorkArea(bounds, DOT_WINDOW_SIZE, screen.getDisplayMatching(bounds).workArea);
-    window.setPosition(x, y);
+    const { x, y } = snapToEdge(bounds, DOT_WINDOW_SIZE, screen.getDisplayMatching(bounds).workArea);
+    window.setPosition(Math.round(x), Math.round(y));
+  }
+
+  /** Snaps the dot to the nearest edge of its display and remembers where it rests. */
+  function settle(): void {
+    cancelSettle = null;
+    if (window === null) return;
+    const bounds = window.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const { x, y } = snapToEdge(bounds, DOT_WINDOW_SIZE, display.workArea);
+    window.setPosition(Math.round(x), Math.round(y));
+    memory = rememberPosition(memory, display.id, { x: Math.round(x), y: Math.round(y) });
+    persist();
   }
 
   return {
@@ -103,14 +124,10 @@ export function createDot({ screen, platform, file, openWindow }: DotOptions): D
     },
     bounds: () => (window !== null && !memory.hidden ? window.getBounds() : null),
     owns: (contents) => window !== null && window.webContents === contents,
-    drop() {
+    moved() {
       if (window === null) return;
-      const bounds = window.getBounds();
-      const display = screen.getDisplayMatching(bounds);
-      const { x, y } = snapToEdge(bounds, DOT_WINDOW_SIZE, display.workArea);
-      window.setPosition(Math.round(x), Math.round(y));
-      memory = rememberPosition(memory, display.id, { x: Math.round(x), y: Math.round(y) });
-      persist();
+      cancelSettle?.();
+      cancelSettle = schedule(settle, DRAG_SETTLE_MS);
     },
   };
 }

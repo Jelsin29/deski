@@ -1,22 +1,18 @@
 import { localeFromTags, type Locale } from '../shared/locale.ts';
+import { en } from '../renderer/i18n/en.ts';
+import { es } from '../renderer/i18n/es.ts';
+import { tr, type Messages } from '../renderer/i18n/tr.ts';
 
-/** Text the main process shows itself (tray, menus); the renderer has its own catalogs. */
-export interface MainLabels {
-  tooltip: string;
-  openDeski: string;
-  openFullWindow: string;
-  showDot: string;
-  hideDot: string;
-  quit: string;
-}
+/**
+ * Text the main process shows itself (tray, menus). It lives in the same
+ * catalogs as the renderer's strings, under `tray`, so every user-facing word
+ * is in one place and the three locales cannot drift apart.
+ */
+export type MainLabels = Messages['tray'];
 
-const LABELS: Record<Locale, MainLabels> = {
-  tr: { tooltip: 'Deski', openDeski: 'Deski’yi aç', openFullWindow: 'Tam pencereyi aç', showDot: 'Yüzen noktayı göster', hideDot: 'Yüzen noktayı gizle', quit: 'Deski’den çık' },
-  en: { tooltip: 'Deski', openDeski: 'Open Deski', openFullWindow: 'Open full window', showDot: 'Show floating dot', hideDot: 'Hide floating dot', quit: 'Quit Deski' },
-  es: { tooltip: 'Deski', openDeski: 'Abrir Deski', openFullWindow: 'Abrir ventana completa', showDot: 'Mostrar el punto flotante', hideDot: 'Ocultar el punto flotante', quit: 'Salir de Deski' },
-};
+const CATALOGS: Record<Locale, Messages> = { tr, en, es };
 
 /** Labels in the first supported system language, English otherwise. */
 export function mainLabels(systemLanguages: readonly string[]): MainLabels {
-  return LABELS[localeFromTags(systemLanguages)];
+  return CATALOGS[localeFromTags(systemLanguages)].tray;
 }

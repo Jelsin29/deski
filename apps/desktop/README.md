@@ -54,16 +54,18 @@ src/
 │   ├── main.ts             composition root: hands Electron and process globals to startup.ts
 │   ├── startup.ts          composition of the windows, tray, shortcut and IPC (Electron injected)
 │   ├── secure-window.ts    the hardening every window gets (sandbox, isolation, denied navigation)
-│   ├── dot.ts              floating dot window: position memory, drag drop, state
+│   ├── dot.ts              floating dot window: position memory, snap after a drag, state
 │   ├── dot-memory.ts       what the dot remembers per display (pure)
 │   ├── dot-state.ts        idle / working / attention / offline from backend activity (pure)
-│   ├── panel.ts            compact panel window: placement, hide on blur
+│   ├── panel.ts            compact panel window: placement, hide on blur, full screen
 │   ├── placement.ts        screen geometry for the dot and the panel (pure)
-│   ├── tray.ts             tray entry and menu
-│   ├── shortcut.ts         global shortcut registration
+│   ├── tray.ts             tray entry and menu (rebuilt whenever what it shows changes)
+│   ├── shortcut.ts         the global shortcut: register, change live, remember
+│   ├── accelerator.ts      Electron accelerator rules and the normal spelling (pure)
+│   ├── login-item.ts       launch at login: Electron on macOS and Windows, XDG autostart on Linux
 │   ├── platform.ts         Wayland detection
-│   ├── labels.ts           the few strings main shows itself (tray menu)
-│   ├── state-file.ts       the small JSON file the dot keeps in the data folder
+│   ├── labels.ts           the tray's strings, taken from the renderer's i18n catalogs
+│   ├── state-file.ts       the small JSON files the app keeps in the data folder (dot, shortcut)
 │   ├── ipc.ts              IPC handlers (trusted sender check + validation)
 │   ├── ipc-validation.ts   payload validation mirroring the backend bounds
 │   ├── backend-client.ts   typed HTTP client for /api/v1
@@ -128,13 +130,16 @@ selected chat provider is unavailable. The health check reports process liveness
 Deski can be reached without opening the full window. The design is
 `design/deski-dot/02-floating-dot.html`.
 
-- **Floating dot.** A small frameless, transparent, always-on-top window shows the brand mark. It
-  never takes focus when clicked. Drag it anywhere: it is moved by the pointer's relative travel
-  through `window:move` (the same technique as the macOS headers) and on release `dot:drop` snaps it
-  to the nearer side edge and remembers the position **per display** in `dot.json` in the app data
-  folder (`app.getPath('userData')`; `dot-memory.ts` validates the file and keeps a stale position on
-  screen). A click toggles the panel. It follows the screen: a removed display or a resolution
-  change moves it back into view.
+- **Floating dot.** A frameless, transparent, always-on-top window of 72 px shows the brand mark in
+  a 66 px disc. It never takes focus when clicked. Drag it anywhere: it is moved by the pointer's
+  relative travel through `window:move` (the same technique as the macOS headers). Once it has not
+  moved for 300 ms the drag is over: main (`dot.ts`) snaps it to the **nearest edge of its monitor,
+  on any side, 12 px inside it**, and remembers the position **per display** in `dot.json` in the app
+  data folder (`app.getPath('userData')`; `dot-memory.ts` validates the file and snaps a remembered
+  position again at launch, because the displays may have changed). First launch: the right edge of
+  the primary display, vertically centered. A click toggles the panel. A removed display or a
+  resolution change snaps it back into view. With the system's **Reduce motion** setting nothing
+  animates: the working ring and the attention glow stay still.
 - **States.** The main process derives them (`dot-state.ts`) from the backend traffic it already
   sees and sends them to the dot: **working** while a reply streams (ring turns), **attention** when
   a reply or an error finished while neither the full window nor the panel was in front (red badge
@@ -142,27 +147,67 @@ Deski can be reached without opening the full window. The design is
   unreachable (greyed with a cross; clicking retries the health check), otherwise idle. The
   backend is probed at launch, on a click while offline, and by every stream; it is not polled.
 - **Compact panel.** The same renderer in window mode `panel` (`--deski-window-mode=panel` read by
-  the preload): no sidebar or settings, a compact header (new chat, open in full window, close), the
-  composer and a shortcut hint. It opens beside the dot on the side with room (flipping near screen
-  edges), or in the top-right corner of the display under the cursor when the dot is hidden. `Esc` or
-  losing focus hides it. `⌘↵` / `Ctrl+Enter` expands to the full window on the same chat (the chat
-  is local, so the full window reads it from `localStorage`; chats saved by one window appear in the
-  other through the `storage` event, but never while a reply is streaming). `⌘N` / `Ctrl+N` starts a new chat. The native
-  file picker would blur the panel, so the attach button tells main (`panel:hold`) to ignore that one
-  blur. On macOS the panel is a non-activating `NSPanel` (`type: 'panel'`): it takes the keyboard
-  without activating Deski or pulling the full window forward. A click that blurs the panel and
-  arrives as a toggle within 300 ms is treated as the same gesture, so it does not reopen it.
+  the preload): 420 × 640 px with 20 px corners, translucent on macOS (`vibrancy: 'hud'`), no
+  sidebar. The header has icon buttons with tooltips: new chat, **Settings** (the settings page
+  opens inside the panel), **Hide the dot** (an eye; it becomes *Show the dot* while the dot is
+  hidden), **Full screen**, open in the full window, and **Hide**. It opens beside the dot on the
+  side with more room, vertically centered on the dot and 12 px inside the screen. `Esc` goes, in
+  order: an `Esc` that something inside the panel already handled (`preventDefault`) is left alone;
+  in full screen it restores the panel; otherwise it hides it. Losing focus hides it too.
+  `⌘↵` / `Ctrl+Enter` expands to the full window on the same chat (the chat is local, so the full
+  window reads it from `localStorage`; chats saved by one window appear in the other through the
+  `storage` event, but never while a reply is streaming). `⌘N` / `Ctrl+N` starts a new chat. The
+  native file picker would blur the panel, so the attach button tells main (`panel:hold`) to ignore
+  that one blur. On macOS the panel is a non-activating `NSPanel` (`type: 'panel'`): it takes the
+  keyboard without activating Deski or pulling the full window forward. A click that blurs the panel
+  and arrives as a toggle within 300 ms is treated as the same gesture, so it does not reopen it.
+- **Full screen.** The header button, or `⌘⇧F` (`Ctrl+Shift+F` elsewhere) while the panel has
+  focus, makes the panel fill the work area of its display (`panel:fullscreen`): the menu bar and the
+  Dock stay visible, and it is not a macOS Space. The frame before is remembered and restored (kept
+  on a display that still exists). While it is full screen the panel is not moved when it opens, and
+  the conversation and composer use a centered 780 px reading column.
+- **Hiding the dot.** The tray item *Hide the dot* / *Show the dot* and the eye button in the panel
+  header (`dot:set-visibility`; the tray tells an open panel through `dot:visibility-changed`) hide
+  or show the dot and save the choice in `dot.json`. With the dot hidden, the shortcut and the
+  tray's Open place the panel where it was last hidden if that is on the display under the pointer,
+  otherwise at the right edge of that display, vertically centered (the last spot is kept in memory,
+  not across launches).
 - **Tray.** A monochrome template glyph on macOS (`assets/tray/trayTemplate.png` and `@2x`,
   generated by `node apps/desktop/scripts/make-tray-icons.mjs` from the ring, stem and dot of
   `assets/logo.svg`; the test fails if the committed files drift from the script). Windows and Linux
   have no template images and their panels are light or dark independently of the app, so they use
   the colored app icon. A click toggles the panel and a right click opens the menu on macOS and
-  Windows; on Linux appindicator trays emit no click, so the menu opens on any click. Menu: Open
-  Deski (panel), Open full window, Show or Hide floating dot (remembered), Quit.
+  Windows; on Linux appindicator trays emit no click, so the menu opens on any click. Menu, rebuilt each
+  time it opens so it is always current: **Open** (with the current shortcut shown beside it),
+  **Open full window**, **Hide the dot** / **Show the dot** (remembered), **Launch at login** (a
+  check item) and **Quit**. Where there is no panel (native Wayland) the menu is Open (the full
+  window), Launch at login and Quit. The tray's text comes from the same catalogs as the rest of the
+  UI (`tray` in `renderer/i18n/*.ts`, which `labels.ts` imports) and follows the system language.
+- **Launch at login.** macOS and Windows use Electron's `setLoginItemSettings` (on Windows it
+  registers the executable, plus the app folder while the app is not packaged). Linux has no such
+  call, so the tray item writes or removes an XDG autostart entry,
+  `$XDG_CONFIG_HOME/autostart/deski.desktop` (`~/.config/autostart/` by default). An unpackaged
+  checkout registers Electron with the app folder; a packaged build registers its own executable.
 - **Global shortcut.** `Alt+Space` (`Ctrl+Alt+Space` on Windows, where `Alt+Space` is the window
-  menu) toggles the panel. If it cannot be registered (another app holds it, or the system refuses)
-  the failure is logged and Deski carries on; the registered shortcut is passed to the renderer
-  (`--deski-shortcut=`) so the hint only shows a shortcut that works.
+  menu) toggles the panel, and it is configurable in **Settings → Keyboard shortcut**. *Change*
+  records the next key combination from the physical key (`code`) and *Reset to default* restores the
+  platform default; `Esc` cancels recording (the recorder listens first and takes every key, so the
+  panel is not hidden), as do a click elsewhere or the window losing focus. Rules, checked by main
+  (`accelerator.ts`, Electron's accelerator grammar) before anything is registered: it must parse,
+  and needs Cmd/Alt/Ctrl (Ctrl/Alt/Super off macOS) unless it is F1–F24; `Esc` alone is refused. A
+  shortcut the system or another app holds is refused with "That shortcut is taken by the system or
+  another app." and the old one stays. It is applied live (the new one is bound first, saved to
+  `shortcut.json` in the data folder, and only then is the old one released), so there is no
+  restart; the tray's Open label and the panel's hint update at once (`shortcut:changed`). If the
+  saved shortcut cannot be registered at launch the failure is logged and Deski carries on without
+  one; the registered shortcut is also passed to new windows (`--deski-shortcut=`) so the hint only
+  shows a shortcut that works.
+- **Single instance and `--toggle`.** Deski takes Electron's single-instance lock: a second launch
+  hands its arguments to the running app and exits. `--toggle` toggles the panel, any other launch
+  shows it, and a first launch with `--toggle` opens the panel once the app is up. Where the app
+  cannot register a shortcut itself, bind one in the desktop to run `deski --toggle` (an unpackaged
+  checkout runs `electron apps/desktop --toggle`). Without a panel (native Wayland) either brings the
+  full window forward.
 - **Security.** Every window goes through `secure-window.ts`: sandbox, context isolation, no Node.js
   or webviews, denied new windows, redirects and navigation (reloading the page stays allowed) and
   the same preload. All of them load the same `index.html`, so the trusted-sender check in `ipc.ts`
@@ -174,54 +219,82 @@ Deski can be reached without opening the full window. The design is
 
 ### Platform support and limits
 
-| | macOS | Windows | Linux X11 | Linux Wayland |
-| --- | --- | --- | --- | --- |
-| Floating dot, always on top | yes (over full-screen apps too) | yes | yes | **no** |
-| Compact panel beside the dot | yes | yes | yes | **no** |
-| Global shortcut | `Alt+Space` | `Ctrl+Alt+Space` | `Alt+Space` | **not registered** |
-| Tray icon | menu bar template | colored icon | colored icon (needs a tray host) | colored icon (needs a tray host) |
-| Verified here | **yes** | no | no | no |
+| | macOS | Windows | Linux X11 | Linux GNOME Wayland (XWayland) | Linux native Wayland (Hyprland, forced) |
+| --- | --- | --- | --- | --- | --- |
+| Floating dot, always on top | yes (over full-screen apps too) | yes | yes | yes | **no** |
+| Compact panel placed beside the dot | yes | yes | yes | yes | **no** (tray and full window) |
+| Global shortcut | `Alt+Space` | `Ctrl+Alt+Space` | `Alt+Space` | `Alt+Space`, **only while an X11 window has focus** | **not registered** |
+| `deski --toggle` from a desktop shortcut | works | works | works | **the way to get a shortcut** | **the way to get a shortcut** |
+| Tray icon | menu bar template | colored icon | colored icon (needs a tray host) | colored icon (needs a tray host) | colored icon (needs a tray host) |
+| Launch at login | Electron login item | Electron login item | XDG autostart entry | XDG autostart entry | XDG autostart entry |
+| Verified here | **yes** | no | no | no | no |
 
-Wayland compositors do not let an application position its own windows or keep them on top, and
-global shortcuts need a desktop portal Electron does not enable by default. `platform.ts` treats a
-Linux session as Wayland when `XDG_SESSION_TYPE=wayland`, unless `--ozone-platform=x11` (or
-`--ozone-platform-hint=x11`, or `ELECTRON_OZONE_PLATFORM_HINT=x11`) forces XWayland, which can place
-windows; `--ozone-platform=wayland` forces the degraded mode. There Deski opens no dot or panel and
-registers no shortcut: the tray menu is Open Deski (the full window) and Quit, and the dot is not
-probed. On any platform the tray may be hidden by the desktop (GNOME without an extension); the dot
-or the full window are then the way in.
+`platform.ts` (`planDisplay`) decides how Deski draws on a Linux session:
+
+- **X11**: nothing special.
+- **Wayland that is not Hyprland, with `DISPLAY` set (XWayland, the usual GNOME case)**: Deski runs
+  under XWayland, so the dot, the panel placement and the shortcut work as on X11. Chromium chooses
+  its windowing backend before any script runs, so a flag set from JavaScript would come too late:
+  at launch Deski gives the single-instance lock back, calls `app.relaunch()` with
+  `--ozone-platform=x11` added and exits, and the new process is the app. A second launch never
+  does this (it only hands its arguments to the running app). To skip the restart, start Deski with
+  `--ozone-platform=x11` yourself. The shortcut grab only sees keys while an X11 window has focus,
+  because XWayland does not see keys typed into native Wayland windows; so also add a **GNOME custom
+  shortcut** (Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts) that runs `deski --toggle`
+  and works everywhere.
+- **Native Wayland** (Hyprland, a Wayland session without XWayland, `--ozone-platform=wayland`,
+  `--ozone-platform-hint=wayland` or `ELECTRON_OZONE_PLATFORM_HINT=wayland`): the compositor places
+  windows, so Deski opens no dot and no panel, registers no shortcut (Settings explains it) and does
+  not probe the backend for a dot that is not there. The tray menu is Open (the full window), Launch
+  at login and Quit. Bind a key to run `deski --toggle`, which brings the full window forward; on
+  Hyprland: `bind = ALT, SPACE, exec, deski --toggle`.
+
+Where the executable is not called `deski` (an unpackaged checkout) the command is
+`electron apps/desktop --toggle`. On any platform the tray may be hidden by the desktop (GNOME
+without an AppIndicator extension); the dot or the full window are then the way in. Launch at login
+on Linux writes `~/.config/autostart/deski.desktop`.
 
 ### Manual check list: Windows and Linux
 
 Only macOS was exercised with a real Electron run (dot, drag, panel, blur, expand, states). Run this on
 Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relying on it there:
 
-1. **Dot appears** at the bottom-right of the primary display, above other windows, with no taskbar
+1. **Dot appears** at the right edge of the primary display, vertically centered, above other windows, with no taskbar
    entry. Clicking it does not take focus from the app you were typing in.
 2. **Drag** the dot (press, move, release): it follows the pointer without running away, rests
-   against the nearer side edge and stays there after quitting and relaunching. Drag it to a second
+   against the nearest screen edge (any side, 12 px inside it) about 300 ms after you stop, and stays there after quitting and relaunching. Drag it to a second
    display and relaunch: it returns to that display. Unplug that display: it moves back into view.
 3. **Click** the dot: the panel opens beside it (flipping to the other side near the screen edge),
-   with focus in the composer. Click again, press `Esc`, or click another app: it hides. Clicking the
+   with focus in the composer. Click again, press `Esc`, or click another app: it hides. The header
+   buttons show tooltips; *Full screen* (or `Ctrl+Shift+F`) fills the work area of that display with a
+   centered reading column, and `Esc` restores the panel before a second `Esc` hides it. The eye
+   hides the dot; the shortcut then opens the panel at the right edge of the display under the pointer. Clicking the
    dot while the panel is open closes it instead of closing and reopening it.
 4. **Panel**: send a message and watch the reply stream. The dot ring turns while it streams. With
    another app in front, finish a reply: the dot shows a red badge with `1`; opening the panel clears it.
 5. **Attach** a file with the paperclip: the native picker opens and the panel stays open afterwards
    (on Windows and Linux the picker takes the focus, so this is the case most likely to need work).
 6. **Expand** with the header button and with `Ctrl+Enter`: the full window opens on the same chat.
-7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app. With
+7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app.
+   Settings → Keyboard shortcut → Change records another one (try one without a modifier, `Esc`, and one
+   another app holds) and the tray's Open label follows it. Running the app a second time, with and
+   without `--toggle`, shows or toggles the panel instead of starting another Deski. With
    another app holding the shortcut, Deski still starts, logs the failure, and the panel hint shows no
    shortcut.
-8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. Windows: click toggles
+8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. *Launch at login* is a
+   check item: on Linux it creates and removes `~/.config/autostart/deski.desktop`. Windows: click toggles
    the panel, right click opens the menu. Linux: any click opens the menu. Open Deski, Open full window,
-   Hide floating dot (and Show floating dot again, also after a relaunch), and Quit all work.
+   Hide the dot (and Show the dot again, also after a relaunch), and Quit all work.
 9. **Offline**: start with `npm run dev:desktop` and no backend: the dot is greyed with a cross. Start the
    backend and click the dot: it returns to normal.
 10. **Closing** the full window: Windows keeps running in the tray; Linux keeps running while the dot
     is shown and quits when it is hidden.
-11. **Wayland session**: no dot and no panel appear, no shortcut is registered, the tray menu has only
-    Open Deski and Quit, and closing the window quits. Then launch with `--ozone-platform=x11`: the dot
-    and panel return.
+11. **Linux sessions**: on GNOME Wayland, Deski restarts once at launch and then shows the dot and the
+    panel; `Alt+Space` works while an X11 window (for example the dot's panel) has focus, and a GNOME custom
+    shortcut running `deski --toggle` works from anywhere (a second launch toggles the panel and exits). On
+    Hyprland, or with `--ozone-platform=wayland`: no dot and no panel appear, no shortcut is registered
+    (Settings explains it), the tray menu has only Open, Launch at login and Quit, closing the window quits,
+    and a `bind` running `deski --toggle` brings the window forward.
 12. **High DPI / mixed scale factors** (Windows): the dot is not clipped and its badge is fully visible.
 
 ## Window dragging (macOS)

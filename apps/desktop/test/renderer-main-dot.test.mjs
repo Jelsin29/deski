@@ -11,7 +11,6 @@ test('boots the floating dot instead of the app in a dot window', async () => {
     windowMode: 'dot',
     onDotState: () => () => {},
     activateDot: async () => ({ ok: true, data: undefined }),
-    dropDot: async () => ({ ok: true, data: undefined }),
     moveWindow: async () => ({ ok: true, data: undefined }),
     listChats: async () => assert.fail('the dot never touches chats'),
   };

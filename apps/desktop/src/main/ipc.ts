@@ -6,6 +6,8 @@ import type {
   ChatStreamChunk,
   IpcChannel,
   IpcContract,
+  ShortcutInfo,
+  ShortcutOutcome,
   WindowOffset,
 } from '../shared/deski-api.js';
 import type { BackendClient } from './backend-client.ts';
@@ -15,9 +17,12 @@ import {
   parseChatId,
   parseDocumentId,
   parseDocumentRequest,
+  parseDotVisibility,
   parsePanelExpand,
+  parsePanelFullScreen,
   parsePanelHold,
   parseSettingsPatch,
+  parseShortcutRequest,
   parseTokenUpdate,
   parseWindowOffset,
 } from './ipc-validation.ts';
@@ -36,10 +41,19 @@ const noPayload = (): undefined => undefined;
 export interface WindowHost {
   moveWindow(sender: WebContents, offset: WindowOffset): void;
   activateDot(sender: WebContents): void;
-  dropDot(sender: WebContents): void;
+  /** The global shortcut and whether it can be changed here. */
+  shortcutInfo(): ShortcutInfo;
+  /** Applies a new global shortcut live. */
+  setShortcut(shortcut: string): ShortcutOutcome;
+  /** Whether the user wants the dot shown. */
+  dotVisible(): boolean;
+  /** Hides or shows the dot on behalf of the panel; answers the resulting state. */
+  setDotVisible(sender: WebContents, visible: boolean): boolean;
   hidePanel(sender: WebContents): void;
   expandPanel(sender: WebContents, chatId: string | null): void;
   holdPanel(sender: WebContents, held: boolean): void;
+  /** Fills the panel's display or restores its frame; answers the resulting state. */
+  setPanelFullScreen(sender: WebContents, on: boolean): boolean;
   activity: BackendActivity;
 }
 
@@ -108,10 +122,11 @@ export function registerIpcHandlers(
     host.activateDot(event.sender);
     return { ok: true, data: undefined };
   });
-  handle('dot:drop', noPayload, async (_request, event) => {
-    host.dropDot(event.sender);
-    return { ok: true, data: undefined };
-  });
+  handle('dot:visibility', noPayload, async () => ({ ok: true, data: { visible: host.dotVisible() } }));
+  handle('dot:set-visibility', parseDotVisibility, async ({ visible }, event) => ({
+    ok: true,
+    data: { visible: host.setDotVisible(event.sender, visible) },
+  }));
   handle('panel:hide', noPayload, async (_request, event) => {
     host.hidePanel(event.sender);
     return { ok: true, data: undefined };
@@ -124,4 +139,10 @@ export function registerIpcHandlers(
     host.holdPanel(event.sender, held);
     return { ok: true, data: undefined };
   });
+  handle('shortcut:get', noPayload, async () => ({ ok: true, data: host.shortcutInfo() }));
+  handle('shortcut:set', parseShortcutRequest, async ({ shortcut }) => ({ ok: true, data: host.setShortcut(shortcut) }));
+  handle('panel:fullscreen', parsePanelFullScreen, async ({ on }, event) => ({
+    ok: true,
+    data: { on: host.setPanelFullScreen(event.sender, on) },
+  }));
 }

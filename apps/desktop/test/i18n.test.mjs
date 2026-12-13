@@ -155,3 +155,21 @@ test('English and Spanish translate every Turkish message and keep function argu
     }
   }
 });
+
+test('a shortcut taken by the system or another app is refused in these exact words, and the old one stays', async () => {
+  const { window } = mountApp(
+    { setShortcut: async () => ({ ok: true, data: { saved: false, reason: 'taken' } }) },
+    { languages: ['en'] },
+  );
+  window.document.querySelector('.nav-button').click();
+  await flush();
+  const caps = () => [...window.document.querySelectorAll('.shortcut-setting__keys .kbd')].map((key) => key.textContent);
+  const actions = window.document.querySelector('.shortcut-setting__keys ~ .form-actions');
+
+  [...actions.querySelectorAll('button')].find((button) => button.textContent === 'Change').click();
+  window.document.body.dispatchEvent(new window.KeyboardEvent('keydown', { code: 'KeyK', altKey: true, bubbles: true, cancelable: true }));
+  await flush();
+
+  assert.equal(actions.querySelector('.form-status').textContent.trim(), 'That shortcut is taken by the system or another app.');
+  assert.deepEqual(caps(), ['⌥', 'Space']);
+});

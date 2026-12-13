@@ -2,10 +2,13 @@ import type {
   ChatRequest,
   ChatStreamRequest,
   DocumentRequest,
+  DotVisibilityRequest,
   PanelExpandRequest,
+  PanelFullScreenRequest,
   PanelHoldRequest,
   Provider,
   SettingsPatch,
+  ShortcutRequest,
   TokenUpdate,
   WindowOffset,
 } from '../shared/deski-api.js';
@@ -93,6 +96,21 @@ export function parsePanelExpand(input: unknown): PanelExpandRequest | null {
 
 export function parsePanelHold(input: unknown): PanelHoldRequest | null {
   return isRecord(input) && typeof input.held === 'boolean' ? { held: input.held } : null;
+}
+
+export function parsePanelFullScreen(input: unknown): PanelFullScreenRequest | null {
+  return isRecord(input) && typeof input.on === 'boolean' ? { on: input.on } : null;
+}
+
+export function parseDotVisibility(input: unknown): DotVisibilityRequest | null {
+  return isRecord(input) && typeof input.visible === 'boolean' ? { visible: input.visible } : null;
+}
+
+/** An accelerator is a few short words joined by `+`; the bound only keeps absurd payloads out of the parser. */
+const MAX_SHORTCUT_LENGTH = 64;
+
+export function parseShortcutRequest(input: unknown): ShortcutRequest | null {
+  return isRecord(input) && isText(input.shortcut, MAX_SHORTCUT_LENGTH) ? { shortcut: input.shortcut } : null;
 }
 
 export function parseDocumentRequest(input: unknown): DocumentRequest | null {

@@ -68,6 +68,9 @@
   /* Layout */
   --sidebar-width: 264px;
   --content-width: 768px;
+  /* The column the conversation and composer use when the panel fills the screen. */
+  --reading-width: 780px;
+  --radius-panel: 20px;
   --titlebar-height: 52px;
   --traffic-light-inset: 84px;
 

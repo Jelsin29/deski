@@ -741,6 +741,10 @@
   background: var(--color-sidebar);
 }
 
+:root[data-platform="darwin"][data-window="panel"] .panel-header {
+  background: color-mix(in srgb, var(--color-sidebar) 55%, transparent);
+}
+
 .panel-header__title {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
@@ -760,4 +764,13 @@
   padding: 0 0 var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
+}
+
+/* Settings: the keyboard shortcut and its recorder */
+
+.shortcut-setting__keys {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: var(--space-2);
 }

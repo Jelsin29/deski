@@ -1,4 +1,4 @@
-import { clampToWorkArea, defaultDotPosition, DOT_WINDOW_SIZE, type Point, type Rectangle } from './placement.ts';
+import { defaultDotPosition, DOT_WINDOW_SIZE, snapToEdge, type Point, type Rectangle } from './placement.ts';
 
 /** What the dot remembers between launches. Positions are kept per display. */
 export interface DotMemory {
@@ -58,8 +58,9 @@ export function rememberHidden(memory: DotMemory, hidden: boolean): DotMemory {
 
 /**
  * Where the dot opens: on the display it was last on if that is still
- * connected (otherwise the primary one), at its remembered spot there kept
- * inside the work area, or in the default corner when it has none.
+ * connected (otherwise the primary one), at its remembered spot there snapped
+ * again to the nearest edge (the display may have changed since), or at the
+ * right edge, vertically centered, when it has none.
  */
 export function startPlacement(
   memory: DotMemory,
@@ -73,6 +74,6 @@ export function startPlacement(
   const saved = memory.positions[display.id];
   return {
     displayId: display.id,
-    position: saved ? clampToWorkArea(saved, DOT_WINDOW_SIZE, display.workArea) : defaultDotPosition(display.workArea),
+    position: saved ? snapToEdge(saved, DOT_WINDOW_SIZE, display.workArea) : defaultDotPosition(display.workArea),
   };
 }

@@ -8,6 +8,8 @@ import type {
   DeskiApi,
   DotState,
   DotStateEvent,
+  DotVisibilityEvent,
+  ShortcutChangeEvent,
   IpcChannel,
   IpcContract,
   WindowMode,
@@ -16,6 +18,8 @@ import type {
 const CHAT_CHUNK: ChatChunkEvent = 'chat:chunk';
 const DOT_STATE: DotStateEvent = 'dot:state';
 const CHAT_OPEN: ChatOpenEvent = 'chat:open';
+const SHORTCUT_CHANGED: ShortcutChangeEvent = 'shortcut:changed';
+const DOT_VISIBILITY: DotVisibilityEvent = 'dot:visibility-changed';
 const SHORTCUT_PREFIX = '--deski-shortcut=';
 const WINDOW_MODES: readonly WindowMode[] = ['full', 'panel', 'dot'];
 
@@ -74,10 +78,14 @@ export function createDeskiApi(
     deleteChat: (chatId) => invoke('chats:delete', chatId),
     moveWindow: (offset) => invoke('window:move', offset),
     activateDot: () => invoke('dot:activate'),
-    dropDot: () => invoke('dot:drop'),
     hidePanel: () => invoke('panel:hide'),
     expandPanel: (chatId) => invoke('panel:expand', { chatId }),
     holdPanel: (held) => invoke('panel:hold', { held }),
+    setPanelFullScreen: (on) => invoke('panel:fullscreen', { on }),
+    getShortcut: () => invoke('shortcut:get'),
+    setShortcut: (shortcut) => invoke('shortcut:set', { shortcut }),
+    getDotVisibility: () => invoke('dot:visibility'),
+    setDotVisibility: (visible) => invoke('dot:set-visibility', { visible }),
     onOpenChat(listener) {
       const onOpen = (_event: IpcRendererEvent, chatId: string | null): void => listener(chatId);
       ipc.on(CHAT_OPEN, onOpen);
@@ -87,6 +95,16 @@ export function createDeskiApi(
       const onState = (_event: IpcRendererEvent, state: DotState): void => listener(state);
       ipc.on(DOT_STATE, onState);
       return () => void ipc.removeListener(DOT_STATE, onState);
+    },
+    onShortcutChange(listener) {
+      const onChange = (_event: IpcRendererEvent, change: { shortcut: string | null }): void => listener(change.shortcut);
+      ipc.on(SHORTCUT_CHANGED, onChange);
+      return () => void ipc.removeListener(SHORTCUT_CHANGED, onChange);
+    },
+    onDotVisibility(listener) {
+      const onVisibility = (_event: IpcRendererEvent, change: { visible: boolean }): void => listener(change.visible);
+      ipc.on(DOT_VISIBILITY, onVisibility);
+      return () => void ipc.removeListener(DOT_VISIBILITY, onVisibility);
     },
   };
 }

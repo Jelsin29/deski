@@ -35,6 +35,10 @@ const electron = vi.hoisted(() => {
     quit() {},
     getLocale: () => 'en-US',
     getPath: () => '/nonexistent/deski-main-test',
+    getAppPath: () => '/nonexistent/deski-main-test/app',
+    isPackaged: false,
+    requestSingleInstanceLock: () => true,
+    getLoginItemSettings: () => ({ openAtLogin: false }),
     dock: undefined,
   };
   return { registered, windows, state, FakeBrowserWindow, app };
@@ -59,7 +63,7 @@ vi.mock('electron', () => ({
 
     on() {}
   },
-  globalShortcut: { register: () => true, unregisterAll() {} },
+  globalShortcut: { register: () => true, unregister() {}, unregisterAll() {} },
   screen: {
     getAllDisplays: () => [{ id: 1, workArea: { x: 0, y: 0, width: 1440, height: 900 } }],
     getPrimaryDisplay: () => ({ id: 1 }),

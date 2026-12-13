@@ -17,11 +17,17 @@ const flush = async () => {
  * A fake Electron that owns everything one boot records, so no state is shared
  * between tests: its windows, registered IPC handlers, app handlers and exits.
  */
-function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale = 'en-US', displays, shortcutTaken = false }) {
+function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale = 'en-US', displays, shortcutTaken = false, takenShortcuts = [], lockAvailable = true, loginItem = { openAtLogin: false }, packaged = false }) {
   const state = {
     trays: [],
     shortcuts: [],
+    shortcutsReleased: [],
     shortcutsCleared: 0,
+    loginItemSets: [],
+    loginItemQueries: [],
+    lockRequests: 0,
+    lockReleases: 0,
+    relaunches: [],
     screenHandlers: new Map(),
     windows: [],
     ipcHandlers: new Map(),
@@ -114,6 +120,10 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
       this.bounds = { ...this.bounds, x, y };
     }
 
+    setBounds(bounds) {
+      this.bounds = bounds;
+    }
+
     isFocused() {
       return this.focusedNow;
     }
@@ -149,6 +159,21 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
       quit: () => (state.quits += 1),
       getLocale: () => locale,
       getPath: (name) => `/userData/${name}`,
+      getAppPath: () => '/app',
+      isPackaged: packaged,
+      requestSingleInstanceLock: () => {
+        state.lockRequests += 1;
+        return lockAvailable;
+      },
+      releaseSingleInstanceLock: () => {
+        state.lockReleases += 1;
+      },
+      relaunch: (options) => state.relaunches.push(options),
+      getLoginItemSettings: (query) => {
+        state.loginItemQueries.push(query);
+        return loginItem;
+      },
+      setLoginItemSettings: (settings) => state.loginItemSets.push(settings),
       dock: platform === 'darwin' ? { setIcon: (icon) => (state.dockIcon = icon) } : undefined,
     },
     BrowserWindow: FakeBrowserWindow,
@@ -191,9 +216,11 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
     globalShortcut: {
       register: (accelerator, handler) => {
         if (shortcutTaken === 'throw') throw new Error('invalid');
+        if (takenShortcuts.includes(accelerator)) return false;
         state.shortcuts.push([accelerator, handler]);
         return !shortcutTaken;
       },
+      unregister: (accelerator) => state.shortcutsReleased.push(accelerator),
       unregisterAll: () => (state.shortcutsCleared += 1),
     },
     screen: {
@@ -226,13 +253,18 @@ async function boot({
   dotLoadError,
   locale,
   shortcutTaken,
+  takenShortcuts,
+  lockAvailable,
+  loginItem,
+  packaged,
   files = {},
   displays = DISPLAYS,
   ready = () => Promise.resolve(),
 } = {}) {
-  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale, displays, shortcutTaken });
+  const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale, displays, shortcutTaken, takenShortcuts, lockAvailable, loginItem, packaged });
   const errors = [];
   const written = [];
+  const made = [];
   const fs = {
     readFileSync: (path) => {
       if (!(path in files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
@@ -242,6 +274,9 @@ async function boot({
       files[path] = text;
       written.push([path, text]);
     },
+    existsSync: (path) => path in files,
+    mkdirSync: (path) => made.push(path),
+    rmSync: (path) => delete files[path],
   };
   startDeski(electron, {
     argv: ['node', 'main', ...argv],
@@ -249,6 +284,7 @@ async function boot({
     env,
     fetch: fetchImpl,
     fs,
+    execPath: '/opt/Deski/deski',
     log: { error: (...args) => errors.push(args) },
   });
   await flush();
@@ -256,7 +292,7 @@ async function boot({
   const inMode = (mode) => state.windows.find((window) => window.options.webPreferences.additionalArguments.includes(`--deski-window-mode=${mode}`));
   const dotWindow = () => inMode('dot');
   const panelWindow = () => inMode('panel');
-  return { ...state, state, errors, files, written, fullWindows, dotWindow, panelWindow, window: fullWindows()[0] };
+  return { ...state, state, errors, files, written, made, fullWindows, dotWindow, panelWindow, window: fullWindows()[0] };
 }
 
 const DISPLAYS = [
@@ -622,7 +658,7 @@ test('the tray icon is the template glyph on macOS and the app icon elsewhere', 
 test('the tray menu is localized', async () => {
   const { trays } = await boot({ platform: 'linux', locale: 'es-419' });
 
-  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir Deski', 'Abrir ventana completa', 'Ocultar el punto flotante', undefined, 'Salir de Deski']);
+  assert.deepEqual(trays[0].contextMenu.template.map((item) => item.label), ['Abrir', 'Abrir ventana completa', 'Ocultar el punto', undefined, 'Abrir al iniciar sesión', undefined, 'Salir de Deski']);
 });
 
 test('opening the full window from the tray menu brings the open window to the front', async () => {
@@ -660,7 +696,7 @@ test('the tray menu reopens the full window the user closed', async () => {
 test('quitting from the tray quits the app', async () => {
   const { trays, state } = await boot({ platform: 'linux' });
 
-  trays[0].contextMenu.template[4].click();
+  trays[0].contextMenu.template[6].click();
 
   assert.equal(state.quits, 1);
 });
@@ -729,22 +765,22 @@ test('IPC from the dot window passes the same trusted-sender check as the main w
     ipcHandlers.get('dot:activate')({ senderFrame: { url: 'file:///tmp/other.html', parent: null }, sender }),
     /Rejected IPC call on dot:activate/,
   );
-  assert.deepEqual(await ipcHandlers.get('dot:drop')({ ...trusted, sender }), { ok: true, data: undefined });
+  assert.deepEqual(await ipcHandlers.get('dot:activate')({ ...trusted, sender }), { ok: true, data: undefined });
 });
 
-test('opens the dot in the default bottom-right corner of the primary display', async () => {
+test('opens the dot at the right edge of the primary display, vertically centered', async () => {
   const { dotWindow } = await boot();
 
-  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [1344, 804]);
+  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [1356, 426]);
   assert.deepEqual([dotWindow().options.width, dotWindow().options.height], [72, 72]);
 });
 
-test('opens the dot where it was left', async () => {
+test('opens the dot where it was left, snapped to the nearest edge', async () => {
   const files = { [DOT_FILE]: JSON.stringify({ displayId: 2, positions: { 2: { x: 3000, y: 300 } } }) };
 
   const { dotWindow } = await boot({ files });
 
-  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [3000, 300]);
+  assert.deepEqual([dotWindow().options.x, dotWindow().options.y], [3276, 300]);
 });
 
 test('a click on the dot opens the panel beside it, and a second click closes it', async () => {
@@ -756,48 +792,62 @@ test('a click on the dot opens the panel beside it, and a second click closes it
 
   await click();
   assert.equal(panelWindow().visibleNow, true);
-  assert.deepEqual(panelWindow().position, [956, 376]);
+  assert.deepEqual(panelWindow().position, [928, 142]);
   await click();
 
   assert.equal(panelWindow().visibleNow, false);
   assert.equal(window.focused, 0);
 });
 
-test('dot:activate and dot:drop from any other window are ignored', async () => {
+test('dot:activate from any other window is ignored, and so is its movement', async () => {
   const { ipcHandlers, window, written, panelWindow } = await boot({ argv: ['--fake-api'] });
   const sender = window.webContents;
 
-  await ipcHandlers.get('dot:activate')({ ...trusted, sender });
-  await ipcHandlers.get('dot:drop')({ ...trusted, sender });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await ipcHandlers.get('dot:activate')({ ...trusted, sender });
+    await ipcHandlers.get('window:move')({ ...trusted, sender }, { dx: 5, dy: 5 });
+    vi.advanceTimersByTime(1000);
+  } finally {
+    vi.useRealTimers();
+  }
 
   assert.equal(panelWindow(), undefined);
   assert.deepEqual(written, []);
 });
 
-test('dropping the dot snaps it to an edge and remembers its place on that display', async () => {
+test('a dot that has not moved for 300 ms snaps to the nearest edge and remembers its place on that display', async () => {
   const { ipcHandlers, dotWindow, written } = await boot({ argv: ['--fake-api'] });
   const dot = dotWindow();
   const move = (offset) => ipcHandlers.get('window:move')({ ...trusted, sender: dot.webContents }, offset);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await move({ dx: -1000, dy: -300 });
+    vi.advanceTimersByTime(299);
+    await move({ dx: -5, dy: 0 });
+    vi.advanceTimersByTime(299);
+    assert.deepEqual(dot.position, [351, 126]);
+    vi.advanceTimersByTime(1);
 
-  await move({ dx: -1000, dy: -300 });
-  await ipcHandlers.get('dot:drop')({ ...trusted, sender: dot.webContents });
-
-  assert.deepEqual(dot.position, [8, 504]);
-  assert.deepEqual(JSON.parse(written.at(-1)[1]), { hidden: false, displayId: 1, positions: { 1: { x: 8, y: 504 } } });
-  assert.equal(written.at(-1)[0], DOT_FILE);
+    assert.deepEqual(dot.position, [351, 37]);
+    assert.deepEqual(JSON.parse(written.at(-1)[1]), { hidden: false, displayId: 1, positions: { 1: { x: 351, y: 37 } } });
+    assert.equal(written.at(-1)[0], DOT_FILE);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('the tray offers to hide the dot, and the choice survives a restart', async () => {
   const first = await boot({ platform: 'linux', argv: ['--fake-api'] });
-  assert.equal(first.trays[0].contextMenu.template[2].label, 'Hide floating dot');
+  assert.equal(first.trays[0].contextMenu.template[2].label, 'Hide the dot');
 
   first.trays[0].contextMenu.template[2].click();
 
   assert.equal(first.dotWindow().hidden, 1);
-  assert.equal(first.trays[0].contextMenu.template[2].label, 'Show floating dot');
+  assert.equal(first.trays[0].contextMenu.template[2].label, 'Show the dot');
   const second = await boot({ platform: 'linux', argv: ['--fake-api'], files: first.files });
   assert.equal(second.dotWindow().inactiveShows, 0);
-  assert.equal(second.trays[0].contextMenu.template[2].label, 'Show floating dot');
+  assert.equal(second.trays[0].contextMenu.template[2].label, 'Show the dot');
 
   second.trays[0].contextMenu.template[2].click();
 
@@ -969,7 +1019,7 @@ test('releases the global shortcut when the app is about to quit', async () => {
   assert.equal(state.shortcutsCleared, 1);
 });
 
-test('a click on the tray toggles the panel, and Open Deski in its menu opens it', async () => {
+test('a click on the tray toggles the panel, and Open in its menu opens it', async () => {
   const mac = await boot({ platform: 'darwin', argv: ['--fake-api'] });
 
   mac.trays[0].handlers.get('click')();
@@ -982,14 +1032,14 @@ test('a click on the tray toggles the panel, and Open Deski in its menu opens it
   assert.equal(linux.panelWindow().visibleNow, true);
 });
 
-test('the panel opens in the corner when the dot is hidden', async () => {
+test('with the dot hidden the panel opens at the right edge of the display, vertically centered', async () => {
   const files = { [DOT_FILE]: JSON.stringify({ hidden: true }) };
   const { shortcuts, panelWindow } = await boot({ files });
 
   shortcuts[0][1]();
   await flush();
 
-  assert.deepEqual(panelWindow().position, [1044, 33]);
+  assert.deepEqual(panelWindow().position, [1008, 142]);
 });
 
 test('a panel that cannot open is reported and the app stays up', async () => {
@@ -1068,6 +1118,73 @@ test('panel:hold keeps the panel open through the focus a file picker takes, onc
   assert.equal(panel.visibleNow, false);
 });
 
+test('panel:fullscreen fills the work area of the panel display and answers the state; turning it off restores the frame', async () => {
+  const { call, panelWindow } = await withPanel();
+  const before = panelWindow().bounds;
+
+  assert.deepEqual(await call('panel:fullscreen', { on: true }), { ok: true, data: { on: true } });
+  assert.deepEqual(panelWindow().bounds, DISPLAYS[0].workArea);
+  assert.deepEqual(await call('panel:fullscreen', { on: false }), { ok: true, data: { on: false } });
+
+  assert.deepEqual(panelWindow().bounds, before);
+});
+
+test('panel:fullscreen from any other window changes nothing and answers the panel as it is', async () => {
+  const { call, panelWindow, ipcHandlers, window } = await withPanel();
+  const before = panelWindow().bounds;
+
+  const result = await ipcHandlers.get('panel:fullscreen')({ ...trusted, sender: window.webContents }, { on: true });
+
+  assert.deepEqual(result, { ok: true, data: { on: false } });
+  assert.deepEqual(panelWindow().bounds, before);
+  await call('panel:fullscreen', { on: true });
+  const again = await ipcHandlers.get('panel:fullscreen')({ ...trusted, sender: window.webContents }, { on: false });
+  assert.deepEqual(again, { ok: true, data: { on: true } });
+});
+
+test('dot:visibility answers whether the dot is shown', async () => {
+  const shown = await boot({ argv: ['--fake-api'] });
+  const hidden = await boot({ argv: ['--fake-api'], files: { [DOT_FILE]: JSON.stringify({ hidden: true }) } });
+  const ask = (booted) => booted.ipcHandlers.get('dot:visibility')({ ...trusted, sender: booted.window.webContents });
+
+  assert.deepEqual(await ask(shown), { ok: true, data: { visible: true } });
+  assert.deepEqual(await ask(hidden), { ok: true, data: { visible: false } });
+});
+
+test('the eye button (dot:set-visibility from the panel) hides and shows the dot, saves it and relabels the tray', async () => {
+  const { call, dotWindow, trays, written, panelWindow } = await withPanel({ platform: 'linux', argv: ['--fake-api'] });
+
+  assert.deepEqual(await call('dot:set-visibility', { visible: false }), { ok: true, data: { visible: false } });
+
+  assert.equal(dotWindow().hidden, 1);
+  assert.equal(trays[0].contextMenu.template[2].label, 'Show the dot');
+  assert.equal(JSON.parse(written.at(-1)[1]).hidden, true);
+  assert.deepEqual(panelWindow().sent.at(-1), ['dot:visibility-changed', { visible: false }]);
+
+  assert.deepEqual(await call('dot:set-visibility', { visible: true }), { ok: true, data: { visible: true } });
+
+  assert.equal(dotWindow().inactiveShows, 2);
+  assert.equal(trays[0].contextMenu.template[2].label, 'Hide the dot');
+});
+
+test('dot:set-visibility from any other window is ignored', async () => {
+  const { ipcHandlers, window, dotWindow, written } = await boot({ argv: ['--fake-api'] });
+
+  const result = await ipcHandlers.get('dot:set-visibility')({ ...trusted, sender: window.webContents }, { visible: false });
+
+  assert.deepEqual(result, { ok: true, data: { visible: true } });
+  assert.equal(dotWindow().hidden, 0);
+  assert.deepEqual(written, []);
+});
+
+test('hiding the dot from the tray tells an open panel, so its eye button follows', async () => {
+  const { trays, panelWindow } = await withPanel({ platform: 'linux', argv: ['--fake-api'] });
+
+  trays[0].contextMenu.template[2].click();
+
+  assert.deepEqual(panelWindow().sent, [['dot:visibility-changed', { visible: false }]]);
+});
+
 test('panel:hide, panel:expand and panel:hold from any other window are ignored', async () => {
   const { ipcHandlers, window, panelWindow, state } = await withPanel();
   const sender = window.webContents;
@@ -1133,14 +1250,14 @@ test('on Wayland the full window is told of no shortcut', async () => {
   assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=full']);
 });
 
-test('on Wayland the tray offers only Open Deski, which opens the full window, and Quit', async () => {
+test('on Wayland the tray offers only Open, which opens the full window, launch at login and Quit', async () => {
   const { trays, window } = await boot(wayland);
   window.minimized = true;
 
-  const [open, separator, quit] = trays[0].contextMenu.template;
+  const [open, separator, login, lastSeparator, quit] = trays[0].contextMenu.template;
   open.click();
 
-  assert.deepEqual([open.label, separator.type, quit.label], ['Open Deski', 'separator', 'Quit Deski']);
+  assert.deepEqual([open.label, separator.type, login.label, lastSeparator.type, quit.label], ['Open', 'separator', 'Launch at login', 'separator', 'Quit Deski']);
   assert.equal(window.minimized, false);
   assert.equal(window.focused, 1);
 });
@@ -1171,4 +1288,248 @@ test('an X11 session keeps the dot', async () => {
   const { dotWindow } = await boot({ platform: 'linux', env: { XDG_SESSION_TYPE: 'x11' }, argv: ['--fake-api'] });
 
   assert.ok(dotWindow());
+});
+
+// --- GNOME on Wayland runs under XWayland -----------------------------------------
+
+const gnomeWayland = {
+  platform: 'linux',
+  env: { XDG_SESSION_TYPE: 'wayland', XDG_CURRENT_DESKTOP: 'GNOME', DISPLAY: ':0' },
+  argv: ['--fake-api'],
+};
+
+test('on GNOME Wayland with XWayland Deski restarts itself on X11 before doing anything else', async () => {
+  const { state, windows, trays, ipcHandlers, shortcuts, exitCodes } = await boot(gnomeWayland);
+
+  assert.deepEqual(state.relaunches, [{ args: ['main', '--fake-api', '--ozone-platform=x11'] }]);
+  assert.equal(state.lockReleases, 1);
+  assert.deepEqual(exitCodes, [0]);
+  assert.deepEqual([windows.length, trays.length, ipcHandlers.size, shortcuts.length], [0, 0, 0, 0]);
+});
+
+test('once started on X11 (the flag is there) GNOME Wayland gets the dot, the panel and the shortcut', async () => {
+  const { state, dotWindow, shortcuts, exitCodes } = await boot({ ...gnomeWayland, argv: ['--fake-api', '--ozone-platform=x11'] });
+
+  assert.deepEqual(state.relaunches, []);
+  assert.deepEqual(exitCodes, []);
+  assert.ok(dotWindow());
+  assert.equal(shortcuts.length, 1);
+});
+
+test('a second launch on GNOME Wayland only hands its arguments over: it does not restart on X11 first', async () => {
+  const { state, exitCodes } = await boot({ ...gnomeWayland, lockAvailable: false });
+
+  assert.equal(state.quits, 1);
+  assert.deepEqual([state.relaunches, state.lockReleases, exitCodes], [[], 0, []]);
+});
+
+test('on Hyprland (native Wayland) there is no restart: the tray and the full window stay', async () => {
+  const hyprland = { ...gnomeWayland, env: { ...gnomeWayland.env, HYPRLAND_INSTANCE_SIGNATURE: 'abc' } };
+
+  const { state, dotWindow, shortcuts, fullWindows } = await boot(hyprland);
+
+  assert.deepEqual(state.relaunches, []);
+  assert.equal(dotWindow(), undefined);
+  assert.deepEqual(shortcuts, []);
+  assert.equal(fullWindows().length, 1);
+});
+
+// --- configurable shortcut ---------------------------------------------------
+
+const SHORTCUT_FILE = '/userData/userData/shortcut.json';
+
+test('registers the shortcut saved in the data folder instead of the default', async () => {
+  const files = { [SHORTCUT_FILE]: JSON.stringify({ shortcut: 'Ctrl+Alt+K' }) };
+
+  const { shortcuts, trays, window } = await boot({ platform: 'linux', files });
+
+  assert.deepEqual(shortcuts.map(([accelerator]) => accelerator), ['Ctrl+Alt+K']);
+  assert.equal(trays[0].contextMenu.template[0].accelerator, 'Ctrl+Alt+K');
+  assert.ok(window.options.webPreferences.additionalArguments.includes('--deski-shortcut=Ctrl+Alt+K'));
+});
+
+test('shortcut:get tells a window the shortcut, the default and that shortcuts work', async () => {
+  const { ipcHandlers, window } = await boot({ platform: 'win32' });
+
+  const result = await ipcHandlers.get('shortcut:get')({ ...trusted, sender: window.webContents });
+
+  assert.deepEqual(result, { ok: true, data: { shortcut: 'Ctrl+Alt+Space', default: 'Ctrl+Alt+Space', supported: true } });
+});
+
+test('shortcut:set applies a new shortcut live, saves it, and updates the tray and an open panel', async () => {
+  const { call, shortcuts, state, trays, written, panelWindow } = await withPanel({ platform: 'linux', argv: ['--fake-api'] });
+
+  const result = await call('shortcut:set', { shortcut: 'shift+alt+k' });
+
+  assert.deepEqual(result, { ok: true, data: { saved: true, shortcut: 'Alt+Shift+K' } });
+  assert.deepEqual(shortcuts.map(([accelerator]) => accelerator), ['Alt+Space', 'Alt+Shift+K']);
+  assert.deepEqual(state.shortcutsReleased, ['Alt+Space']);
+  assert.deepEqual(JSON.parse(written.at(-1)[1]), { shortcut: 'Alt+Shift+K' });
+  assert.equal(written.at(-1)[0], SHORTCUT_FILE);
+  assert.equal(trays[0].contextMenu.template[0].accelerator, 'Alt+Shift+K');
+  assert.deepEqual(panelWindow().sent.at(-1), ['shortcut:changed', { shortcut: 'Alt+Shift+K' }]);
+  // The new shortcut toggles the panel.
+  shortcuts[1][1]();
+  assert.equal(panelWindow().visibleNow, false);
+});
+
+test('shortcut:set refuses a shortcut the system or another app holds, and the old one keeps working', async () => {
+  const { ipcHandlers, window, shortcuts, trays, written, state } = await boot({ platform: 'linux', takenShortcuts: ['Alt+K'] });
+
+  const result = await ipcHandlers.get('shortcut:set')({ ...trusted, sender: window.webContents }, { shortcut: 'Alt+K' });
+
+  assert.deepEqual(result, { ok: true, data: { saved: false, reason: 'taken' } });
+  assert.deepEqual(shortcuts.map(([accelerator]) => accelerator), ['Alt+Space']);
+  assert.deepEqual(state.shortcutsReleased, []);
+  assert.equal(trays[0].contextMenu.template[0].accelerator, 'Alt+Space');
+  assert.deepEqual(written.filter(([path]) => path === SHORTCUT_FILE), []);
+});
+
+test('shortcut:set from any window passes the same payload checks as every other channel', async () => {
+  const { ipcHandlers, window } = await boot({ platform: 'linux' });
+
+  const result = await ipcHandlers.get('shortcut:set')({ ...trusted, sender: window.webContents }, { shortcut: 42 });
+
+  assert.deepEqual(result, { ok: false, error: { kind: 'invalid', status: null, detail: 'Invalid request' } });
+});
+
+test('on native Wayland shortcut:get says shortcuts are unsupported and shortcut:set refuses', async () => {
+  const { ipcHandlers, window, shortcuts } = await boot(wayland);
+  const call = (channel, payload) => ipcHandlers.get(channel)({ ...trusted, sender: window.webContents }, payload);
+
+  assert.deepEqual(await call('shortcut:get'), { ok: true, data: { shortcut: null, default: 'Alt+Space', supported: false } });
+  assert.deepEqual(await call('shortcut:set', { shortcut: 'Alt+K' }), { ok: true, data: { saved: false, reason: 'unsupported' } });
+  assert.deepEqual(shortcuts, []);
+});
+
+// --- launch at login ---------------------------------------------------------
+
+const loginItem = (booted) => booted.trays[0].contextMenu.template.find((item) => item.label === 'Launch at login');
+
+test('the tray shows launch at login as it is on macOS, and changes it through Electron', async () => {
+  const on = await boot({ platform: 'darwin', loginItem: { openAtLogin: true } });
+  on.trays[0].handlers.get('right-click')();
+  const item = on.trays[0].popup.template.find((entry) => entry.label === 'Launch at login');
+
+  assert.equal(item.checked, true);
+  item.click({ checked: false });
+
+  assert.deepEqual(on.state.loginItemSets, [{ openAtLogin: false }]);
+});
+
+test('launch at login on Windows registers the executable, with the app folder while unpackaged', async () => {
+  const dev = await boot({ platform: 'win32', packaged: false });
+  const packaged = await boot({ platform: 'win32', packaged: true });
+  for (const booted of [dev, packaged]) {
+    booted.trays[0].handlers.get('right-click')();
+    booted.trays[0].popup.template.find((entry) => entry.label === 'Launch at login').click({ checked: true });
+  }
+
+  assert.deepEqual(dev.state.loginItemSets, [{ openAtLogin: true, path: '/opt/Deski/deski', args: ['/app'] }]);
+  assert.deepEqual(packaged.state.loginItemSets, [{ openAtLogin: true, path: '/opt/Deski/deski', args: [] }]);
+});
+
+test('launch at login on Linux writes and removes the XDG autostart entry', async () => {
+  const booted = await boot({ platform: 'linux', packaged: true, env: { HOME: '/home/ana' } });
+  const entry = '/home/ana/.config/autostart/deski.desktop';
+  assert.equal(loginItem(booted).checked, false);
+
+  loginItem(booted).click({ checked: true });
+
+  assert.match(booted.files[entry], /Exec="\/opt\/Deski\/deski"/);
+  assert.deepEqual(booted.made, ['/home/ana/.config/autostart']);
+  assert.equal(loginItem(booted).checked, true);
+
+  loginItem(booted).click({ checked: false });
+
+  assert.equal(entry in booted.files, false);
+  assert.equal(loginItem(booted).checked, false);
+});
+
+// --- single instance and --toggle -------------------------------------------
+
+test('asks for the single-instance lock once, at launch', async () => {
+  const { lockRequests } = await boot();
+
+  assert.equal(lockRequests, 1);
+});
+
+test('a second launch that cannot get the lock quits at once and starts nothing', async () => {
+  const { state, windows, trays, ipcHandlers } = await boot({ lockAvailable: false });
+
+  assert.equal(state.quits, 1);
+  assert.deepEqual([windows.length, trays.length, ipcHandlers.size], [0, 0, 0]);
+});
+
+test('the first instance shows the panel when a second launch hands over no arguments of note', async () => {
+  const { appHandlers, panelWindow } = await boot({ argv: ['--fake-api'] });
+
+  appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
+  await flush();
+
+  assert.equal(panelWindow().visibleNow, true);
+  appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
+  await flush();
+  assert.equal(panelWindow().visibleNow, true);
+});
+
+test('a second launch with --toggle toggles the panel', async () => {
+  const { appHandlers, panelWindow } = await boot({ argv: ['--fake-api'] });
+  const second = async () => {
+    appHandlers.get('second-instance')({}, ['electron', '.', '--toggle'], '/cwd');
+    await flush();
+  };
+
+  await second();
+  assert.equal(panelWindow().visibleNow, true);
+  await second();
+
+  assert.equal(panelWindow().visibleNow, false);
+});
+
+test('a first launch with --toggle opens the panel, and one without leaves it closed', async () => {
+  const withToggle = await boot({ argv: ['--fake-api', '--toggle'] });
+  const without = await boot({ argv: ['--fake-api'] });
+
+  assert.equal(withToggle.panelWindow().visibleNow, true);
+  assert.equal(without.panelWindow(), undefined);
+});
+
+test('without a panel (native Wayland) a second launch, or --toggle, brings the full window forward', async () => {
+  const { appHandlers, window } = await boot(wayland);
+  window.minimized = true;
+
+  appHandlers.get('second-instance')({}, ['electron', '.', '--toggle'], '/cwd');
+  await flush();
+
+  assert.equal(window.minimized, false);
+  assert.equal(window.focused, 1);
+  appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
+  await flush();
+  assert.equal(window.focused, 2);
+});
+
+test('a second launch before the app has finished starting waits for it', async () => {
+  let ready;
+  const booted = await boot({ argv: ['--fake-api'], ready: () => new Promise((resolve) => (ready = resolve)) });
+
+  booted.appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
+  await flush();
+  assert.equal(booted.panelWindow(), undefined);
+  ready();
+  await flush();
+
+  assert.equal(booted.panelWindow().visibleNow, true);
+});
+
+test('a second launch that cannot open the panel is reported and the app stays up', async () => {
+  const { appHandlers, state, errors, exitCodes } = await boot({ argv: ['--fake-api'] });
+  const failure = new Error('no renderer');
+  state.loadFileError = failure;
+
+  appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
+  await flush();
+
+  assert.deepEqual(errors.at(-1), ['Unable to open the panel:', failure]);
+  assert.deepEqual(exitCodes, []);
 });

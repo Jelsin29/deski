@@ -14,7 +14,7 @@ function setup({ languages = ['en'], storage = {}, dark = false, rejects = false
   const system = { matches: dark, listeners: [], addEventListener: (_type, listener) => system.listeners.push(listener) };
   window.matchMedia = () => system;
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
-  const calls = { moves: [], activations: 0, drops: 0 };
+  const calls = { moves: [], activations: 0 };
   const listeners = [];
   const settle = (value) => (rejects ? Promise.reject(new Error('ipc')) : Promise.resolve(value));
   const api = {
@@ -24,10 +24,6 @@ function setup({ languages = ['en'], storage = {}, dark = false, rejects = false
     },
     activateDot: () => {
       calls.activations += 1;
-      return settle({ ok: true, data: undefined });
-    },
-    dropDot: () => {
-      calls.drops += 1;
       return settle({ ok: true, data: undefined });
     },
     onDotState: (listener) => {
@@ -132,7 +128,7 @@ test('a click activates the dot', () => {
   release();
   button.click();
 
-  assert.deepEqual([calls.activations, calls.drops, calls.moves], [1, 0, []]);
+  assert.deepEqual([calls.activations, calls.moves], [1, []]);
 });
 
 test('a keyboard activation (a click without a press) activates it too', () => {
@@ -151,10 +147,10 @@ test('a small wobble while clicking neither moves the dot nor suppresses the cli
   release();
   button.click();
 
-  assert.deepEqual([calls.activations, calls.drops, calls.moves], [1, 0, []]);
+  assert.deepEqual([calls.activations, calls.moves], [1, []]);
 });
 
-test('dragging past the threshold moves the dot by the pointer travel and drops it on release without activating', () => {
+test('dragging past the threshold moves the dot by the pointer travel and does not activate it; main snaps it once it rests', () => {
   const { button, calls, press, move, release } = setup();
 
   press();
@@ -165,7 +161,7 @@ test('dragging past the threshold moves the dot by the pointer travel and drops 
   button.click();
 
   assert.deepEqual(calls.moves, [{ dx: 7, dy: 2 }, { dx: 10, dy: -6 }]);
-  assert.deepEqual([calls.activations, calls.drops], [0, 1]);
+  assert.equal(calls.activations, 0);
 });
 
 test('rounds fractional travel and skips moves that rounded to nothing', () => {
@@ -188,7 +184,7 @@ test('does nothing without a press, and a drag does not outlive its release', ()
   release();
   move({ movementX: 50, movementY: 50 });
 
-  assert.deepEqual([calls.moves, calls.drops], [[], 0]);
+  assert.deepEqual(calls.moves, []);
   assert.ok(window);
 });
 
@@ -201,15 +197,15 @@ test('only the primary button starts a press', () => {
   assert.deepEqual(calls.moves, []);
 });
 
-test('a release outside the window (no button held) still drops a dragged dot, once', () => {
+test('a release outside the window (no button held) ends the drag, so later pointer travel moves nothing', () => {
   const { window, calls, press, move } = setup();
 
   press();
   move({ movementX: 30, movementY: 0 });
   window.document.dispatchEvent(mouse(window, 'mousemove', { buttons: 0, movementX: 5 }));
-  window.document.dispatchEvent(mouse(window, 'mousemove', { buttons: 0, movementX: 5 }));
+  move({ movementX: 40, movementY: 0 });
 
-  assert.deepEqual([calls.moves.length, calls.drops], [1, 1]);
+  assert.equal(calls.moves.length, 1);
 });
 
 test('a failed bridge call never breaks the dot', async () => {
