@@ -209,10 +209,19 @@ Deski can be reached without opening the full window. The design is
   shows a shortcut that works.
 - **Single instance and `--toggle`.** Deski takes Electron's single-instance lock: a second launch
   hands its arguments to the running app and exits. `--toggle` toggles the panel, any other launch
-  shows it, and a first launch with `--toggle` opens the panel once the app is up. Where the app
+  opens the full window, and a first launch with `--toggle` opens the panel once the app is up. Where the app
   cannot register a shortcut itself, bind one in the desktop to run `deski --toggle` (an unpackaged
   checkout runs `electron apps/desktop --toggle`). Without a panel (native Wayland) either brings the
   full window forward.
+- **What a launch shows.** Like gentle-dot, a launch where the dot opens shows only the dot and the
+  tray: the full window is not opened. It opens on demand from the tray's **Open full window**, the
+  panel's expand button (on that chat), a Dock click on macOS (`activate`) and a second launch
+  without `--toggle`. If the user saved **Hide the dot**, a launch shows nothing but the tray; the
+  shortcut and the tray's Open still work. Where the dot cannot be used the full window opens: native
+  Wayland, a dot window that fails to open, and Linux with the dot hidden (trays are not guaranteed
+  there, so a window-less launch could leave no way back in). Nothing in the main process assumes the
+  full window exists: the dot, panel, tray, unread badge, language report and IPC handlers work
+  without it, and a reply that finishes while no window is in front counts as unread.
 - **Security.** Every window goes through `secure-window.ts`: sandbox, context isolation, no Node.js
   or webviews, denied new windows, redirects and navigation (reloading the page stays allowed) and
   the same preload. All of them load the same `index.html`, so the trusted-sender check in `ipc.ts`
@@ -304,7 +313,8 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
 7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app.
    Settings → Keyboard shortcut → Change records another one (try one without a modifier, `Esc`, and one
    another app holds) and the tray's Open label follows it. Running the app a second time, with and
-   without `--toggle`, shows or toggles the panel instead of starting another Deski. With
+   without `--toggle`, opens the full window or toggles the panel instead of starting another Deski.
+   A plain launch must show only the dot and the tray (nothing but the tray with the dot hidden). With
    another app holding the shortcut, Deski still starts, logs the failure, and the panel hint shows no
    shortcut.
 8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. *Launch at login* is a

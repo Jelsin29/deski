@@ -77,7 +77,10 @@ again.
 - **Quick access.** A floating Deski dot on the desktop (it snaps to the nearest
   screen edge) opens a compact chat panel beside it. The panel has Settings
   inside, a full-screen mode, and expands into the full window on the same
-  chat. A menu bar or tray icon and a global shortcut do the same.
+  chat. A menu bar or tray icon and a global shortcut do the same. Launching
+  Deski shows only the dot and the tray; the full window opens from the tray,
+  the panel's expand button, a Dock click or a second launch (with the dot
+  hidden, a launch shows only the tray).
   On native Wayland (Hyprland) the dot and panel are skipped and the tray and
   full window remain; GNOME Wayland runs under XWayland. Details:
   [apps/desktop/README.md](apps/desktop/README.md#quick-access-dot-panel-and-tray).
@@ -89,7 +92,7 @@ again.
   | `⌘Shift+F` / `Ctrl+Shift+F` in the panel | full screen on or off |
   | `⌘Enter` / `Ctrl+Enter` in the panel | opens the full window on the same chat |
   | `⌘N` / `Ctrl+N` in the panel | new chat |
-  | `deski --toggle` | toggles the panel of the running app (starts it if needed); the way to bind a key on Wayland |
+  | `deski --toggle` | toggles the panel of the running app (starts it if needed); the way to bind a key on Wayland. Plain `deski` on a running app opens the full window |
 
   The tray (menu bar on macOS) menu has **Open** (with the shortcut),
   **Open full window**, **Hide the dot** / **Show the dot**, **Launch at login**

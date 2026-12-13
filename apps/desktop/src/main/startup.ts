@@ -286,12 +286,21 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     });
     app.dock?.setIcon(ICON_PATH);
     shortcutController.start();
-    await createWindow();
+    let dotOpened = false;
     if (floating) {
       // The dot is a convenience: failing to open it must not take the app down.
-      await dot.open().catch((error: unknown) => log.error('Unable to open the floating dot:', error));
+      dotOpened = await dot
+        .open()
+        .then(() => true, (error: unknown) => {
+          log.error('Unable to open the floating dot:', error);
+          return false;
+        });
       checkBackend();
     }
+    // A launch that opened the dot shows only the dot and the tray; the full window
+    // opens on demand. Without a dot, or where a hidden dot would leave no visible
+    // way back in (Linux trays are not guaranteed), the full window is what opens.
+    if (!dotOpened || (host.platform === 'linux' && !dot.isVisible())) await createWindow();
     const tray = createTray(electron, {
       platform: host.platform,
       templateIconPath: TRAY_TEMPLATE_PATH,
@@ -328,9 +337,9 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     if (host.argv.includes(TOGGLE_FLAG)) showPanel();
   }).catch(failStartup);
 
-  // A second launch's arguments: --toggle toggles the panel, anything else shows it.
+  // A second launch's arguments: --toggle toggles the panel, anything else opens the full window.
   app.on('second-instance', (_event, argv) => {
-    void started.then(argv.includes(TOGGLE_FLAG) ? togglePanel : showPanel);
+    void started.then(argv.includes(TOGGLE_FLAG) ? togglePanel : reopen);
   });
 
   app.on('window-all-closed', () => {

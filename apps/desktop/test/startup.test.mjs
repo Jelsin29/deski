@@ -298,6 +298,14 @@ async function boot({
   return { ...state, state, errors, files, written, made, fullWindows, dotWindow, panelWindow, window: fullWindows()[0] };
 }
 
+/** A launch followed by the user opening the full window, which a launch no longer does by itself. */
+async function bootFull(options) {
+  const booted = await boot(options);
+  booted.appHandlers.get('activate')();
+  await flush();
+  return { ...booted, window: booted.fullWindows()[0] };
+}
+
 const DISPLAYS = [
   { id: 1, workArea: { x: 0, y: 25, width: 1440, height: 875 } },
   { id: 2, workArea: { x: 1440, y: 0, width: 1920, height: 1080 } },
@@ -312,7 +320,7 @@ const trusted = { senderFrame: { url: rendererUrl, parent: null } };
 // --- security policy -----------------------------------------------------
 
 test('opens the window with a locked-down renderer', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
 
   const { contextIsolation, nodeIntegration, sandbox, webviewTag } = window.options.webPreferences;
 
@@ -323,25 +331,25 @@ test('opens the window with a locked-down renderer', async () => {
 });
 
 test('gives the renderer only the built preload script', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
 
   assert.match(window.options.webPreferences.preload, /preload\/index\.cjs$/);
 });
 
 test('loads the bundled renderer page', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
 
   assert.match(window.loadedFile, /renderer\/index\.html$/);
 });
 
 test('denies opening new windows from the renderer', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
 
   assert.deepEqual(window.openHandler(), { action: 'deny' });
 });
 
 test('prevents the renderer from redirecting away from the page', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
   let prevented = false;
 
   window.listeners.get('will-redirect')({ preventDefault: () => (prevented = true) });
@@ -355,7 +363,7 @@ test.each([
   `${rendererUrl}#elsewhere`,
   `${rendererUrl}?next=1`,
 ])('prevents the renderer from navigating to %s', async (url) => {
-  const { window } = await boot();
+  const { window } = await bootFull();
   let prevented = false;
 
   window.listeners.get('will-navigate')({ url, preventDefault: () => (prevented = true) });
@@ -366,7 +374,7 @@ test.each([
 // `location.reload()` raises will-navigate for the page's own URL. Denying it
 // made the language change in Settings do nothing; reloading must stay allowed.
 test('lets the renderer reload its own page', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
   let prevented = false;
 
   window.listeners.get('will-navigate')({ url: rendererUrl, preventDefault: () => (prevented = true) });
@@ -375,7 +383,7 @@ test('lets the renderer reload its own page', async () => {
 });
 
 test('shifts the window that sent a window:move request from where it is', async () => {
-  const { ipcHandlers, window } = await boot();
+  const { ipcHandlers, window } = await bootFull();
   const move = (offset) => ipcHandlers.get('window:move')({ ...trusted, sender: window.webContents }, offset);
 
   await move({ dx: 12, dy: -3 });
@@ -385,7 +393,7 @@ test('shifts the window that sent a window:move request from where it is', async
 });
 
 test('ignores a window:move request from contents that belong to no window', async () => {
-  const { ipcHandlers, window } = await boot();
+  const { ipcHandlers, window } = await bootFull();
 
   const result = await ipcHandlers.get('window:move')({ ...trusted, sender: {} }, { dx: 1, dy: 2 });
 
@@ -404,7 +412,7 @@ test('denies every permission request and check', async () => {
 });
 
 test('binds IPC to the exact document the window loaded, at the top-level frame', async () => {
-  const { ipcHandlers, window } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, window } = await bootFull({ argv: ['--fake-api'] });
   const foreign = { senderFrame: { url: 'file:///tmp/other.html', parent: null } };
 
   await assert.rejects(ipcHandlers.get('settings:get')(foreign), /Rejected IPC call on settings:get/);
@@ -506,7 +514,7 @@ test('live mode defaults to the local backend without a token', async () => {
 });
 
 test('--fake-api answers from the built-in stand-in and tells the renderer', async () => {
-  const { ipcHandlers, window } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, window } = await bootFull({ argv: ['--fake-api'] });
 
   assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=full', '--deski-shortcut=Alt+Space']);
   assert.deepEqual(await ipcHandlers.get('settings:get')(trusted), {
@@ -516,7 +524,7 @@ test('--fake-api answers from the built-in stand-in and tells the renderer', asy
 });
 
 test('live mode tells the renderer it talks to the real backend', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
 
   assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=live', '--deski-window-mode=full', '--deski-shortcut=Alt+Space']);
 });
@@ -524,7 +532,7 @@ test('live mode tells the renderer it talks to the real backend', async () => {
 // --- appearance ----------------------------------------------------------
 
 test('shows the window only once it is ready to show', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
   assert.equal(window.shown, false);
   assert.equal(window.readyToShow.name, 'ready-to-show');
 
@@ -534,7 +542,7 @@ test('shows the window only once it is ready to show', async () => {
 });
 
 test('titles the window Deski and gives it the app icon, also in the macOS dock', async () => {
-  const { window, dockIcon } = await boot({ platform: 'darwin' });
+  const { window, dockIcon } = await bootFull({ platform: 'darwin' });
 
   assert.equal(window.options.title, 'Deski');
   assert.match(window.options.icon, /assets\/icon\.png$/);
@@ -542,15 +550,15 @@ test('titles the window Deski and gives it the app icon, also in the macOS dock'
 });
 
 test('opens at a size that respects its own minimum', async () => {
-  const { window } = await boot();
+  const { window } = await bootFull();
   const { width, height, minWidth, minHeight } = window.options;
 
   assert.ok(minWidth <= width && minHeight <= height);
 });
 
 test('matches the window background to the system theme so no flash appears before paint', async () => {
-  const dark = await boot({ dark: true });
-  const light = await boot({ dark: false });
+  const dark = await bootFull({ dark: true });
+  const light = await bootFull({ dark: false });
 
   assert.notEqual(dark.window.options.backgroundColor, light.window.options.backgroundColor);
 });
@@ -560,15 +568,99 @@ test.each([
   ['linux', 'default'],
   ['win32', 'default'],
 ])('uses the %s title bar style %s', async (platform, titleBarStyle) => {
-  const { window } = await boot({ platform });
+  const { window } = await bootFull({ platform });
 
   assert.equal(window.options.titleBarStyle, titleBarStyle);
+});
+
+// --- launch: only the dot and the tray ------------------------------------
+
+test('a launch where the dot opens shows only the dot and the tray', async () => {
+  const { fullWindows, dotWindow, trays, errors } = await boot({ argv: ['--fake-api'] });
+
+  assert.equal(fullWindows().length, 0);
+  assert.equal(dotWindow().visibleNow, true);
+  assert.equal(trays.length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test.each(['darwin', 'win32'])('a launch with the dot hidden shows nothing but the tray on %s', async (platform) => {
+  const files = { [DOT_FILE]: JSON.stringify({ hidden: true }) };
+
+  const { fullWindows, dotWindow, panelWindow, trays, shortcuts, state } = await boot({ platform, files, argv: ['--fake-api'] });
+
+  assert.equal(fullWindows().length, 0);
+  assert.notEqual(dotWindow().visibleNow, true);
+  assert.equal(panelWindow(), undefined);
+  assert.equal(trays.length, 1);
+  assert.equal(shortcuts.length, 1);
+  assert.equal(state.quits, 0);
+});
+
+test('a launch on Linux with the dot hidden opens the full window: trays are not guaranteed there', async () => {
+  const files = { [DOT_FILE]: JSON.stringify({ hidden: true }) };
+
+  const { fullWindows } = await boot({ platform: 'linux', files, argv: ['--fake-api'] });
+
+  assert.equal(fullWindows().length, 1);
+});
+
+test('a launch where the dot is unavailable opens the full window', async () => {
+  const { fullWindows } = await boot(wayland);
+
+  assert.equal(fullWindows().length, 1);
+});
+
+test('the full window opens from the tray, and only once', async () => {
+  const { trays, fullWindows } = await boot({ platform: 'linux', argv: ['--fake-api'] });
+
+  trays[0].contextMenu.template[1].click();
+  await flush();
+  trays[0].contextMenu.template[1].click();
+  await flush();
+
+  assert.equal(fullWindows().length, 1);
+  assert.equal(fullWindows()[0].focused, 1);
+});
+
+test('a Dock click opens the full window that the launch did not', async () => {
+  const { appHandlers, fullWindows } = await boot({ argv: ['--fake-api'] });
+
+  appHandlers.get('activate')();
+  await flush();
+
+  assert.equal(fullWindows().length, 1);
+});
+
+test('the panel expands into a full window that was never opened, on that chat', async () => {
+  const { call, fullWindows, panelWindow } = await withPanel();
+  assert.equal(fullWindows().length, 0);
+
+  await call('panel:expand', { chatId: 'chat-9' });
+  await flush();
+
+  assert.equal(fullWindows().length, 1);
+  assert.equal(panelWindow().visibleNow, false);
+  assert.deepEqual(fullWindows()[0].sent.at(-1), ['chat:open', 'chat-9']);
+});
+
+test('the panel header actions and replies work while no full window exists', async () => {
+  const { call, fullWindows, dotWindow, panelWindow, state } = await withPanel();
+
+  assert.deepEqual(await call('dot:set-visibility', { visible: false }), { ok: true, data: { visible: false } });
+  await call('panel:hide');
+  await call('app:locale', { locale: 'es' });
+
+  assert.equal(dotWindow().visibleNow, false);
+  assert.equal(panelWindow().visibleNow, false);
+  assert.equal(fullWindows().length, 0);
+  assert.equal(state.quits, 0);
 });
 
 // --- lifecycle -----------------------------------------------------------
 
 test('recreates the window on activate once the user closed it', async () => {
-  const { appHandlers, fullWindows, window } = await boot();
+  const { appHandlers, fullWindows, window } = await bootFull();
   window.close();
 
   appHandlers.get('activate')();
@@ -588,7 +680,7 @@ test('does not open a second window on activate while one is open', async () => 
 });
 
 test('exits with code 1 when the window cannot be recreated on activate', async () => {
-  const { state, appHandlers, window, exitCodes, errors } = await boot();
+  const { state, appHandlers, window, exitCodes, errors } = await bootFull();
   state.loadFileError = new Error('gone');
   window.close();
 
@@ -604,8 +696,9 @@ test('exits with code 1 and logs when startup fails', async () => {
 
   const { exitCodes, errors } = await boot({ loadFileError: failure });
 
+  // The dot fails first and the launch falls back to the full window, which fails too.
   assert.deepEqual(exitCodes, [1]);
-  assert.deepEqual(errors, [['Unable to open Deski:', failure]]);
+  assert.deepEqual(errors, [['Unable to open the floating dot:', failure], ['Unable to open Deski:', failure]]);
 });
 
 test('exits with code 1 when Electron never becomes ready', async () => {
@@ -625,7 +718,7 @@ test('reports startup failures to the console when the host supplies no log', as
   startDeski(electron, { argv: ['node', 'main'], platform: 'linux', env: {}, fetch, fs: { readFileSync() { throw new Error('none'); }, writeFileSync() {} } });
   await flush();
 
-  assert.deepEqual(logged.mock.calls, [['Unable to open Deski:', failure]]);
+  assert.deepEqual(logged.mock.calls, [['Unable to open the floating dot:', failure], ['Unable to open Deski:', failure]]);
 });
 
 test.each([
@@ -665,7 +758,7 @@ test('the tray menu is localized', async () => {
 });
 
 test('opening the full window from the tray menu brings the open window to the front', async () => {
-  const { trays, fullWindows, window } = await boot({ platform: 'linux' });
+  const { trays, fullWindows, window } = await bootFull({ platform: 'linux' });
   window.minimized = true;
 
   trays[0].contextMenu.template[1].click();
@@ -677,7 +770,7 @@ test('opening the full window from the tray menu brings the open window to the f
 });
 
 test('opening the full window from the tray menu does not restore a window that is not minimized', async () => {
-  const { trays, window } = await boot({ platform: 'linux' });
+  const { trays, window } = await bootFull({ platform: 'linux' });
 
   trays[0].contextMenu.template[1].click();
 
@@ -686,7 +779,7 @@ test('opening the full window from the tray menu does not restore a window that 
 });
 
 test('the tray menu reopens the full window the user closed', async () => {
-  const { trays, fullWindows, window } = await boot({ platform: 'linux' });
+  const { trays, fullWindows, window } = await bootFull({ platform: 'linux' });
   window.close();
 
   trays[0].contextMenu.template[1].click();
@@ -713,7 +806,7 @@ test('removes the tray entry when the app is about to quit', async () => {
 });
 
 test('a window that cannot reopen from the tray is reported and exits', async () => {
-  const { state, trays, window, exitCodes, errors } = await boot({ platform: 'linux' });
+  const { state, trays, window, exitCodes, errors } = await bootFull({ platform: 'linux' });
   state.loadFileError = new Error('gone');
   window.close();
 
@@ -741,7 +834,7 @@ test('opens the floating dot as a second window running the same renderer in dot
 
 // S9: every window, whatever its mode, keeps the same hardening.
 test('every window keeps the sandbox, isolation and navigation restrictions', async () => {
-  const { windows, state } = await boot();
+  const { windows, state } = await bootFull();
   state.shortcuts[0][1]();
   await flush();
 
@@ -787,7 +880,7 @@ test('opens the dot where it was left, snapped to the nearest edge', async () =>
 });
 
 test('a click on the dot opens the panel beside it, and a second click closes it', async () => {
-  const { ipcHandlers, dotWindow, panelWindow, window } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, dotWindow, panelWindow, window } = await bootFull({ argv: ['--fake-api'] });
   const click = async () => {
     await ipcHandlers.get('dot:activate')({ ...trusted, sender: dotWindow().webContents });
     await flush();
@@ -803,7 +896,7 @@ test('a click on the dot opens the panel beside it, and a second click closes it
 });
 
 test('dot:activate from any other window is ignored, and so is its movement', async () => {
-  const { ipcHandlers, window, written, panelWindow } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, window, written, panelWindow } = await bootFull({ argv: ['--fake-api'] });
   const sender = window.webContents;
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -858,7 +951,7 @@ test('the tray offers to hide the dot, and the choice survives a restart', async
 });
 
 test('the dot shows working while a reply streams and attention when nobody was looking', async () => {
-  const { ipcHandlers, dotWindow, window } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, dotWindow, window } = await bootFull({ argv: ['--fake-api'] });
   const dot = dotWindow();
   const sender = window.webContents;
   sender.isDestroyed = () => false;
@@ -874,7 +967,7 @@ test('the dot shows working while a reply streams and attention when nobody was 
 });
 
 test('a reply in the focused window is not counted as unread, and focusing a window clears the count', async () => {
-  const { ipcHandlers, dotWindow, window } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, dotWindow, window } = await bootFull({ argv: ['--fake-api'] });
   const dot = dotWindow();
   window.webContents.isDestroyed = () => false;
   const stream = () => ipcHandlers.get('chat:stream')({ ...trusted, sender: window.webContents }, { streamId: 's1', chat: { message: 'hi' }, locale: 'en' });
@@ -891,7 +984,7 @@ test('a reply in the focused window is not counted as unread, and focusing a win
 });
 
 test('a reply that arrives after the main window closed counts as unread', async () => {
-  const { ipcHandlers, dotWindow, window } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, dotWindow, window } = await bootFull({ argv: ['--fake-api'] });
   const sender = window.webContents;
   sender.isDestroyed = () => false;
   window.close();
@@ -965,7 +1058,7 @@ test.each([
   ['linux', false, true],
 ])('closing the full window on %s with the dot shown=%s quits=%s', async (platform, dotShown, quits) => {
   const files = { [DOT_FILE]: JSON.stringify({ hidden: !dotShown }) };
-  const { window, state } = await boot({ platform, files, argv: ['--fake-api'] });
+  const { window, state } = await bootFull({ platform, files, argv: ['--fake-api'] });
 
   window.close();
 
@@ -983,7 +1076,7 @@ test('registers Alt+Space on macOS and Linux and Ctrl+Alt+Space on Windows', asy
 });
 
 test('the shortcut toggles the panel, which opens lazily in its own hardened window', async () => {
-  const { shortcuts, windows, panelWindow } = await boot({ argv: ['--fake-api'] });
+  const { shortcuts, windows, panelWindow } = await bootFull({ argv: ['--fake-api'] });
   assert.equal(panelWindow(), undefined);
 
   shortcuts[0][1]();
@@ -1000,7 +1093,7 @@ test('the shortcut toggles the panel, which opens lazily in its own hardened win
 });
 
 test('a shortcut that cannot be registered is reported, not fatal, and is not advertised to the renderer', async () => {
-  const { errors, exitCodes, window, trays } = await boot({ shortcutTaken: true, platform: 'linux' });
+  const { errors, exitCodes, window, trays } = await bootFull({ shortcutTaken: true, platform: 'linux' });
 
   assert.deepEqual(errors, [['Unable to register the global shortcut Alt+Space; another app may be using it.']]);
   assert.deepEqual(exitCodes, []);
@@ -1057,14 +1150,16 @@ test('a panel that cannot open is reported and the app stays up', async () => {
   assert.deepEqual(exitCodes, []);
 });
 
-async function withPanel(options = { argv: ['--fake-api'] }) {
-  const booted = await boot(options);
+async function withPanel(options = { argv: ['--fake-api'] }, start = boot) {
+  const booted = await start(options);
   booted.shortcuts[0][1]();
   await flush();
   const sender = booted.panelWindow().webContents;
   const call = (channel, payload) => booted.ipcHandlers.get(channel)({ ...trusted, sender }, payload);
   return { ...booted, sender, call };
 }
+
+const withPanelFull = (options = { argv: ['--fake-api'] }) => withPanel(options, bootFull);
 
 test('panel:hide from the panel hides it', async () => {
   const { call, panelWindow } = await withPanel();
@@ -1075,7 +1170,7 @@ test('panel:hide from the panel hides it', async () => {
 });
 
 test('panel:expand hides the panel and shows the full window on that chat', async () => {
-  const { call, panelWindow, window } = await withPanel();
+  const { call, panelWindow, window } = await withPanelFull();
   window.minimized = true;
 
   await call('panel:expand', { chatId: 'chat-1' });
@@ -1088,7 +1183,7 @@ test('panel:expand hides the panel and shows the full window on that chat', asyn
 });
 
 test('panel:expand reopens a closed full window and shows the chat once it has loaded', async () => {
-  const { call, window, fullWindows } = await withPanel();
+  const { call, window, fullWindows } = await withPanelFull();
   window.close();
 
   await call('panel:expand', { chatId: null });
@@ -1099,7 +1194,7 @@ test('panel:expand reopens a closed full window and shows the chat once it has l
 });
 
 test('panel:expand that cannot open the window is reported', async () => {
-  const { call, state, window, exitCodes } = await withPanel();
+  const { call, state, window, exitCodes } = await withPanelFull();
   window.close();
   state.loadFileError = new Error('gone');
 
@@ -1133,7 +1228,7 @@ test('panel:fullscreen fills the work area of the panel display and answers the 
 });
 
 test('panel:fullscreen from any other window changes nothing and answers the panel as it is', async () => {
-  const { call, panelWindow, ipcHandlers, window } = await withPanel();
+  const { call, panelWindow, ipcHandlers, window } = await withPanelFull();
   const before = panelWindow().bounds;
 
   const result = await ipcHandlers.get('panel:fullscreen')({ ...trusted, sender: window.webContents }, { on: true });
@@ -1146,8 +1241,8 @@ test('panel:fullscreen from any other window changes nothing and answers the pan
 });
 
 test('dot:visibility answers whether the dot is shown', async () => {
-  const shown = await boot({ argv: ['--fake-api'] });
-  const hidden = await boot({ argv: ['--fake-api'], files: { [DOT_FILE]: JSON.stringify({ hidden: true }) } });
+  const shown = await bootFull({ argv: ['--fake-api'] });
+  const hidden = await bootFull({ argv: ['--fake-api'], files: { [DOT_FILE]: JSON.stringify({ hidden: true }) } });
   const ask = (booted) => booted.ipcHandlers.get('dot:visibility')({ ...trusted, sender: booted.window.webContents });
 
   assert.deepEqual(await ask(shown), { ok: true, data: { visible: true } });
@@ -1171,7 +1266,7 @@ test('the eye button (dot:set-visibility from the panel) hides and shows the dot
 });
 
 test('dot:set-visibility from any other window is ignored', async () => {
-  const { ipcHandlers, window, dotWindow, written } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, window, dotWindow, written } = await bootFull({ argv: ['--fake-api'] });
 
   const result = await ipcHandlers.get('dot:set-visibility')({ ...trusted, sender: window.webContents }, { visible: false });
 
@@ -1189,7 +1284,7 @@ test('hiding the dot from the tray tells an open panel, so its eye button follow
 });
 
 test('panel:hide, panel:expand and panel:hold from any other window are ignored', async () => {
-  const { ipcHandlers, window, panelWindow, state } = await withPanel();
+  const { ipcHandlers, window, panelWindow, state } = await withPanelFull();
   const sender = window.webContents;
   const dotSender = state.windows.find((candidate) => candidate !== window && candidate !== panelWindow()).webContents;
 
@@ -1217,7 +1312,7 @@ test('IPC from the panel passes the trusted-sender check', async () => {
 });
 
 test('a reply streamed while the panel is open is not unread, and opening the panel clears the count', async () => {
-  const { ipcHandlers, shortcuts, dotWindow, window, panelWindow } = await boot({ argv: ['--fake-api'] });
+  const { ipcHandlers, shortcuts, dotWindow, window, panelWindow } = await bootFull({ argv: ['--fake-api'] });
   window.webContents.isDestroyed = () => false;
   const stream = () => ipcHandlers.get('chat:stream')({ ...trusted, sender: window.webContents }, { streamId: 's1', chat: { message: 'hi' }, locale: 'en' });
 
@@ -1344,7 +1439,7 @@ const SHORTCUT_FILE = '/userData/userData/shortcut.json';
 test('registers the shortcut saved in the data folder instead of the default', async () => {
   const files = { [SHORTCUT_FILE]: JSON.stringify({ shortcut: 'Ctrl+Alt+K' }) };
 
-  const { shortcuts, trays, window } = await boot({ platform: 'linux', files });
+  const { shortcuts, trays, window } = await bootFull({ platform: 'linux', files });
 
   assert.deepEqual(shortcuts.map(([accelerator]) => accelerator), ['Ctrl+Alt+K']);
   assert.equal(trays[0].contextMenu.template[0].accelerator, 'Ctrl+Alt+K');
@@ -1352,7 +1447,7 @@ test('registers the shortcut saved in the data folder instead of the default', a
 });
 
 test('shortcut:get tells a window the shortcut, the default and that shortcuts work', async () => {
-  const { ipcHandlers, window } = await boot({ platform: 'win32' });
+  const { ipcHandlers, window } = await bootFull({ platform: 'win32' });
 
   const result = await ipcHandlers.get('shortcut:get')({ ...trusted, sender: window.webContents });
 
@@ -1377,7 +1472,7 @@ test('shortcut:set applies a new shortcut live, saves it, and updates the tray a
 });
 
 test('shortcut:set refuses a shortcut the system or another app holds, and the old one keeps working', async () => {
-  const { ipcHandlers, window, shortcuts, trays, written, state } = await boot({ platform: 'linux', takenShortcuts: ['Alt+K'] });
+  const { ipcHandlers, window, shortcuts, trays, written, state } = await bootFull({ platform: 'linux', takenShortcuts: ['Alt+K'] });
 
   const result = await ipcHandlers.get('shortcut:set')({ ...trusted, sender: window.webContents }, { shortcut: 'Alt+K' });
 
@@ -1389,7 +1484,7 @@ test('shortcut:set refuses a shortcut the system or another app holds, and the o
 });
 
 test('shortcut:set from any window passes the same payload checks as every other channel', async () => {
-  const { ipcHandlers, window } = await boot({ platform: 'linux' });
+  const { ipcHandlers, window } = await bootFull({ platform: 'linux' });
 
   const result = await ipcHandlers.get('shortcut:set')({ ...trusted, sender: window.webContents }, { shortcut: 42 });
 
@@ -1464,16 +1559,18 @@ test('a second launch that cannot get the lock quits at once and starts nothing'
   assert.deepEqual([windows.length, trays.length, ipcHandlers.size], [0, 0, 0]);
 });
 
-test('the first instance shows the panel when a second launch hands over no arguments of note', async () => {
-  const { appHandlers, panelWindow } = await boot({ argv: ['--fake-api'] });
+test('a second launch without --toggle opens the full window, not the panel', async () => {
+  const { appHandlers, panelWindow, fullWindows } = await boot({ argv: ['--fake-api'] });
 
   appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
   await flush();
 
-  assert.equal(panelWindow().visibleNow, true);
+  assert.equal(fullWindows().length, 1);
+  assert.equal(panelWindow(), undefined);
   appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
   await flush();
-  assert.equal(panelWindow().visibleNow, true);
+  assert.equal(fullWindows().length, 1);
+  assert.equal(fullWindows()[0].focused, 1);
 });
 
 test('a second launch with --toggle toggles the panel', async () => {
@@ -1495,6 +1592,7 @@ test('a first launch with --toggle opens the panel, and one without leaves it cl
   const without = await boot({ argv: ['--fake-api'] });
 
   assert.equal(withToggle.panelWindow().visibleNow, true);
+  assert.equal(withToggle.fullWindows().length, 0);
   assert.equal(without.panelWindow(), undefined);
 });
 
@@ -1522,7 +1620,7 @@ test('a second launch before the app has finished starting waits for it', async 
   ready();
   await flush();
 
-  assert.equal(booted.panelWindow().visibleNow, true);
+  assert.equal(booted.fullWindows().length, 1);
 });
 
 test('a second launch that cannot open the panel is reported and the app stays up', async () => {
@@ -1530,7 +1628,7 @@ test('a second launch that cannot open the panel is reported and the app stays u
   const failure = new Error('no renderer');
   state.loadFileError = failure;
 
-  appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd');
+  appHandlers.get('second-instance')({}, ['electron', '.', '--toggle'], '/cwd');
   await flush();
 
   assert.deepEqual(errors.at(-1), ['Unable to open the panel:', failure]);
@@ -1542,7 +1640,7 @@ test('a second launch that cannot open the panel is reported and the app stays u
 const labelsOf = (tray) => tray.contextMenu.template.map((item) => item.label);
 
 test('app:locale from a window relabels the tray live, whatever the system language is', async () => {
-  const { ipcHandlers, window, trays } = await boot({ platform: 'linux', locale: 'en-US' });
+  const { ipcHandlers, window, trays } = await bootFull({ platform: 'linux', locale: 'en-US' });
   assert.equal(labelsOf(trays[0])[0], 'Open');
 
   const result = await ipcHandlers.get('app:locale')({ ...trusted, sender: window.webContents }, { locale: 'es' });
@@ -1555,9 +1653,9 @@ test('app:locale from a window relabels the tray live, whatever the system langu
 test('a language reported before the tray exists is what the tray starts with', async () => {
   let release;
   const loadGate = new Promise((resolve) => (release = resolve));
-  const { ipcHandlers, window, trays } = await boot({ platform: 'linux', locale: 'en-US', loadGate });
+  const { ipcHandlers, dotWindow, trays } = await boot({ platform: 'linux', locale: 'en-US', loadGate });
   assert.equal(trays.length, 0);
-  await ipcHandlers.get('app:locale')({ ...trusted, sender: window.webContents }, { locale: 'tr' });
+  await ipcHandlers.get('app:locale')({ ...trusted, sender: dotWindow().webContents }, { locale: 'tr' });
   release();
   await flush();
 
@@ -1565,7 +1663,7 @@ test('a language reported before the tray exists is what the tray starts with', 
 });
 
 test('app:locale rejects an unknown locale and an untrusted sender without changing the tray', async () => {
-  const { ipcHandlers, window, trays } = await boot({ platform: 'linux', locale: 'en-US' });
+  const { ipcHandlers, window, trays } = await bootFull({ platform: 'linux', locale: 'en-US' });
 
   assert.deepEqual(await ipcHandlers.get('app:locale')({ ...trusted, sender: window.webContents }, { locale: 'de' }), { ok: false, error: { kind: 'invalid', status: null, detail: 'Invalid request' } });
   await assert.rejects(ipcHandlers.get('app:locale')({ senderFrame: { url: 'file:///tmp/other.html', parent: null }, sender: window.webContents }, { locale: 'es' }), /Rejected IPC call on app:locale/);
