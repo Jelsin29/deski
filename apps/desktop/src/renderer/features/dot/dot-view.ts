@@ -5,7 +5,7 @@ import { setLocale, t } from '../../i18n/index.ts';
 import { loadLanguagePreference, resolveLocale } from '../settings/language.ts';
 import { THEME_STORAGE_KEY, loadThemePreference, resolveTheme } from '../settings/theme.ts';
 
-type DotApi = Pick<DeskiApi, 'moveWindow' | 'activateDot' | 'onDotState'>;
+type DotApi = Pick<DeskiApi, 'moveWindow' | 'activateDot' | 'onDotState' | 'reportLocale'>;
 
 /** Pointer travel under which a press is still a click, in pixels. */
 const DRAG_THRESHOLD = 4;
@@ -31,6 +31,8 @@ export function createDotView(
   setLocale(locale);
   document.documentElement.lang = locale;
   document.documentElement.dataset.window = 'dot';
+  // The dot is always open, so it is the window that tells main the language even with no other window.
+  void api.reportLocale(locale).catch(() => undefined);
   const systemDark = win.matchMedia('(prefers-color-scheme: dark)');
   let preference = loadThemePreference(storage);
   const applyTheme = (): void => {

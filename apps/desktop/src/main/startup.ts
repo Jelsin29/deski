@@ -9,6 +9,7 @@ import { createDotState } from './dot-state.ts';
 import { createFakeBackendClient } from './fake-backend.ts';
 import { registerIpcHandlers } from './ipc.ts';
 import { mainLabels } from './labels.ts';
+import type { Locale } from '../shared/locale.ts';
 import { createSecureWindow } from './secure-window.ts';
 import { createPanel } from './panel.ts';
 import { planDisplay, X11_FLAG } from './platform.ts';
@@ -133,6 +134,13 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       options,
     );
 
+  // The language the app preference resolved to, as reported by a window; until
+  // one reports, the tray falls back to the system language.
+  let reportedLocale: Locale | null = null;
+  const trayLabels = () => mainLabels(reportedLocale === null ? [app.getLocale()] : [reportedLocale]);
+  // Set once the tray exists; a language reported later relabels it.
+  let relabelTray: ((labels: ReturnType<typeof mainLabels>) => void) | null = null;
+
   // The full window, while the user has it open.
   let mainWindow: Electron.BrowserWindow | null = null;
 
@@ -254,6 +262,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         if (panel.owns(sender)) setDotVisible(visible);
         return dot.isVisible();
       },
+      setLocale: (locale) => {
+        reportedLocale = locale;
+        relabelTray?.(trayLabels());
+      },
       hidePanel: (sender) => {
         if (panel.owns(sender)) panel.hide();
       },
@@ -284,7 +296,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       platform: host.platform,
       templateIconPath: TRAY_TEMPLATE_PATH,
       appIconPath: ICON_PATH,
-      labels: mainLabels([app.getLocale()]),
+      labels: trayLabels(),
       dotVisible: floating ? dot.isVisible() : null,
       shortcut: shortcutController.current(),
       launchAtLogin: createLaunchAtLogin({
@@ -304,6 +316,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         quit: () => app.quit(),
       },
     });
+    relabelTray = tray.setLabels;
     dotVisibilityListeners.push(tray.setDotVisible);
     shortcutListeners.push(tray.setShortcut);
     app.on('will-quit', () => {

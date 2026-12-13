@@ -6,6 +6,7 @@ import type {
   ChatStreamChunk,
   IpcChannel,
   IpcContract,
+  LocaleReport,
   ShortcutInfo,
   ShortcutOutcome,
   WindowOffset,
@@ -18,6 +19,7 @@ import {
   parseDocumentId,
   parseDocumentRequest,
   parseDotVisibility,
+  parseLocaleReport,
   parsePanelExpand,
   parsePanelFullScreen,
   parsePanelHold,
@@ -49,6 +51,8 @@ export interface WindowHost {
   dotVisible(): boolean;
   /** Hides or shows the dot on behalf of the panel; answers the resulting state. */
   setDotVisible(sender: WebContents, visible: boolean): boolean;
+  /** A window reports the language it shows; the tray follows it. */
+  setLocale(locale: LocaleReport['locale']): void;
   hidePanel(sender: WebContents): void;
   expandPanel(sender: WebContents, chatId: string | null): void;
   holdPanel(sender: WebContents, held: boolean): void;
@@ -137,6 +141,10 @@ export function registerIpcHandlers(
   });
   handle('panel:hold', parsePanelHold, async ({ held }, event) => {
     host.holdPanel(event.sender, held);
+    return { ok: true, data: undefined };
+  });
+  handle('app:locale', parseLocaleReport, async ({ locale }) => {
+    host.setLocale(locale);
     return { ok: true, data: undefined };
   });
   handle('shortcut:get', noPayload, async () => ({ ok: true, data: host.shortcutInfo() }));

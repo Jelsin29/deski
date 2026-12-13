@@ -38,3 +38,12 @@ test('full screen uses a 780 px reading column and square corners', () => {
   assert.match(rule(css('layout'), ':root[data-fullscreen]'), /--content-width: var\(--reading-width\);/);
   assert.match(rule(css('layout'), ':root[data-fullscreen] .app--panel'), /border-radius: 0;/);
 });
+
+test('an opaque panel covers the macOS vibrancy with the solid background', () => {
+  const layout = css('layout');
+  const opaque = rule(layout, ':root[data-window="panel"][data-panel-opaque] .app--panel');
+
+  assert.match(opaque, /background: var\(--color-bg\);/);
+  // It has to come after the translucent tint to win at equal specificity.
+  assert.ok(layout.indexOf(':root[data-window="panel"][data-panel-opaque]') > layout.indexOf('color-mix('));
+});

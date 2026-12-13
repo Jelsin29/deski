@@ -147,7 +147,7 @@ Deski can be reached without opening the full window. The design is
   unreachable (greyed with a cross; clicking retries the health check), otherwise idle. The
   backend is probed at launch, on a click while offline, and by every stream; it is not polled.
 - **Compact panel.** The same renderer in window mode `panel` (`--deski-window-mode=panel` read by
-  the preload): 420 × 640 px with 20 px corners, translucent on macOS (`vibrancy: 'hud'`), no
+  the preload): 420 × 640 px with 20 px corners, translucent on macOS (`vibrancy: 'hud'`) unless **Settings → Appearance → Opaque panel** is on, no
   sidebar. The header has icon buttons with tooltips: new chat, **Settings** (the settings page
   opens inside the panel), **Hide the dot** (an eye; it becomes *Show the dot* while the dot is
   hidden), **Full screen**, open in the full window, and **Hide**. It opens beside the dot on the
@@ -182,7 +182,12 @@ Deski can be reached without opening the full window. The design is
   **Open full window**, **Hide the dot** / **Show the dot** (remembered), **Launch at login** (a
   check item) and **Quit**. Where there is no panel (native Wayland) the menu is Open (the full
   window), Launch at login and Quit. The tray's text comes from the same catalogs as the rest of the
-  UI (`tray` in `renderer/i18n/*.ts`, which `labels.ts` imports) and follows the system language.
+  UI (`tray` in `renderer/i18n/*.ts`, which `labels.ts` imports) and follows the **app language preference**, not the system language: main cannot
+  read the renderer's `localStorage`, so every window (the dot, the panel, the full window) reports its
+  resolved locale over the validated `app:locale` channel (trusted sender, locale checked against
+  `LOCALES`) when it starts, which also happens after a language change since that reloads the window.
+  `startup.ts` keeps the last report and relabels the tray live (`setLabels`); before any report the
+  tray uses the system language. `system` resolves like the renderer (see Languages).
 - **Launch at login.** macOS and Windows use Electron's `setLoginItemSettings` (on Windows it
   registers the executable, plus the app folder while the app is not packaged). Linux has no such
   call, so the tray item writes or removes an XDG autostart entry,
@@ -346,7 +351,8 @@ rebuilt; if a reply is streaming, the reload waits until that turn settles. `sta
 navigation except to the page's own URL, which is what `location.reload()` raises. To add a language,
 add a catalog typed as `Messages`, register it in `i18n/index.ts` and `features/settings/language.ts`.
 
-The demo API replies in the language of the window that sent the message.
+The demo API replies in the language of the window that sent the message. The tray menu follows the same
+preference: each window reports its resolved locale to main (`reportLocale`, channel `app:locale`).
 
 | English | Español | Türkçe |
 | --- | --- | --- |
@@ -356,6 +362,11 @@ The demo API replies in the language of the window that sent the message.
 
 **Settings** groups the provider and model, API key, appearance and keyboard
 shortcut on one page. The demo runs with the key field empty.
+
+Appearance also has an **Opaque panel** checkbox (off by default, so the quick chat panel keeps its
+translucent look). It is per device, kept in `localStorage` under `deski.panelOpaque` (`true` means
+opaque), applied live to an open panel through the `storage` event, like the theme, and on its next
+open. It sets `data-panel-opaque` on the root, which `layout.css` turns into the solid `--color-bg`.
 
 | Light | Dark |
 | --- | --- |

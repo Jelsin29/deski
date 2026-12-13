@@ -72,7 +72,8 @@ again.
   1,000,000 characters per turn.
 - **Chat history** stored in a local SQLite database. It is listed newest first
   in the sidebar, and a chat can be deleted.
-- **Settings** for provider, model, API key, light or dark theme and language.
+- **Settings** for provider, model, API key, light or dark theme and language. The tray menu follows the chosen
+  language, and an **Opaque panel** option makes the quick chat panel solid instead of translucent.
 - **Quick access.** A floating Deski dot on the desktop (it snaps to the nearest
   screen edge) opens a compact chat panel beside it. The panel has Settings
   inside, a full-screen mode, and expands into the full window on the same

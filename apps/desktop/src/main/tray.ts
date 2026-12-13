@@ -18,6 +18,8 @@ export interface TrayHandle {
   setDotVisible(visible: boolean): void;
   /** The shortcut shown beside Open; null when there is none. */
   setShortcut(shortcut: string | null): void;
+  /** Switches the menu and tooltip to another language. */
+  setLabels(labels: MainLabels): void;
   destroy(): void;
 }
 
@@ -53,7 +55,7 @@ const COLOR_TRAY_SIZE = { width: 32, height: 32 };
  */
 export function createTray(
   { Tray, Menu, nativeImage }: TrayElectron,
-  { platform, templateIconPath, appIconPath, labels, dotVisible, shortcut, launchAtLogin, actions }: TrayOptions,
+  { platform, templateIconPath, appIconPath, labels: initialLabels, dotVisible, shortcut, launchAtLogin, actions }: TrayOptions,
 ): TrayHandle {
   let icon: Electron.NativeImage;
   if (platform === 'darwin') {
@@ -62,6 +64,7 @@ export function createTray(
   } else {
     icon = nativeImage.createFromPath(appIconPath).resize(COLOR_TRAY_SIZE);
   }
+  let labels = initialLabels;
   const tray = new Tray(icon);
   tray.setToolTip(labels.tooltip);
 
@@ -111,6 +114,11 @@ export function createTray(
     },
     setShortcut(next) {
       accelerator = next;
+      refresh();
+    },
+    setLabels(next) {
+      labels = next;
+      tray.setToolTip(labels.tooltip);
       refresh();
     },
     destroy: () => tray.destroy(),

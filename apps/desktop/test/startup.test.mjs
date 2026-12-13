@@ -144,6 +144,7 @@ function createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError
 
     async loadFile(path) {
       if (state.loadFileError) throw state.loadFileError;
+      await state.loadGate;
       if (state.dotLoadError && this.options.webPreferences.additionalArguments.includes('--deski-window-mode=dot')) {
         throw state.dotLoadError;
       }
@@ -260,8 +261,10 @@ async function boot({
   files = {},
   displays = DISPLAYS,
   ready = () => Promise.resolve(),
+  loadGate,
 } = {}) {
   const { electron, state } = createFakeElectron({ platform, dark, ready, loadFileError, dotLoadError, locale, displays, shortcutTaken, takenShortcuts, lockAvailable, loginItem, packaged });
+  state.loadGate = loadGate;
   const errors = [];
   const written = [];
   const made = [];
@@ -1532,4 +1535,40 @@ test('a second launch that cannot open the panel is reported and the app stays u
 
   assert.deepEqual(errors.at(-1), ['Unable to open the panel:', failure]);
   assert.deepEqual(exitCodes, []);
+});
+
+// --- tray language follows the app preference ----------------------------
+
+const labelsOf = (tray) => tray.contextMenu.template.map((item) => item.label);
+
+test('app:locale from a window relabels the tray live, whatever the system language is', async () => {
+  const { ipcHandlers, window, trays } = await boot({ platform: 'linux', locale: 'en-US' });
+  assert.equal(labelsOf(trays[0])[0], 'Open');
+
+  const result = await ipcHandlers.get('app:locale')({ ...trusted, sender: window.webContents }, { locale: 'es' });
+
+  assert.deepEqual(result, { ok: true, data: undefined });
+  assert.deepEqual(labelsOf(trays[0]), ['Abrir', 'Abrir ventana completa', 'Ocultar el punto', undefined, 'Abrir al iniciar sesión', undefined, 'Salir de Deski']);
+  assert.equal(trays[0].tooltip, 'Deski');
+});
+
+test('a language reported before the tray exists is what the tray starts with', async () => {
+  let release;
+  const loadGate = new Promise((resolve) => (release = resolve));
+  const { ipcHandlers, window, trays } = await boot({ platform: 'linux', locale: 'en-US', loadGate });
+  assert.equal(trays.length, 0);
+  await ipcHandlers.get('app:locale')({ ...trusted, sender: window.webContents }, { locale: 'tr' });
+  release();
+  await flush();
+
+  assert.equal(labelsOf(trays[0])[0], 'Aç');
+});
+
+test('app:locale rejects an unknown locale and an untrusted sender without changing the tray', async () => {
+  const { ipcHandlers, window, trays } = await boot({ platform: 'linux', locale: 'en-US' });
+
+  assert.deepEqual(await ipcHandlers.get('app:locale')({ ...trusted, sender: window.webContents }, { locale: 'de' }), { ok: false, error: { kind: 'invalid', status: null, detail: 'Invalid request' } });
+  await assert.rejects(ipcHandlers.get('app:locale')({ senderFrame: { url: 'file:///tmp/other.html', parent: null }, sender: window.webContents }, { locale: 'es' }), /Rejected IPC call on app:locale/);
+
+  assert.equal(labelsOf(trays[0])[0], 'Open');
 });

@@ -596,6 +596,7 @@ test('without an injected environment the app confirms and warns through the win
     platform: 'darwin',
     backendMode: 'live',
     onOpenChat: () => () => {},
+    reportLocale: async () => ({ ok: true, data: undefined }),
     listChats: async () => ({ ok: true, data: [] }),
     deleteChat: async () => failure('offline'),
     streamMessage: async () => failure('offline'),
@@ -617,6 +618,7 @@ test('without an injected environment a new message still gets an id and a send 
     platform: 'darwin',
     backendMode: 'fake',
     onOpenChat: () => () => {},
+    reportLocale: async () => ({ ok: true, data: undefined }),
     streamMessage: async () => failure('offline'),
   };
   createApp(window.document.getElementById('app'), bridge, window.localStorage);
@@ -1111,5 +1113,59 @@ test('a language set to what this window already shows does not reload it', asyn
 
   changeFromAnotherWindow(window, 'deski.language', 'en');
 
+  assert.equal(reloads, 0);
+});
+
+test.each([
+  ['system language Spanish', {}, ['es-AR'], 'es'],
+  ['system language unsupported', {}, ['de'], 'en'],
+  ['explicit English over a Turkish system', { 'deski.language': 'en' }, ['tr'], 'en'],
+  ['explicit Spanish over a Turkish system', { 'deski.language': 'es' }, ['tr'], 'es'],
+])('reports the resolved language to main at startup (%s)', (_name, storage, languages, expected) => {
+  const { calls } = mountApp({}, { storage, languages });
+
+  assert.deepEqual(calls.reported, [expected]);
+});
+
+test('a failed language report leaves the app working', async () => {
+  const { window } = mountApp({ reportLocale: async () => { throw new Error('ipc'); } });
+  await flush();
+
+  assert.ok(window.document.querySelector('.composer__input'));
+});
+
+const panelOpaque = (window) => window.document.documentElement.dataset.panelOpaque;
+const opaqueToggle = (window) => window.document.querySelector('input[name="panel-opaque"]');
+
+test('the panel is translucent unless the user chose opaque', () => {
+  assert.equal(panelOpaque(mountApp().window), undefined);
+  assert.equal(panelOpaque(mountApp({}, { storage: { 'deski.panelOpaque': 'false' } }).window), undefined);
+  assert.equal(panelOpaque(mountApp({}, { storage: { 'deski.panelOpaque': 'true' } }).window), 'true');
+});
+
+test('the Settings option stores the choice per device and applies it at once', () => {
+  const { window } = mountApp();
+  assert.equal(opaqueToggle(window).checked, false);
+
+  opaqueToggle(window).click();
+  assert.equal(window.localStorage.getItem('deski.panelOpaque'), 'true');
+  assert.equal(panelOpaque(window), 'true');
+
+  opaqueToggle(window).click();
+  assert.equal(window.localStorage.getItem('deski.panelOpaque'), 'false');
+  assert.equal(panelOpaque(window), undefined);
+});
+
+test('an open panel follows the choice made in another window, and its Settings option agrees', () => {
+  let reloads = 0;
+  const { window } = mountApp({ windowMode: 'panel' }, { reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.panelOpaque', 'true');
+  assert.equal(panelOpaque(window), 'true');
+  assert.equal(opaqueToggle(window).checked, true);
+
+  changeFromAnotherWindow(window, 'deski.panelOpaque', 'false');
+  assert.equal(panelOpaque(window), undefined);
+  assert.equal(opaqueToggle(window).checked, false);
   assert.equal(reloads, 0);
 });

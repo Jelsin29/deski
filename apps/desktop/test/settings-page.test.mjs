@@ -26,7 +26,7 @@ function mountSettings(overrides = {}, pageOptions = {}) {
     saveToken: async ({ provider }) => ({ ok: true, data: { provider, configured: true } }),
     ...overrides,
   };
-  const page = createSettingsPage(api, { theme: 'system', language: 'system', onBack() {}, onThemeChange() {}, onLanguageChange() {}, ...pageOptions });
+  const page = createSettingsPage(api, { theme: 'system', language: 'system', panelOpaque: false, onBack() {}, onThemeChange() {}, onLanguageChange() {}, onPanelOpaqueChange() {}, ...pageOptions });
   window.document.body.append(page.element);
   return { window, page };
 }
@@ -564,4 +564,34 @@ test('Reset to default applies the platform default shortcut', async () => {
 
   assert.deepEqual(calls, ['Ctrl+Alt+Space']);
   assert.deepEqual(shortcutKeys(window), ['Ctrl', 'Alt', 'Space']);
+});
+
+const panelToggle = (window) => window.document.querySelector('input[name="panel-opaque"]');
+
+test('Appearance offers an opaque panel option, off unless told otherwise, and reports changes', async () => {
+  const changes = [];
+  const window = await openSettings({}, { onPanelOpaqueChange: (opaque) => changes.push(opaque) });
+
+  assert.equal(panelToggle(window).checked, false);
+  assert.equal(window.document.querySelector('label.toggle-option').textContent.includes('Opak panel'), true);
+
+  panelToggle(window).click();
+  panelToggle(window).click();
+  assert.deepEqual(changes, [true, false]);
+});
+
+test('the opaque panel option starts on when the stored choice is opaque', async () => {
+  const window = await openSettings({}, { panelOpaque: true });
+
+  assert.equal(panelToggle(window).checked, true);
+});
+
+test('showPanelOpaque moves the option to what another window chose', () => {
+  const { window, page } = mountSettings();
+  const toggle = window.document.querySelector('input[name="panel-opaque"]');
+
+  page.showPanelOpaque(true);
+  assert.equal(toggle.checked, true);
+  page.showPanelOpaque(false);
+  assert.equal(toggle.checked, false);
 });

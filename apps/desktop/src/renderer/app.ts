@@ -39,6 +39,11 @@ import {
   saveLanguagePreference,
   type LanguagePreference,
 } from './features/settings/language.ts';
+import {
+  PANEL_OPAQUE_STORAGE_KEY,
+  loadPanelOpaque,
+  savePanelOpaque,
+} from './features/settings/panel-opacity.ts';
 import { createPanelChrome } from './features/panel/panel-chrome.ts';
 import { enableWindowDrag } from './features/window/window-drag.ts';
 import { setLocale, t } from './i18n/index.ts';
@@ -78,6 +83,8 @@ export function createApp(
   const locale = resolveLocale(languagePreference, environment.languages ?? win.navigator.languages);
   setLocale(locale);
   document.documentElement.lang = locale;
+  // Main draws the tray in the language the user chose here, which only this process can read.
+  ignoreFailure(api.reportLocale(locale));
   const chatStore = createChatStore(storage);
   let chats: Chat[] = chatStore.load();
   let activeChatId: string | null = null;
@@ -108,6 +115,12 @@ export function createApp(
   systemDark.addEventListener('change', applyTheme);
   document.documentElement.dataset.platform = api.platform;
   applyTheme();
+  // Panel opacity: translucent unless the user chose otherwise.
+  const applyPanelOpaque = (opaque: boolean): void => {
+    if (opaque) document.documentElement.dataset.panelOpaque = 'true';
+    else delete document.documentElement.dataset.panelOpaque;
+  };
+  applyPanelOpaque(loadPanelOpaque(storage));
   const panelMode = api.windowMode === 'panel';
   if (panelMode) document.documentElement.dataset.window = 'panel';
   // Only macOS hides the native title bar, so only there do the headers move the
@@ -136,9 +149,11 @@ export function createApp(
   const settingsPage = createSettingsPage(api, {
     theme: themePreference,
     language: languagePreference,
+    panelOpaque: loadPanelOpaque(storage),
     onBack: () => showChat(activeChatId),
     onThemeChange: changeTheme,
     onLanguageChange: changeLanguage,
+    onPanelOpaqueChange: changePanelOpaque,
   });
   const panel = panelMode
     ? {
@@ -184,6 +199,10 @@ export function createApp(
       themePreference = loadThemePreference(storage);
       settingsPage.showTheme(themePreference);
       applyTheme();
+    } else if (event.key === PANEL_OPAQUE_STORAGE_KEY) {
+      const opaque = loadPanelOpaque(storage);
+      settingsPage.showPanelOpaque(opaque);
+      applyPanelOpaque(opaque);
     } else if (event.key === LANGUAGE_STORAGE_KEY && loadLanguagePreference(storage) !== languagePreference) {
       reloadPending = true;
       reloadWhenIdle();
@@ -318,6 +337,11 @@ export function createApp(
     themePreference = theme;
     saveThemePreference(storage, theme);
     applyTheme();
+  }
+
+  function changePanelOpaque(opaque: boolean): void {
+    savePanelOpaque(storage, opaque);
+    applyPanelOpaque(opaque);
   }
 
   function changeLanguage(language: LanguagePreference): void {

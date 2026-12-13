@@ -127,7 +127,7 @@ test('uses the browser languages and window reload when the environment gives no
   const window = installDom();
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   Object.defineProperty(window.navigator, 'languages', { value: ['es-MX'] });
-  const api = { platform: 'linux', backendMode: 'fake', onOpenChat: () => () => {} };
+  const api = { platform: 'linux', backendMode: 'fake', onOpenChat: () => () => {}, reportLocale: async () => ({ ok: true, data: undefined }) };
 
   createApp(window.document.getElementById('app'), api, window.localStorage);
   assert.equal(window.document.documentElement.lang, 'es');
@@ -172,4 +172,14 @@ test('a shortcut taken by the system or another app is refused in these exact wo
 
   assert.equal(actions.querySelector('.form-status').textContent.trim(), 'That shortcut is taken by the system or another app.');
   assert.deepEqual(caps(), ['⌥', 'Space']);
+});
+
+test.each([
+  ['tr', 'Opak panel'],
+  ['en', 'Opaque panel'],
+  ['es', 'Panel opaco'],
+])('the opaque panel option is labelled in %s', (language, label) => {
+  const { window } = mountApp({}, { storage: { 'deski.language': language } });
+
+  assert.equal(window.document.querySelector('label.toggle-option').textContent.startsWith(label), true);
 });

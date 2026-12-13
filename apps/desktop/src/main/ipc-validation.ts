@@ -3,6 +3,7 @@ import type {
   ChatStreamRequest,
   DocumentRequest,
   DotVisibilityRequest,
+  LocaleReport,
   PanelExpandRequest,
   PanelFullScreenRequest,
   PanelHoldRequest,
@@ -100,6 +101,10 @@ export function parsePanelHold(input: unknown): PanelHoldRequest | null {
 
 export function parsePanelFullScreen(input: unknown): PanelFullScreenRequest | null {
   return isRecord(input) && typeof input.on === 'boolean' ? { on: input.on } : null;
+}
+
+export function parseLocaleReport(input: unknown): LocaleReport | null {
+  return isRecord(input) && LOCALES.includes(input.locale as Locale) ? { locale: input.locale as Locale } : null;
 }
 
 export function parseDotVisibility(input: unknown): DotVisibilityRequest | null {

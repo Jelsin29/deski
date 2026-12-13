@@ -237,3 +237,25 @@ test('Linux gets a fresh menu when the shortcut changes, and drops it when there
 
   assert.equal('accelerator' in events.contextMenu.template[0], false);
 });
+
+const spanish = { tooltip: 'Deski', open: 'Abrir', openFullWindow: 'Abrir ventana completa', showDot: 'Mostrar el punto', hideDot: 'Ocultar el punto', launchAtLogin: 'Abrir al iniciar sesión', quit: 'Salir de Deski' };
+
+test('Linux relabels its attached menu and tooltip when the language changes, keeping the state it shows', () => {
+  const { events, tray, login } = setup('linux', false, 'Alt+Space', { loginEnabled: true });
+
+  tray.setLabels({ ...spanish, tooltip: 'Deski ES' });
+
+  assert.equal(events.tooltip, 'Deski ES');
+  assert.deepEqual(events.contextMenu.template.map((item) => item.label), ['Abrir', 'Abrir ventana completa', 'Mostrar el punto', undefined, 'Abrir al iniciar sesión', undefined, 'Salir de Deski']);
+  assert.equal(events.contextMenu.template[0].accelerator, 'Alt+Space');
+  assert.equal(login.enabled, true);
+});
+
+test.each(['darwin', 'win32'])('%s builds the next menu it opens with the new language', (platform) => {
+  const { events, tray } = setup(platform);
+
+  tray.setLabels(spanish);
+  events.handlers.get('right-click')();
+
+  assert.deepEqual(events.popups[0].template.map((item) => item.label), ['Abrir', 'Abrir ventana completa', 'Ocultar el punto', undefined, 'Abrir al iniciar sesión', undefined, 'Salir de Deski']);
+});
