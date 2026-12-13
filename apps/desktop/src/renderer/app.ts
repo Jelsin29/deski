@@ -26,17 +26,24 @@ import {
 import { sendMessage } from './features/chat/send-message.ts';
 import type { PendingAttachment } from './features/documents/attachments.ts';
 import {
+  THEME_STORAGE_KEY,
   loadThemePreference,
   resolveTheme,
   saveThemePreference,
   type ThemePreference,
 } from './features/settings/theme.ts';
 import {
+  LANGUAGE_STORAGE_KEY,
   loadLanguagePreference,
   resolveLocale,
   saveLanguagePreference,
   type LanguagePreference,
 } from './features/settings/language.ts';
+import {
+  PANEL_OPAQUE_STORAGE_KEY,
+  loadPanelOpaque,
+  savePanelOpaque,
+} from './features/settings/panel-opacity.ts';
 import { createPanelChrome } from './features/panel/panel-chrome.ts';
 import { enableWindowDrag } from './features/window/window-drag.ts';
 import { setLocale, t } from './i18n/index.ts';
@@ -76,10 +83,14 @@ export function createApp(
   const locale = resolveLocale(languagePreference, environment.languages ?? win.navigator.languages);
   setLocale(locale);
   document.documentElement.lang = locale;
+  // Main draws the tray in the language the user chose here, which only this process can read.
+  ignoreFailure(api.reportLocale(locale));
   const chatStore = createChatStore(storage);
   let chats: Chat[] = chatStore.load();
   let activeChatId: string | null = null;
   let turn: Turn = IDLE;
+  // The last chat and streaming state told to main, so only a change is reported.
+  let reportedActivity: { chatId: string | null; busy: boolean } | null = null;
   // A language change made mid-reply reloads once that turn has settled.
   let reloadPending = false;
   let view: View = 'chat';
@@ -106,6 +117,12 @@ export function createApp(
   systemDark.addEventListener('change', applyTheme);
   document.documentElement.dataset.platform = api.platform;
   applyTheme();
+  // Panel opacity: translucent unless the user chose otherwise.
+  const applyPanelOpaque = (opaque: boolean): void => {
+    if (opaque) document.documentElement.dataset.panelOpaque = 'true';
+    else delete document.documentElement.dataset.panelOpaque;
+  };
+  applyPanelOpaque(loadPanelOpaque(storage));
   const panelMode = api.windowMode === 'panel';
   if (panelMode) document.documentElement.dataset.window = 'panel';
   // Only macOS hides the native title bar, so only there do the headers move the
@@ -134,9 +151,11 @@ export function createApp(
   const settingsPage = createSettingsPage(api, {
     theme: themePreference,
     language: languagePreference,
+    panelOpaque: loadPanelOpaque(storage),
     onBack: () => showChat(activeChatId),
     onThemeChange: changeTheme,
     onLanguageChange: changeLanguage,
+    onPanelOpaqueChange: changePanelOpaque,
   });
   const panel = panelMode
     ? {
@@ -175,6 +194,22 @@ export function createApp(
       render();
     }
   });
+  // Theme and language are shared by every window: a change made in another
+  // one applies the theme now and reloads for the language once no reply streams.
+  win.addEventListener('storage', (event) => {
+    if (event.key === THEME_STORAGE_KEY) {
+      themePreference = loadThemePreference(storage);
+      settingsPage.showTheme(themePreference);
+      applyTheme();
+    } else if (event.key === PANEL_OPAQUE_STORAGE_KEY) {
+      const opaque = loadPanelOpaque(storage);
+      settingsPage.showPanelOpaque(opaque);
+      applyPanelOpaque(opaque);
+    } else if (event.key === LANGUAGE_STORAGE_KEY && loadLanguagePreference(storage) !== languagePreference) {
+      reloadPending = true;
+      reloadWhenIdle();
+    }
+  });
   api.onOpenChat((chatId) => {
     chats = chatStore.load();
     showChat(chatId);
@@ -198,7 +233,17 @@ export function createApp(
     return chats.find((chat) => chat.id === chatId) ?? null;
   }
 
+  /** Main swaps the full window for the panel on a dot click: it needs this window's chat and whether a reply is in flight. */
+  function reportActivity(): void {
+    if (api.windowMode !== 'full') return;
+    const activity = { chatId: activeChatId, busy: turn.kind === 'streaming' };
+    if (reportedActivity?.chatId === activity.chatId && reportedActivity.busy === activity.busy) return;
+    reportedActivity = activity;
+    ignoreFailure(api.reportFullActivity(activity));
+  }
+
   function render(): void {
+    reportActivity();
     sidebar.update({
       chats,
       activeChatId: view === 'chat' ? activeChatId : null,
@@ -304,6 +349,11 @@ export function createApp(
     themePreference = theme;
     saveThemePreference(storage, theme);
     applyTheme();
+  }
+
+  function changePanelOpaque(opaque: boolean): void {
+    savePanelOpaque(storage, opaque);
+    applyPanelOpaque(opaque);
   }
 
   function changeLanguage(language: LanguagePreference): void {

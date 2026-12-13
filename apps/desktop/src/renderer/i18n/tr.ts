@@ -78,6 +78,8 @@ export const tr = {
       system: 'Sistem',
       light: 'Açık',
       dark: 'Koyu',
+      panelOpaque: 'Opak panel',
+      panelOpaqueHint: 'Hızlı sohbet panelini yarı saydam yerine tam opak yapar.',
     },
     shortcut: {
       title: 'Klavye kısayolu',

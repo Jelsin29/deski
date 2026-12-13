@@ -5,6 +5,7 @@ import {
   parseChatId,
   parseChatRequest,
   parseChatStreamRequest,
+  parseFullWindowActivity,
   parsePanelExpand,
   parseDotVisibility,
   parsePanelFullScreen,
@@ -173,3 +174,17 @@ test.each([[undefined], ['Alt+Space'], [{}], [{ shortcut: '' }], [{ shortcut: ' 
     assert.equal(parseShortcutRequest(input), null);
   },
 );
+
+test.each([
+  [{ chatId: 'chat-1', busy: false }, { chatId: 'chat-1', busy: false }],
+  [{ chatId: null, busy: true, extra: 1 }, { chatId: null, busy: true }],
+])('accepts the full window activity %j', (input, expected) => {
+  assert.deepEqual(parseFullWindowActivity(input), expected);
+});
+
+test.each([
+  [undefined], [null], ['chat-1'], [{}], [{ chatId: 'chat-1' }], [{ busy: false }], [{ chatId: '', busy: false }],
+  [{ chatId: 'a/b', busy: false }], [{ chatId: 3, busy: false }], [{ chatId: undefined, busy: false }], [{ chatId: 'chat-1', busy: 'no' }], [[]],
+])('rejects the full window activity %j', (input) => {
+  assert.equal(parseFullWindowActivity(input), null);
+});

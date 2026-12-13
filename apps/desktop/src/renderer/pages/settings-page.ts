@@ -37,15 +37,22 @@ type SettingsApi = Pick<
 export interface SettingsPageOptions {
   theme: ThemePreference;
   language: LanguagePreference;
+  /** Whether the compact panel is solid instead of translucent. */
+  panelOpaque: boolean;
   onBack(): void;
   onThemeChange(theme: ThemePreference): void;
   onLanguageChange(language: LanguagePreference): void;
+  onPanelOpaqueChange(opaque: boolean): void;
 }
 
 export interface SettingsPageView {
   element: HTMLElement;
   /** Reloads backend state each time the page is shown. */
   open(): Promise<void>;
+  /** Shows the theme another window chose, so the picker never disagrees with the window. */
+  showTheme(theme: ThemePreference): void;
+  /** Shows the panel opacity another window chose. */
+  showPanelOpaque(opaque: boolean): void;
 }
 
 function section(title: string, description: HTMLElement, body: HTMLElement): HTMLElement {
@@ -183,6 +190,10 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
         ),
       ),
     ]);
+  const panelOpaqueInput = h('input', {
+    attrs: { type: 'checkbox', name: 'panel-opaque', checked: options.panelOpaque },
+    on: { change: () => options.onPanelOpaqueChange(panelOpaqueInput.checked) },
+  });
   const appearanceBody = h('div', { className: 'settings-section__body' }, [
     picker('theme', t.settings.appearance.theme, THEME_PREFERENCES, options.theme, (theme) => t.settings.appearance[theme], options.onThemeChange),
     picker(
@@ -193,6 +204,13 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
       (language) => (language === 'system' ? t.settings.appearance.system : LANGUAGE_NAMES[language]),
       options.onLanguageChange,
     ),
+    h('div', { className: 'field' }, [
+      h('label', { className: 'toggle-option' }, [
+        panelOpaqueInput,
+        h('span', { className: 'toggle-option__label', text: t.settings.appearance.panelOpaque }),
+      ]),
+      h('span', { className: 'field__hint', text: t.settings.appearance.panelOpaqueHint }),
+    ]),
   ]);
 
   // Keyboard shortcut
@@ -411,5 +429,12 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
 
   selectProvider(provider);
   renderShortcut();
-  return { element, open };
+  const themeInputs = Array.from(appearanceBody.querySelectorAll<HTMLInputElement>('input[name="theme"]'));
+  const showTheme = (theme: ThemePreference): void => {
+    for (const input of themeInputs) input.checked = input.value === theme;
+  };
+  const showPanelOpaque = (opaque: boolean): void => {
+    panelOpaqueInput.checked = opaque;
+  };
+  return { element, open, showTheme, showPanelOpaque };
 }

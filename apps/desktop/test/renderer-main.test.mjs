@@ -10,6 +10,7 @@ test('boots the app into #app using the preload bridge and local storage', async
     platform: 'linux',
     backendMode: 'live',
     onOpenChat: () => () => {},
+    reportLocale: async () => ({ ok: true, data: undefined }),
     listChats: async () => {
       chatListReads.push(true);
       return { ok: true, data: [] };

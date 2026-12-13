@@ -2,13 +2,14 @@ import type * as Electron from 'electron';
 import type * as NodeFs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, ShortcutChangeEvent, WindowMode } from '../shared/deski-api.js';
+import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, FullWindowActivity, ShortcutChangeEvent, WindowMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createDot } from './dot.ts';
 import { createDotState } from './dot-state.ts';
 import { createFakeBackendClient } from './fake-backend.ts';
 import { registerIpcHandlers } from './ipc.ts';
 import { mainLabels } from './labels.ts';
+import type { Locale } from '../shared/locale.ts';
 import { createSecureWindow } from './secure-window.ts';
 import { createPanel } from './panel.ts';
 import { planDisplay, X11_FLAG } from './platform.ts';
@@ -133,8 +134,20 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       options,
     );
 
+  // The language the app preference resolved to, as reported by a window; until
+  // one reports, the tray falls back to the system language.
+  let reportedLocale: Locale | null = null;
+  const trayLabels = () => mainLabels(reportedLocale === null ? [app.getLocale()] : [reportedLocale]);
+  // Set once the tray exists; a language reported later relabels it.
+  let relabelTray: ((labels: ReturnType<typeof mainLabels>) => void) | null = null;
+
   // The full window, while the user has it open.
   let mainWindow: Electron.BrowserWindow | null = null;
+  // What the full window last reported: its chat, and whether a reply streams in it.
+  let fullActivity: FullWindowActivity = { chatId: null, busy: false };
+  // A dot click found a reply still streaming in the full window: it is hidden and
+  // closes, handing its chat to the panel, once that reply has been saved.
+  let swapPending = false;
 
   const dot = createDot({
     screen,
@@ -176,6 +189,9 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
 
   /** Shows the full window, bringing the open one to the front or creating it. */
   async function openFullWindow(): Promise<void> {
+    // The panel and the full window are never shown together, and the user asked for this one.
+    panel.hide();
+    swapPending = false;
     if (mainWindow !== null && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -185,7 +201,25 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     await createWindow();
   }
 
+  /** Whether the user can see the full window; a minimized one is not open for this purpose. */
+  const fullWindowShown = (): boolean => mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isVisible();
+
+  /** A dot click with the full window open: it goes away and the panel takes over its chat. */
+  function swapForPanel(): void {
+    if (fullActivity.busy) {
+      // Closing now would drop the reply that is still arriving: the window hides, and the swap finishes when it settles.
+      swapPending = true;
+      mainWindow?.hide();
+      return;
+    }
+    swapPending = false;
+    const { chatId } = fullActivity;
+    mainWindow?.close();
+    void panel.show().then(() => panel.send(CHAT_OPEN, chatId)).catch(panelFailed);
+  }
+
   async function createWindow(): Promise<void> {
+    fullActivity = { chatId: null, busy: false };
     const window = secureWindow('full', {
       width: 1120,
       height: 760,
@@ -202,6 +236,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     mainWindow = window;
     window.on('closed', () => {
       mainWindow = null;
+      swapPending = false;
       // Linux trays are not guaranteed to exist, so without the dot there would
       // be nothing left to bring Deski back from; macOS and Windows keep running.
       if (host.platform === 'linux' && !(floating && dot.isVisible())) app.quit();
@@ -247,22 +282,33 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         if (!dot.owns(sender)) return;
         // An offline dot promises to retry the connection when it is clicked.
         if (dotState.get().kind === 'offline') checkBackend();
-        togglePanel();
+        // A swap that waits for a reply owns the dot until it finishes.
+        if (swapPending) return;
+        if (fullWindowShown()) swapForPanel();
+        else togglePanel();
       },
       dotVisible: dot.isVisible,
       setDotVisible: (sender, visible) => {
         if (panel.owns(sender)) setDotVisible(visible);
         return dot.isVisible();
       },
+      setLocale: (locale) => {
+        reportedLocale = locale;
+        relabelTray?.(trayLabels());
+      },
       hidePanel: (sender) => {
         if (panel.owns(sender)) panel.hide();
       },
       expandPanel: (sender, chatId) => {
         if (!panel.owns(sender)) return;
-        panel.hide();
         void openFullWindow()
           .then(() => mainWindow?.webContents.send(CHAT_OPEN, chatId))
           .catch(failStartup);
+      },
+      reportFullActivity: (sender, activity) => {
+        if (mainWindow === null || mainWindow.isDestroyed() || sender !== mainWindow.webContents) return;
+        fullActivity = activity;
+        if (swapPending && !activity.busy) swapForPanel();
       },
       shortcutInfo: shortcutController.info,
       setShortcut: shortcutController.set,
@@ -274,17 +320,26 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     });
     app.dock?.setIcon(ICON_PATH);
     shortcutController.start();
-    await createWindow();
+    let dotOpened = false;
     if (floating) {
       // The dot is a convenience: failing to open it must not take the app down.
-      await dot.open().catch((error: unknown) => log.error('Unable to open the floating dot:', error));
+      dotOpened = await dot
+        .open()
+        .then(() => true, (error: unknown) => {
+          log.error('Unable to open the floating dot:', error);
+          return false;
+        });
       checkBackend();
     }
+    // A launch that opened the dot shows only the dot and the tray; the full window
+    // opens on demand. Without a dot, or where a hidden dot would leave no visible
+    // way back in (Linux trays are not guaranteed), the full window is what opens.
+    if (!dotOpened || (host.platform === 'linux' && !dot.isVisible())) await createWindow();
     const tray = createTray(electron, {
       platform: host.platform,
       templateIconPath: TRAY_TEMPLATE_PATH,
       appIconPath: ICON_PATH,
-      labels: mainLabels([app.getLocale()]),
+      labels: trayLabels(),
       dotVisible: floating ? dot.isVisible() : null,
       shortcut: shortcutController.current(),
       launchAtLogin: createLaunchAtLogin({
@@ -304,6 +359,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         quit: () => app.quit(),
       },
     });
+    relabelTray = tray.setLabels;
     dotVisibilityListeners.push(tray.setDotVisible);
     shortcutListeners.push(tray.setShortcut);
     app.on('will-quit', () => {
@@ -315,9 +371,9 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     if (host.argv.includes(TOGGLE_FLAG)) showPanel();
   }).catch(failStartup);
 
-  // A second launch's arguments: --toggle toggles the panel, anything else shows it.
+  // A second launch's arguments: --toggle toggles the panel, anything else opens the full window.
   app.on('second-instance', (_event, argv) => {
-    void started.then(argv.includes(TOGGLE_FLAG) ? togglePanel : showPanel);
+    void started.then(argv.includes(TOGGLE_FLAG) ? togglePanel : reopen);
   });
 
   app.on('window-all-closed', () => {

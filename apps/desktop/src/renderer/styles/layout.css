@@ -159,6 +159,11 @@
   background: color-mix(in srgb, var(--color-bg) 72%, transparent);
 }
 
+/* The opaque option (Settings > Appearance) covers the vibrancy with the solid background. */
+:root[data-window="panel"][data-panel-opaque] .app--panel {
+  background: var(--color-bg);
+}
+
 /* Full screen: the window fills the work area, so the card loses its rounded
    corners and the conversation keeps a centered reading column. */
 :root[data-fullscreen] {

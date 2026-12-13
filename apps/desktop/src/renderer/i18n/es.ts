@@ -79,6 +79,8 @@ export const es: Messages = {
       system: 'Sistema',
       light: 'Claro',
       dark: 'Oscuro',
+      panelOpaque: 'Panel opaco',
+      panelOpaqueHint: 'Hace que el panel de chat rápido sea sólido en lugar de translúcido.',
     },
     shortcut: {
       title: 'Atajo de teclado',

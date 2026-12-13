@@ -4,8 +4,10 @@ import type {
   ChatChunkEvent,
   ChatReply,
   ChatStreamChunk,
+  FullWindowActivity,
   IpcChannel,
   IpcContract,
+  LocaleReport,
   ShortcutInfo,
   ShortcutOutcome,
   WindowOffset,
@@ -18,6 +20,8 @@ import {
   parseDocumentId,
   parseDocumentRequest,
   parseDotVisibility,
+  parseFullWindowActivity,
+  parseLocaleReport,
   parsePanelExpand,
   parsePanelFullScreen,
   parsePanelHold,
@@ -49,9 +53,13 @@ export interface WindowHost {
   dotVisible(): boolean;
   /** Hides or shows the dot on behalf of the panel; answers the resulting state. */
   setDotVisible(sender: WebContents, visible: boolean): boolean;
+  /** A window reports the language it shows; the tray follows it. */
+  setLocale(locale: LocaleReport['locale']): void;
   hidePanel(sender: WebContents): void;
   expandPanel(sender: WebContents, chatId: string | null): void;
   holdPanel(sender: WebContents, held: boolean): void;
+  /** The full window reports its chat and whether a reply streams in it. */
+  reportFullActivity(sender: WebContents, activity: FullWindowActivity): void;
   /** Fills the panel's display or restores its frame; answers the resulting state. */
   setPanelFullScreen(sender: WebContents, on: boolean): boolean;
   activity: BackendActivity;
@@ -137,6 +145,14 @@ export function registerIpcHandlers(
   });
   handle('panel:hold', parsePanelHold, async ({ held }, event) => {
     host.holdPanel(event.sender, held);
+    return { ok: true, data: undefined };
+  });
+  handle('window:activity', parseFullWindowActivity, async (activity, event) => {
+    host.reportFullActivity(event.sender, activity);
+    return { ok: true, data: undefined };
+  });
+  handle('app:locale', parseLocaleReport, async ({ locale }) => {
+    host.setLocale(locale);
     return { ok: true, data: undefined };
   });
   handle('shortcut:get', noPayload, async () => ({ ok: true, data: host.shortcutInfo() }));

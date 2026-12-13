@@ -14,7 +14,7 @@ function setup({ languages = ['en'], storage = {}, dark = false, rejects = false
   const system = { matches: dark, listeners: [], addEventListener: (_type, listener) => system.listeners.push(listener) };
   window.matchMedia = () => system;
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
-  const calls = { moves: [], activations: 0 };
+  const calls = { moves: [], activations: 0, reported: [] };
   const listeners = [];
   const settle = (value) => (rejects ? Promise.reject(new Error('ipc')) : Promise.resolve(value));
   const api = {
@@ -29,6 +29,10 @@ function setup({ languages = ['en'], storage = {}, dark = false, rejects = false
     onDotState: (listener) => {
       listeners.push(listener);
       return () => {};
+    },
+    reportLocale: (locale) => {
+      calls.reported.push(locale);
+      return settle({ ok: true, data: undefined });
     },
   };
   const root = window.document.getElementById('app');
@@ -219,4 +223,26 @@ test('a failed bridge call never breaks the dot', async () => {
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.ok(button.isConnected);
+});
+
+test('follows a theme chosen in another window and ignores other storage changes', () => {
+  const { window } = setup();
+  const storageEvent = (key) => Object.assign(new window.Event('storage'), { key });
+
+  window.localStorage.setItem('deski.theme', 'dark');
+  window.dispatchEvent(storageEvent('deski.chats.v1'));
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+
+  window.dispatchEvent(storageEvent('deski.theme'));
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+});
+
+test.each([
+  [['es-AR'], {}, 'es'],
+  [['tr'], { 'deski.language': 'en' }, 'en'],
+  [['de'], {}, 'en'],
+])('reports the resolved language to main (%j, %j)', (languages, storage, expected) => {
+  const { calls } = setup({ languages, storage });
+
+  assert.deepEqual(calls.reported, [expected]);
 });

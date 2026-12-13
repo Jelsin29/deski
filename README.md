@@ -13,6 +13,7 @@ local FastAPI backend that listens only on your computer (loopback).
 
 - [Quick start](#quick-start)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [How it works](#how-it-works)
 - [Repository layout](#repository-layout)
 - [Commands](#commands)
@@ -71,11 +72,17 @@ again.
   1,000,000 characters per turn.
 - **Chat history** stored in a local SQLite database. It is listed newest first
   in the sidebar, and a chat can be deleted.
-- **Settings** for provider, model, API key, light or dark theme and language.
+- **Settings** for provider, model, API key, light or dark theme and language. The tray menu follows the chosen
+  language, and an **Opaque panel** option makes the quick chat panel solid instead of translucent.
 - **Quick access.** A floating Deski dot on the desktop (it snaps to the nearest
   screen edge) opens a compact chat panel beside it. The panel has Settings
   inside, a full-screen mode, and expands into the full window on the same
-  chat. A menu bar or tray icon and a global shortcut do the same.
+  chat. A menu bar or tray icon and a global shortcut do the same. Launching
+  Deski shows only the dot and the tray; the full window opens from the tray,
+  the panel's expand button, a Dock click or a second launch (with the dot
+  hidden, a launch shows only the tray). Clicking the dot while the full window
+  is open closes it and shows the panel on the same chat, so the two are never
+  on screen together.
   On native Wayland (Hyprland) the dot and panel are skipped and the tray and
   full window remain; GNOME Wayland runs under XWayland. Details:
   [apps/desktop/README.md](apps/desktop/README.md#quick-access-dot-panel-and-tray).
@@ -87,7 +94,7 @@ again.
   | `⌘Shift+F` / `Ctrl+Shift+F` in the panel | full screen on or off |
   | `⌘Enter` / `Ctrl+Enter` in the panel | opens the full window on the same chat |
   | `⌘N` / `Ctrl+N` in the panel | new chat |
-  | `deski --toggle` | toggles the panel of the running app (starts it if needed); the way to bind a key on Wayland |
+  | `deski --toggle` | toggles the panel of the running app (starts it if needed); the way to bind a key on Wayland. Plain `deski` on a running app opens the full window |
 
   The tray (menu bar on macOS) menu has **Open** (with the shortcut),
   **Open full window**, **Hide the dot** / **Show the dot**, **Launch at login**
@@ -97,6 +104,24 @@ again.
   language and falls back to English. You can choose a language in
   **Settings → Appearance**. All user-facing strings live in
   `apps/desktop/src/renderer/i18n/`.
+
+## Screenshots
+
+The full window keeps recent chats in the sidebar. This example shows a
+finished reply from the demo API on macOS.
+
+![Deski in dark mode with chat history and a completed English demo reply](docs/images/full-window-dark.png)
+
+Click the floating dot to chat beside your other windows. The ring around the
+dot turns while Deski streams a reply.
+
+| Light | Dark |
+| --- | --- |
+| ![Light panel streaming a reply about the attached q3-report.txt beside the working dot](docs/images/panel-streaming-light.png) | ![Dark panel showing the attachment chip and a reply in progress beside the working dot](docs/images/panel-streaming-dark.png) |
+
+See the [dot states and expanded panel](apps/desktop/README.md#dot-states-and-panel-sizes),
+[language examples](apps/desktop/README.md#languages) and
+[settings](apps/desktop/README.md#appearance-and-settings).
 
 ## How it works
 

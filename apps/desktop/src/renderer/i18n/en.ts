@@ -79,6 +79,8 @@ export const en: Messages = {
       system: 'System',
       light: 'Light',
       dark: 'Dark',
+      panelOpaque: 'Opaque panel',
+      panelOpaqueHint: 'Make the quick chat panel solid instead of translucent.',
     },
     shortcut: {
       title: 'Keyboard shortcut',

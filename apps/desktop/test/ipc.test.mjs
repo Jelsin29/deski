@@ -46,10 +46,12 @@ function setup() {
     activateDot: (sender) => dots.push(['activate', sender]),
     shortcutInfo: () => ({ shortcut: 'Alt+Space', default: 'Alt+Space', supported: true }),
     setShortcut: (shortcut) => (dots.push(['shortcut', shortcut]), { saved: true, shortcut }),
+    setLocale: (locale) => dots.push(['locale', locale]),
     dotVisible: () => true,
     setDotVisible: (sender, visible) => (dots.push(['visible', sender, visible]), visible),
     setPanelFullScreen: (sender, on) => (panels.push(['fullscreen', sender, on]), on),
     hidePanel: (sender) => panels.push(['hide', sender]),
+    reportFullActivity: (sender, report) => panels.push(['activity', sender, report]),
     expandPanel: (sender, chatId) => panels.push(['expand', sender, chatId]),
     holdPanel: (sender, held) => panels.push(['hold', sender, held]),
     activity: {
@@ -103,6 +105,9 @@ test.each([
   ['dot:set-visibility', undefined],
   ['shortcut:set', { shortcut: '' }],
   ['shortcut:set', undefined],
+  ['app:locale', { locale: 'de' }],
+  ['app:locale', { locale: 5 }],
+  ['app:locale', undefined],
   ['documents:upload', { document_name: '', content: 'x' }],
   ['tokens:save', { provider: 'gemini', apiKey: 'k' }],
   ['chats:messages', ''],
@@ -346,4 +351,37 @@ test.each([['shortcut:get', undefined], ['shortcut:set', { shortcut: 'Alt+K' }]]
   await assert.rejects(invoke(channel, payload, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), new RegExp(`Rejected IPC call on ${channel}`));
 
   assert.deepEqual(dots, []);
+});
+
+test('app:locale hands the known locale to the host', async () => {
+  const { dots, invoke } = setup();
+
+  assert.deepEqual(await invoke('app:locale', { locale: 'es' }), { ok: true, data: undefined });
+  assert.deepEqual(dots, [['locale', 'es']]);
+});
+
+test('rejects app:locale from an untrusted sender', async () => {
+  const { dots, invoke } = setup();
+
+  await assert.rejects(invoke('app:locale', { locale: 'es' }, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), /Rejected IPC call on app:locale/);
+
+  assert.deepEqual(dots, []);
+});
+
+test('window:activity hands the validated report and its sender to the window layer', async () => {
+  const { invoke, panels } = setup();
+  const sender = { id: 'full' };
+
+  assert.deepEqual(await invoke('window:activity', { chatId: 'chat-1', busy: true, extra: 1 }, { ...trusted, sender }), { ok: true, data: undefined });
+
+  assert.deepEqual(panels, [['activity', sender, { chatId: 'chat-1', busy: true }]]);
+});
+
+test('window:activity rejects an invalid report, and an untrusted sender, without reaching the window layer', async () => {
+  const { invoke, panels } = setup();
+
+  assert.deepEqual(await invoke('window:activity', { chatId: 'a/b', busy: true }), INVALID);
+  await assert.rejects(invoke('window:activity', { chatId: null, busy: false }, {}), /Rejected IPC call on window:activity/);
+
+  assert.deepEqual(panels, []);
 });

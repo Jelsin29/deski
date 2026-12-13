@@ -74,14 +74,14 @@ vi.mock('electron', () => ({
   nativeImage: { createFromPath: () => ({ setTemplateImage() {}, resize() { return this; } }) },
 }));
 
-test('main.ts wires the real Electron members into the app and opens the window', async () => {
+test('main.ts wires the real Electron members into the app and opens only the floating dot', async () => {
   await import('../src/main/main.ts');
   await new Promise((resolve) => setImmediate(resolve));
 
   const { windows, registered, state } = electron;
-  assert.equal(windows.length, 2, 'the full window and the floating dot');
+  assert.equal(windows.length, 1, 'only the floating dot: the full window opens on demand');
   assert.match(windows[0].loaded, /renderer\/index\.html$/);
-  assert.equal(windows[0].options.titleBarStyle, process.platform === 'darwin' ? 'hiddenInset' : 'default');
+  assert.equal(windows[0].options.frame, false);
   assert.ok(registered.includes('backend:health'));
   assert.equal(state.exitCode, undefined);
 });

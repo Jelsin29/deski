@@ -2,7 +2,8 @@
 // the backend settings.
 export type ThemePreference = 'system' | 'light' | 'dark';
 
-const STORAGE_KEY = 'deski.theme';
+export const THEME_STORAGE_KEY = 'deski.theme';
+const STORAGE_KEY = THEME_STORAGE_KEY;
 export const THEME_PREFERENCES: readonly ThemePreference[] = ['system', 'light', 'dark'];
 
 type KeyValueStorage = Pick<Storage, 'getItem' | 'setItem'>;

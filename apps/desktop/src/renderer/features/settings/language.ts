@@ -4,7 +4,8 @@ import { LOCALES, localeFromTags, type Locale } from '../../../shared/locale.ts'
 export { LOCALES, type Locale };
 export type LanguagePreference = 'system' | Locale;
 
-const STORAGE_KEY = 'deski.language';
+export const LANGUAGE_STORAGE_KEY = 'deski.language';
+const STORAGE_KEY = LANGUAGE_STORAGE_KEY;
 export const LANGUAGE_PREFERENCES: readonly LanguagePreference[] = ['system', ...LOCALES];
 /** Each language is labelled in its own name so it can be found from any locale. */
 export const LANGUAGE_NAMES: Record<Locale, string> = { tr: 'Türkçe', en: 'English', es: 'Español' };

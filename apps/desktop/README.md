@@ -147,7 +147,7 @@ Deski can be reached without opening the full window. The design is
   unreachable (greyed with a cross; clicking retries the health check), otherwise idle. The
   backend is probed at launch, on a click while offline, and by every stream; it is not polled.
 - **Compact panel.** The same renderer in window mode `panel` (`--deski-window-mode=panel` read by
-  the preload): 420 × 640 px with 20 px corners, translucent on macOS (`vibrancy: 'hud'`), no
+  the preload): 420 × 640 px with 20 px corners, translucent on macOS (`vibrancy: 'hud'`) unless **Settings → Appearance → Opaque panel** is on, no
   sidebar. The header has icon buttons with tooltips: new chat, **Settings** (the settings page
   opens inside the panel), **Hide the dot** (an eye; it becomes *Show the dot* while the dot is
   hidden), **Full screen**, open in the full window, and **Hide**. It opens beside the dot on the
@@ -182,7 +182,12 @@ Deski can be reached without opening the full window. The design is
   **Open full window**, **Hide the dot** / **Show the dot** (remembered), **Launch at login** (a
   check item) and **Quit**. Where there is no panel (native Wayland) the menu is Open (the full
   window), Launch at login and Quit. The tray's text comes from the same catalogs as the rest of the
-  UI (`tray` in `renderer/i18n/*.ts`, which `labels.ts` imports) and follows the system language.
+  UI (`tray` in `renderer/i18n/*.ts`, which `labels.ts` imports) and follows the **app language preference**, not the system language: main cannot
+  read the renderer's `localStorage`, so every window (the dot, the panel, the full window) reports its
+  resolved locale over the validated `app:locale` channel (trusted sender, locale checked against
+  `LOCALES`) when it starts, which also happens after a language change since that reloads the window.
+  `startup.ts` keeps the last report and relabels the tray live (`setLabels`); before any report the
+  tray uses the system language. `system` resolves like the renderer (see Languages).
 - **Launch at login.** macOS and Windows use Electron's `setLoginItemSettings` (on Windows it
   registers the executable, plus the app folder while the app is not packaged). Linux has no such
   call, so the tray item writes or removes an XDG autostart entry,
@@ -204,18 +209,61 @@ Deski can be reached without opening the full window. The design is
   shows a shortcut that works.
 - **Single instance and `--toggle`.** Deski takes Electron's single-instance lock: a second launch
   hands its arguments to the running app and exits. `--toggle` toggles the panel, any other launch
-  shows it, and a first launch with `--toggle` opens the panel once the app is up. Where the app
+  opens the full window, and a first launch with `--toggle` opens the panel once the app is up. Where the app
   cannot register a shortcut itself, bind one in the desktop to run `deski --toggle` (an unpackaged
   checkout runs `electron apps/desktop --toggle`). Without a panel (native Wayland) either brings the
   full window forward.
+- **What a launch shows.** Like gentle-dot, a launch where the dot opens shows only the dot and the
+  tray: the full window is not opened. It opens on demand from the tray's **Open full window**, the
+  panel's expand button (on that chat), a Dock click on macOS (`activate`) and a second launch
+  without `--toggle`. If the user saved **Hide the dot**, a launch shows nothing but the tray; the
+  shortcut and the tray's Open still work. Where the dot cannot be used the full window opens: native
+  Wayland, a dot window that fails to open, and Linux with the dot hidden (trays are not guaranteed
+  there, so a window-less launch could leave no way back in). Nothing in the main process assumes the
+  full window exists: the dot, panel, tray, unread badge, language report and IPC handlers work
+  without it, and a reply that finishes while no window is in front counts as unread.
 - **Security.** Every window goes through `secure-window.ts`: sandbox, context isolation, no Node.js
   or webviews, denied new windows, redirects and navigation (reloading the page stays allowed) and
   the same preload. All of them load the same `index.html`, so the trusted-sender check in `ipc.ts`
   (exact URL, top frame) covers them all. Channels that act on one window (`dot:*`, `panel:*`) also
   ignore any caller that is not that window.
+- **Dot click with the full window open.** The panel and the full window are never shown together:
+  every way of opening the full window (panel expand, tray **Open full window**, Dock click, second
+  launch without `--toggle`) hides the panel first. The reverse also holds: a dot click while the full
+  window is visible closes it and shows the panel beside the dot on the chat the full window had open
+  (an unsaved new chat opens a new one). The full window reports its chat and whether a reply is
+  streaming to main on `window:activity` (validated like the other channels, and only the full window's
+  report counts), after each change of either; main keeps the last one and asks nothing back. If a reply
+  is still streaming, closing would cut it off (the stream is tied to that window's renderer), so the
+  window only hides, the dot shows *working*, and the swap finishes when the full window reports the reply saved;
+  the panel then opens on the finished chat. Further dot clicks during that wait are ignored, and opening
+  the full window again (tray, Dock, second launch) cancels the swap. A minimized full window does not
+  count as open: the dot click toggles the panel as before and leaves it minimized. With the full
+  window closed, the dot toggles the panel as always.
 - **Closing the full window.** macOS and Windows keep running (dot, panel, tray). Linux keeps
   running only while the dot is shown, because tray icons are not guaranteed there (GNOME has none
   by default); otherwise closing the last window quits.
+
+### Dot states and panel sizes
+
+From left to right, the dot is idle, working, waiting for your attention
+after an unread reply, or offline.
+
+![Deski logo alone, with a progress ring, with a red unread count of one, and in gray with a cross](../../docs/images/dot-states-dark.png)
+
+The compact panel opens beside the dot. These examples combine separate
+captures of the two windows on a plain background.
+
+| Light | Dark |
+| --- | --- |
+| ![Light panel with q3-report.txt and a streaming reply beside the dot](../../docs/images/panel-streaming-light.png) | ![Dark panel with the attached report and the dot's working ring](../../docs/images/panel-streaming-dark.png) |
+
+**Full screen** fills the display's work area. Press `Esc` to return to the
+compact panel, then `Esc` again to hide it.
+
+| Light | Dark |
+| --- | --- |
+| ![Expanded light panel with the completed report chat in a centered column](../../docs/images/panel-fullscreen-light.png) | ![Expanded dark panel with the report chat and composer across the work area](../../docs/images/panel-fullscreen-dark.png) |
 
 ### Platform support and limits
 
@@ -269,7 +317,8 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
    buttons show tooltips; *Full screen* (or `Ctrl+Shift+F`) fills the work area of that display with a
    centered reading column, and `Esc` restores the panel before a second `Esc` hides it. The eye
    hides the dot; the shortcut then opens the panel at the right edge of the display under the pointer. Clicking the
-   dot while the panel is open closes it instead of closing and reopening it.
+   dot while the panel is open closes it instead of closing and reopening it. With the full window open, clicking the
+   dot closes the full window and shows the panel on the same chat (a reply still streaming finishes first).
 4. **Panel**: send a message and watch the reply stream. The dot ring turns while it streams. With
    another app in front, finish a reply: the dot shows a red badge with `1`; opening the panel clears it.
 5. **Attach** a file with the paperclip: the native picker opens and the panel stays open afterwards
@@ -278,7 +327,8 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
 7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app.
    Settings → Keyboard shortcut → Change records another one (try one without a modifier, `Esc`, and one
    another app holds) and the tray's Open label follows it. Running the app a second time, with and
-   without `--toggle`, shows or toggles the panel instead of starting another Deski. With
+   without `--toggle`, opens the full window or toggles the panel instead of starting another Deski.
+   A plain launch must show only the dot and the tray (nothing but the tray with the dot hidden). With
    another app holding the shortcut, Deski still starts, logs the failure, and the panel hint shows no
    shortcut.
 8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. *Launch at login* is a
@@ -325,6 +375,27 @@ rebuilt; if a reply is streaming, the reload waits until that turn settles. `sta
 navigation except to the page's own URL, which is what `location.reload()` raises. To add a language,
 add a catalog typed as `Messages`, register it in `i18n/index.ts` and `features/settings/language.ts`.
 
+The demo API replies in the language of the window that sent the message. The tray menu follows the same
+preference: each window reports its resolved locale to main (`reportLocale`, channel `app:locale`).
+
+| English | Español | Türkçe |
+| --- | --- | --- |
+| ![English full window showing a completed demo reply](../../docs/images/full-window-en-light.png) | ![Spanish full window with Nuevo chat and a Spanish demo reply](../../docs/images/full-window-es-light.png) | ![Turkish full window with Yeni sohbet and a Turkish demo reply](../../docs/images/full-window-tr-light.png) |
+
+## Appearance and settings
+
+**Settings** groups the provider and model, API key, appearance and keyboard
+shortcut on one page. The demo runs with the key field empty.
+
+Appearance also has an **Opaque panel** checkbox (off by default, so the quick chat panel keeps its
+translucent look). It is per device, kept in `localStorage` under `deski.panelOpaque` (`true` means
+opaque), applied live to an open panel through the `storage` event, like the theme, and on its next
+open. It sets `data-panel-opaque` on the root, which `layout.css` turns into the solid `--color-bg`.
+
+| Light | Dark |
+| --- | --- |
+| ![Light settings page with OpenAI selected, an empty key field and the Option+Space shortcut](../../docs/images/settings-light.png) | ![Dark settings page showing model selection, an empty API key field, language and shortcut controls](../../docs/images/settings-dark.png) |
+
 ## Design system
 
 `styles/tokens.css` is the only place with raw colors, sizes and timings; light
@@ -370,6 +441,13 @@ assert behavior; do not add coverage ignore comments.
 
 The UI was also checked by launching the app on macOS against the fake API in
 light and dark themes, and the dot, drag, panel, blur, expand and unread badge were driven in a real
-Electron run there over the Chrome DevTools Protocol (`--remote-debugging-port`). The macOS tray entry
-and the physical global shortcut were not observed. Windows and Linux were not verified (see the manual check list above), and no
-installer or signing is configured.
+Electron run there over the Chrome DevTools Protocol (`--remote-debugging-port`).
+On macOS 27.2.1, simulated system keystrokes toggled the panel from Finder
+with `Option+K`. The default `Option+Space` was unreliable with another app
+responding to it. The tray menu remains unverified. Windows and Linux were
+not verified (see the manual check list above), and no installer or signing
+is configured.
+
+In demo mode, opening a completed panel chat in the full window kept its
+title but cleared its messages. Returning from Settings to a finished chat
+also cleared the messages. These observations apply to the fake API.

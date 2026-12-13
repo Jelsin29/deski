@@ -42,7 +42,7 @@ test('exposes only named operations, never the IPC renderer itself', () => {
   assert.deepEqual(Object.keys(api).sort(), [
     'activateDot', 'backendMode', 'checkHealth', 'deleteChat', 'deleteDocument', 'expandPanel',
     'getChatMessages', 'getDotVisibility', 'getSettings', 'getShortcut', 'getTokenStatus', 'hidePanel', 'holdPanel', 'listChats', 'moveWindow',
-    'onDotState', 'onDotVisibility', 'onOpenChat', 'onShortcutChange', 'platform', 'saveToken', 'setDotVisibility',
+    'onDotState', 'onDotVisibility', 'onOpenChat', 'onShortcutChange', 'platform', 'reportFullActivity', 'reportLocale', 'saveToken', 'setDotVisibility',
     'setPanelFullScreen', 'setShortcut', 'shortcut', 'streamMessage', 'updateSettings', 'uploadDocument', 'windowMode',
   ]);
 });
@@ -254,4 +254,20 @@ test('delivers each chat main asks to open until unsubscribed', () => {
 
   assert.deepEqual(opened, ['chat-1', null]);
   assert.equal(ipc.listeners.has('chat:open'), false);
+});
+
+test('reportLocale invokes its channel with the locale', async () => {
+  const { api, ipc } = build();
+
+  await api.reportLocale('es');
+
+  assert.deepEqual(ipc.invokes, [['app:locale', { locale: 'es' }]]);
+});
+
+test('reportFullActivity invokes its channel with the chat and whether a reply streams', async () => {
+  const { api, ipc } = build();
+
+  await api.reportFullActivity({ chatId: 'chat-1', busy: true });
+
+  assert.deepEqual(ipc.invokes, [['window:activity', { chatId: 'chat-1', busy: true }]]);
 });

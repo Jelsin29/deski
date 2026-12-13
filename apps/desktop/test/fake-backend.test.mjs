@@ -157,13 +157,78 @@ test('forgets a deleted document so later replies no longer mention it', async (
   assert.match(reply.data.message, /henüz belge eklenmedi/);
 });
 
-test('has no chat history to list, read or delete and is always healthy', async () => {
+test('is always healthy', async () => {
+  assert.deepEqual(await instantClient().health(), { ok: true, data: { status: 'ok' } });
+});
+
+test('starts with no chats and no messages', async () => {
   const client = instantClient();
 
   assert.deepEqual(await client.listChats(), { ok: true, data: [] });
   assert.deepEqual(await client.getChatMessages('c1'), { ok: true, data: [] });
   assert.deepEqual(await client.deleteChat('c1'), { ok: true, data: undefined });
-  assert.deepEqual(await client.health(), { ok: true, data: { status: 'ok' } });
+});
+
+test('keeps both messages of a streamed turn so the chat can be read back', async () => {
+  const client = instantClient();
+  const upload = await client.uploadDocument({ document_name: 'notlar.md', content: 'x' });
+
+  const reply = await send(client, { message: 'Draft a launch checklist.', chat_id: null, document_ids: [upload.data.document_id] }, 'en');
+
+  const history = await client.getChatMessages(reply.data.chat_id);
+  assert.equal(history.ok, true);
+  assert.deepEqual(history.data.map(({ role, content }) => [role, content]), [
+    ['user', 'Draft a launch checklist.'],
+    ['assistant', reply.data.message],
+  ]);
+  assert.equal(history.data[1].message_id, reply.data.message_id);
+  assert.deepEqual(history.data[0].documents, [{ document_id: upload.data.document_id, document_name: 'notlar.md' }]);
+  assert.deepEqual(history.data[1].documents, []);
+  assert.ok(history.data.every(({ created_at }) => !Number.isNaN(Date.parse(created_at))));
+});
+
+test('appends follow-up turns to the same chat and lists it once, most recent first', async () => {
+  const client = instantClient();
+  const first = await send(client, { message: 'Bir\nikinci satır', chat_id: null });
+  const other = await send(client, { message: 'Başka', chat_id: null });
+  await send(client, { message: 'Devam', chat_id: first.data.chat_id });
+
+  const history = await client.getChatMessages(first.data.chat_id);
+  const list = await client.listChats();
+
+  assert.deepEqual(history.data.map(({ role }) => role), ['user', 'assistant', 'user', 'assistant']);
+  assert.deepEqual(list.data.map(({ chat_id }) => chat_id), [first.data.chat_id, other.data.chat_id]);
+  assert.equal(list.data[0].title, 'Bir');
+  assert.ok(list.data[0].updated_at >= list.data[0].created_at);
+});
+
+test('titles a long first message with an ellipsis', async () => {
+  const client = instantClient();
+  await send(client, { message: 'u'.repeat(100), chat_id: null });
+
+  const { data } = await client.listChats();
+
+  assert.equal(data[0].title, `${'u'.repeat(47)}…`);
+});
+
+test('adopts a chat id it has not seen before', async () => {
+  const client = instantClient();
+
+  await send(client, { message: 'Selam', chat_id: 'elsewhere' });
+
+  assert.deepEqual((await client.listChats()).data.map(({ chat_id }) => chat_id), ['elsewhere']);
+});
+
+test('forgets a deleted chat and leaves the others alone', async () => {
+  const client = instantClient();
+  const first = await send(client, { message: 'Bir', chat_id: null });
+  const second = await send(client, { message: 'İki', chat_id: null });
+
+  assert.deepEqual(await client.deleteChat(first.data.chat_id), { ok: true, data: undefined });
+
+  assert.deepEqual((await client.listChats()).data.map(({ chat_id }) => chat_id), [second.data.chat_id]);
+  assert.deepEqual((await client.getChatMessages(first.data.chat_id)).data, []);
+  assert.equal((await client.getChatMessages(second.data.chat_id)).data.length, 2);
 });
 
 test('waits the configured delay before each streamed chunk', async () => {

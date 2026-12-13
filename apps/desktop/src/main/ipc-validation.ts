@@ -3,6 +3,8 @@ import type {
   ChatStreamRequest,
   DocumentRequest,
   DotVisibilityRequest,
+  FullWindowActivity,
+  LocaleReport,
   PanelExpandRequest,
   PanelFullScreenRequest,
   PanelHoldRequest,
@@ -94,12 +96,22 @@ export function parsePanelExpand(input: unknown): PanelExpandRequest | null {
   return isSafeId(input.chatId) ? { chatId: input.chatId } : null;
 }
 
+export function parseFullWindowActivity(input: unknown): FullWindowActivity | null {
+  if (!isRecord(input) || typeof input.busy !== 'boolean') return null;
+  if (input.chatId === null) return { chatId: null, busy: input.busy };
+  return isSafeId(input.chatId) ? { chatId: input.chatId, busy: input.busy } : null;
+}
+
 export function parsePanelHold(input: unknown): PanelHoldRequest | null {
   return isRecord(input) && typeof input.held === 'boolean' ? { held: input.held } : null;
 }
 
 export function parsePanelFullScreen(input: unknown): PanelFullScreenRequest | null {
   return isRecord(input) && typeof input.on === 'boolean' ? { on: input.on } : null;
+}
+
+export function parseLocaleReport(input: unknown): LocaleReport | null {
+  return isRecord(input) && LOCALES.includes(input.locale as Locale) ? { locale: input.locale as Locale } : null;
 }
 
 export function parseDotVisibility(input: unknown): DotVisibilityRequest | null {

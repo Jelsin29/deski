@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createApp } from '../src/renderer/app.ts';
+import { createFakeBackendClient } from '../src/main/fake-backend.ts';
 import { installDom } from './support/dom.mjs';
 import { FIXED_NOW, flush, mountApp, send } from './support/mount-app.mjs';
 
@@ -595,6 +596,7 @@ test('without an injected environment the app confirms and warns through the win
     platform: 'darwin',
     backendMode: 'live',
     onOpenChat: () => () => {},
+    reportLocale: async () => ({ ok: true, data: undefined }),
     listChats: async () => ({ ok: true, data: [] }),
     deleteChat: async () => failure('offline'),
     streamMessage: async () => failure('offline'),
@@ -616,6 +618,7 @@ test('without an injected environment a new message still gets an id and a send 
     platform: 'darwin',
     backendMode: 'fake',
     onOpenChat: () => () => {},
+    reportLocale: async () => ({ ok: true, data: undefined }),
     streamMessage: async () => failure('offline'),
   };
   createApp(window.document.getElementById('app'), bridge, window.localStorage);
@@ -992,4 +995,228 @@ test('an orphan delete that keeps failing is retried once per focus and never re
 
   assert.deepEqual(deleted, ['r1', 'r1', 'r1']);
   assert.deepEqual(titles(window), []);
+});
+
+/** A bridge whose chat calls are answered by the real demo backend, as in `npm run dev:fake`. */
+function demoBackendBridge() {
+  const backend = createFakeBackendClient({ wordDelayMs: 0 });
+  return {
+    streamMessage: (request, onDelta, locale) => backend.streamMessage(request, onDelta, locale),
+    listChats: () => backend.listChats(),
+    getChatMessages: (chatId) => backend.getChatMessages(chatId),
+    deleteChat: (chatId) => backend.deleteChat(chatId),
+  };
+}
+const messageTexts = (window) => [...window.document.querySelectorAll('.message')].length;
+
+test('a demo conversation is still complete when the chat is opened again', async () => {
+  const { window } = mountApp(demoBackendBridge());
+  await send(window, 'Draft a launch checklist.');
+  assert.equal(messageTexts(window), 2);
+
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.equal(messageTexts(window), 2);
+  assert.match(messages(window), /Draft a launch checklist\./);
+});
+
+test('a demo conversation survives opening Settings and returning to the chat', async () => {
+  const { window } = mountApp(demoBackendBridge());
+  await send(window, 'Draft a launch checklist.');
+
+  window.document.querySelector('.nav-button').click();
+  await flush();
+  window.document.querySelector('.settings-page .page-header button').click();
+  await flush();
+
+  assert.equal(messageTexts(window), 2);
+});
+
+/** Another window of the same app saved a preference: the browser tells this one with a `storage` event. */
+function changeFromAnotherWindow(window, key, value) {
+  window.localStorage.setItem(key, value);
+  window.dispatchEvent(Object.assign(new window.Event('storage'), { key, newValue: value }));
+}
+
+test('a theme chosen in another window is applied here without a reload', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { reload: () => { reloads += 1; } });
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+
+  changeFromAnotherWindow(window, 'deski.theme', 'dark');
+
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+  assert.equal(reloads, 0);
+});
+
+test('a theme change keeps following the other window afterwards, including back to the system theme', async () => {
+  const { window, systemTheme } = mountApp();
+  systemTheme.set(true);
+
+  changeFromAnotherWindow(window, 'deski.theme', 'light');
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+
+  changeFromAnotherWindow(window, 'deski.theme', 'system');
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+});
+
+test('a language chosen in another window reloads this one', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.language', 'en');
+
+  assert.equal(reloads, 1);
+});
+
+test('a language chosen in another window waits for a streaming reply to finish', async () => {
+  let reloads = 0;
+  let finish;
+  const { window } = mountApp(
+    { streamMessage: () => new Promise((resolve) => { finish = resolve; }) },
+    { reload: () => { reloads += 1; } },
+  );
+  await send(window, 'Merhaba');
+
+  changeFromAnotherWindow(window, 'deski.language', 'en');
+  assert.equal(reloads, 0);
+
+  finish({ ok: true, data: { chat_id: 'remote-1', message_id: 'r1', message: 'Yanıt' } });
+  await flush();
+  assert.equal(reloads, 1);
+});
+
+test('storage events for other keys change neither theme nor language', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.something', 'dark');
+
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+  assert.equal(reloads, 0);
+});
+
+test('the theme picker in Settings shows the theme another window chose', async () => {
+  const { window } = mountApp();
+  const checked = () => window.document.querySelector('input[name="theme"]:checked').value;
+  assert.equal(checked(), 'system');
+
+  changeFromAnotherWindow(window, 'deski.theme', 'dark');
+
+  assert.equal(checked(), 'dark');
+});
+
+test('a language set to what this window already shows does not reload it', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { storage: { 'deski.language': 'en' }, reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.language', 'en');
+
+  assert.equal(reloads, 0);
+});
+
+test.each([
+  ['system language Spanish', {}, ['es-AR'], 'es'],
+  ['system language unsupported', {}, ['de'], 'en'],
+  ['explicit English over a Turkish system', { 'deski.language': 'en' }, ['tr'], 'en'],
+  ['explicit Spanish over a Turkish system', { 'deski.language': 'es' }, ['tr'], 'es'],
+])('reports the resolved language to main at startup (%s)', (_name, storage, languages, expected) => {
+  const { calls } = mountApp({}, { storage, languages });
+
+  assert.deepEqual(calls.reported, [expected]);
+});
+
+test('a failed language report leaves the app working', async () => {
+  const { window } = mountApp({ reportLocale: async () => { throw new Error('ipc'); } });
+  await flush();
+
+  assert.ok(window.document.querySelector('.composer__input'));
+});
+
+const panelOpaque = (window) => window.document.documentElement.dataset.panelOpaque;
+const opaqueToggle = (window) => window.document.querySelector('input[name="panel-opaque"]');
+
+test('the panel is translucent unless the user chose opaque', () => {
+  assert.equal(panelOpaque(mountApp().window), undefined);
+  assert.equal(panelOpaque(mountApp({}, { storage: { 'deski.panelOpaque': 'false' } }).window), undefined);
+  assert.equal(panelOpaque(mountApp({}, { storage: { 'deski.panelOpaque': 'true' } }).window), 'true');
+});
+
+test('the Settings option stores the choice per device and applies it at once', () => {
+  const { window } = mountApp();
+  assert.equal(opaqueToggle(window).checked, false);
+
+  opaqueToggle(window).click();
+  assert.equal(window.localStorage.getItem('deski.panelOpaque'), 'true');
+  assert.equal(panelOpaque(window), 'true');
+
+  opaqueToggle(window).click();
+  assert.equal(window.localStorage.getItem('deski.panelOpaque'), 'false');
+  assert.equal(panelOpaque(window), undefined);
+});
+
+test('an open panel follows the choice made in another window, and its Settings option agrees', () => {
+  let reloads = 0;
+  const { window } = mountApp({ windowMode: 'panel' }, { reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.panelOpaque', 'true');
+  assert.equal(panelOpaque(window), 'true');
+  assert.equal(opaqueToggle(window).checked, true);
+
+  changeFromAnotherWindow(window, 'deski.panelOpaque', 'false');
+  assert.equal(panelOpaque(window), undefined);
+  assert.equal(opaqueToggle(window).checked, false);
+  assert.equal(reloads, 0);
+});
+
+// --- the full window tells main which chat it shows (S16) ----------------
+
+test('the full window reports its chat and whether a reply streams, each time that changes', async () => {
+  let finish;
+  const { window, calls } = mountApp({
+    streamMessage: (request, onDelta) => new Promise((resolve) => {
+      finish = () => resolve({ ok: true, data: { chat_id: 'remote-1', message_id: 'r1', message: 'Yanıt' } });
+    }),
+  });
+  assert.deepEqual(calls.activity, [{ chatId: null, busy: false }]);
+
+  const sending = send(window, 'Merhaba');
+  await flush();
+  const localId = JSON.parse(window.localStorage.getItem('deski.chats.v1'))[0].id;
+  assert.deepEqual(calls.activity.slice(1), [{ chatId: localId, busy: true }]);
+  finish();
+  await sending;
+  await flush();
+  assert.deepEqual(calls.activity.slice(2), [{ chatId: localId, busy: false }]);
+
+  window.document.querySelector('.sidebar__new-chat').click();
+  await flush();
+  assert.deepEqual(calls.activity.at(-1), { chatId: null, busy: false });
+});
+
+test('the full window reports the chat it opens from the sidebar, and none once that chat is deleted', async () => {
+  const { window, calls } = mountApp({}, { storage: storedChats(chat('a'), chat('b', { updatedAt: hoursAgo(2) })) });
+
+  window.document.querySelectorAll('.chat-item__title')[1].click();
+  await flush();
+  assert.deepEqual(calls.activity.at(-1), { chatId: 'b', busy: false });
+  window.document.querySelectorAll('.chat-item__delete')[1].click();
+  await flush();
+
+  assert.deepEqual(calls.activity.at(-1), { chatId: null, busy: false });
+});
+
+test('a bridge that fails to take the report does not stop the app', async () => {
+  const { window } = mountApp({ reportFullActivity: async () => { throw new Error('ipc'); } });
+
+  await send(window, 'Merhaba');
+
+  assert.match(messages(window), /Yanıt/);
+});
+
+test('the panel does not report: only the full window is asked about', async () => {
+  const { calls } = mountApp({ windowMode: 'panel' });
+
+  assert.deepEqual(calls.activity, []);
 });
