@@ -46,8 +46,16 @@ vi.mock('electron', () => ({
   nativeTheme: { shouldUseDarkColors: false },
   session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
   ipcMain: { handle: (channel) => electron.registered.push(channel) },
+  // Every Tray member tray.ts calls: Linux attaches the menu with setContextMenu,
+  // so a partial fake fails only on Linux hosts such as CI.
   Tray: class {
     setToolTip() {}
+
+    setContextMenu() {}
+
+    popUpContextMenu() {}
+
+    destroy() {}
 
     on() {}
   },
