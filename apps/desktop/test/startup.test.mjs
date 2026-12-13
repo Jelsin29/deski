@@ -1670,3 +1670,205 @@ test('app:locale rejects an unknown locale and an untrusted sender without chang
 
   assert.equal(labelsOf(trays[0])[0], 'Open');
 });
+
+// --- a dot click swaps the full window for the panel (S16) ---------------
+
+/** A launch with the full window open, which tells main the chat it shows. */
+async function withFullWindow(options = { argv: ['--fake-api'] }) {
+  const booted = await bootFull(options);
+  // The window shows itself once it has painted, which the fake only does when told.
+  booted.window.readyToShow.handler();
+  const report = (activity, sender = booted.window.webContents) => booted.ipcHandlers.get('window:activity')({ ...trusted, sender }, activity);
+  const clickDot = async () => {
+    await booted.ipcHandlers.get('dot:activate')({ ...trusted, sender: booted.dotWindow().webContents });
+    await flush();
+  };
+  return { ...booted, report, clickDot };
+}
+
+test('a dot click while the full window is open closes it and shows the panel on the chat it had open', async () => {
+  const { report, clickDot, window, panelWindow, fullWindows } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: false });
+
+  await clickDot();
+
+  assert.equal(window.destroyed, true);
+  assert.equal(fullWindows().length, 0);
+  assert.equal(panelWindow().visibleNow, true);
+  assert.deepEqual(panelWindow().position, [928, 142]);
+  assert.deepEqual(panelWindow().sent.at(-1), ['chat:open', 'chat-7']);
+});
+
+test('the panel opens on a new chat when the full window showed none', async () => {
+  const { report, clickDot, panelWindow } = await withFullWindow();
+  await report({ chatId: null, busy: false });
+
+  await clickDot();
+
+  assert.deepEqual(panelWindow().sent.at(-1), ['chat:open', null]);
+});
+
+test('with the full window closed a dot click still toggles the panel, without telling it to open a chat', async () => {
+  const { clickDot, window, panelWindow, report } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: false });
+  window.close();
+
+  await clickDot();
+  assert.equal(panelWindow().visibleNow, true);
+  await clickDot();
+
+  assert.equal(panelWindow().visibleNow, false);
+  assert.deepEqual(panelWindow().sent.filter(([channel]) => channel === 'chat:open'), []);
+});
+
+test('a minimized full window does not count as open: the dot click toggles the panel and leaves it minimized', async () => {
+  const { clickDot, window, panelWindow, report } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: false });
+  window.minimized = true;
+  window.visibleNow = false;
+
+  await clickDot();
+
+  assert.equal(window.destroyed, false);
+  assert.equal(window.minimized, true);
+  assert.equal(panelWindow().visibleNow, true);
+});
+
+test('a reply still streaming in the full window finishes before the swap: the window hides now, the panel follows when it settles', async () => {
+  const { report, clickDot, window, panelWindow } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: true });
+
+  await clickDot();
+  assert.equal(window.visibleNow, false);
+  assert.equal(window.destroyed, false);
+  assert.equal(panelWindow(), undefined);
+  await clickDot();
+  assert.equal(panelWindow(), undefined);
+
+  await report({ chatId: 'chat-7', busy: false });
+  await flush();
+
+  assert.equal(window.destroyed, true);
+  assert.equal(panelWindow().visibleNow, true);
+  assert.deepEqual(panelWindow().sent.at(-1), ['chat:open', 'chat-7']);
+});
+
+test('a report that still says streaming keeps the pending swap waiting', async () => {
+  const { report, clickDot, window, panelWindow } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: true });
+  await clickDot();
+
+  await report({ chatId: 'chat-8', busy: true });
+  await flush();
+  assert.equal(window.destroyed, false);
+  await report({ chatId: 'chat-8', busy: false });
+  await flush();
+
+  assert.deepEqual(panelWindow().sent.at(-1), ['chat:open', 'chat-8']);
+});
+
+test('bringing the full window back before the reply settles cancels the swap', async () => {
+  const { report, clickDot, window, panelWindow, trays } = await withFullWindow({ platform: 'linux', argv: ['--fake-api'] });
+  await report({ chatId: 'chat-7', busy: true });
+  await clickDot();
+
+  trays[0].contextMenu.template[1].click();
+  await flush();
+  assert.equal(window.visibleNow, true);
+  await report({ chatId: 'chat-7', busy: false });
+  await flush();
+
+  assert.equal(window.destroyed, false);
+  assert.equal(panelWindow(), undefined);
+});
+
+test('a full window closed by the user while a swap waits drops the swap', async () => {
+  const { report, clickDot, window, panelWindow } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: true });
+  await clickDot();
+  window.close();
+
+  await report({ chatId: 'chat-7', busy: false }, window.webContents);
+  await flush();
+
+  assert.equal(panelWindow(), undefined);
+});
+
+test('window:activity from any window but the full one is ignored', async () => {
+  const { report, clickDot, window, dotWindow, panelWindow } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: false });
+  await report({ chatId: 'intruder', busy: true }, dotWindow().webContents);
+  await report({ chatId: 'intruder', busy: true }, {});
+
+  await clickDot();
+
+  assert.equal(window.destroyed, true);
+  assert.deepEqual(panelWindow().sent.at(-1), ['chat:open', 'chat-7']);
+});
+
+test('window:activity is refused from an untrusted frame and for an invalid report', async () => {
+  const { ipcHandlers, window } = await withFullWindow();
+
+  await assert.rejects(
+    ipcHandlers.get('window:activity')({ senderFrame: { url: 'file:///tmp/other.html', parent: null }, sender: window.webContents }, { chatId: null, busy: false }),
+    /Rejected IPC call on window:activity/,
+  );
+  assert.deepEqual(
+    await ipcHandlers.get('window:activity')({ ...trusted, sender: window.webContents }, { chatId: 'a/b', busy: false }),
+    { ok: false, error: { kind: 'invalid', status: null, detail: 'Invalid request' } },
+  );
+});
+
+test('a swap whose panel cannot open is reported and the app stays up', async () => {
+  const { report, clickDot, state, errors, exitCodes } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: false });
+  state.loadFileError = new Error('no renderer');
+
+  await clickDot();
+
+  assert.equal(errors.at(-1)[0], 'Unable to open the panel:');
+  assert.deepEqual(exitCodes, []);
+});
+
+test('a reopened full window starts again from a new chat until it reports', async () => {
+  const { report, clickDot, window, appHandlers, panelWindow, fullWindows } = await withFullWindow();
+  await report({ chatId: 'chat-7', busy: false });
+  window.close();
+  appHandlers.get('activate')();
+  await flush();
+  fullWindows()[0].readyToShow.handler();
+
+  await clickDot();
+
+  assert.equal(fullWindows().length, 0);
+  assert.deepEqual(panelWindow().sent.at(-1), ['chat:open', null]);
+});
+
+test.each([
+  ['the tray', 'linux', ({ trays }) => trays[0].contextMenu.template[1].click()],
+  ['a Dock click', 'darwin', ({ appHandlers }) => appHandlers.get('activate')()],
+  ['a second launch', 'darwin', ({ appHandlers }) => appHandlers.get('second-instance')({}, ['electron', '.'], '/cwd')],
+])('opening the full window from %s hides the panel', async (_name, platform, open) => {
+  const booted = await bootFull({ platform, argv: ['--fake-api'] });
+  booted.window.close();
+  booted.shortcuts[0][1]();
+  await flush();
+  assert.equal(booted.panelWindow().visibleNow, true);
+
+  open(booted);
+  await flush();
+
+  assert.equal(booted.panelWindow().visibleNow, false);
+  assert.equal(booted.fullWindows().length, 1);
+});
+
+test('opening the full window while it is already open also hides the panel', async () => {
+  const { shortcuts, appHandlers, panelWindow } = await withFullWindow();
+  shortcuts[0][1]();
+  await flush();
+
+  appHandlers.get('activate')();
+  await flush();
+
+  assert.equal(panelWindow().visibleNow, false);
+});

@@ -1169,3 +1169,54 @@ test('an open panel follows the choice made in another window, and its Settings 
   assert.equal(opaqueToggle(window).checked, false);
   assert.equal(reloads, 0);
 });
+
+// --- the full window tells main which chat it shows (S16) ----------------
+
+test('the full window reports its chat and whether a reply streams, each time that changes', async () => {
+  let finish;
+  const { window, calls } = mountApp({
+    streamMessage: (request, onDelta) => new Promise((resolve) => {
+      finish = () => resolve({ ok: true, data: { chat_id: 'remote-1', message_id: 'r1', message: 'Yanıt' } });
+    }),
+  });
+  assert.deepEqual(calls.activity, [{ chatId: null, busy: false }]);
+
+  const sending = send(window, 'Merhaba');
+  await flush();
+  const localId = JSON.parse(window.localStorage.getItem('deski.chats.v1'))[0].id;
+  assert.deepEqual(calls.activity.slice(1), [{ chatId: localId, busy: true }]);
+  finish();
+  await sending;
+  await flush();
+  assert.deepEqual(calls.activity.slice(2), [{ chatId: localId, busy: false }]);
+
+  window.document.querySelector('.sidebar__new-chat').click();
+  await flush();
+  assert.deepEqual(calls.activity.at(-1), { chatId: null, busy: false });
+});
+
+test('the full window reports the chat it opens from the sidebar, and none once that chat is deleted', async () => {
+  const { window, calls } = mountApp({}, { storage: storedChats(chat('a'), chat('b', { updatedAt: hoursAgo(2) })) });
+
+  window.document.querySelectorAll('.chat-item__title')[1].click();
+  await flush();
+  assert.deepEqual(calls.activity.at(-1), { chatId: 'b', busy: false });
+  window.document.querySelectorAll('.chat-item__delete')[1].click();
+  await flush();
+
+  assert.deepEqual(calls.activity.at(-1), { chatId: null, busy: false });
+});
+
+test('a bridge that fails to take the report does not stop the app', async () => {
+  const { window } = mountApp({ reportFullActivity: async () => { throw new Error('ipc'); } });
+
+  await send(window, 'Merhaba');
+
+  assert.match(messages(window), /Yanıt/);
+});
+
+test('the panel does not report: only the full window is asked about', async () => {
+  const { calls } = mountApp({ windowMode: 'panel' });
+
+  assert.deepEqual(calls.activity, []);
+});

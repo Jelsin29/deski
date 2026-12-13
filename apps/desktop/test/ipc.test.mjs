@@ -51,6 +51,7 @@ function setup() {
     setDotVisible: (sender, visible) => (dots.push(['visible', sender, visible]), visible),
     setPanelFullScreen: (sender, on) => (panels.push(['fullscreen', sender, on]), on),
     hidePanel: (sender) => panels.push(['hide', sender]),
+    reportFullActivity: (sender, report) => panels.push(['activity', sender, report]),
     expandPanel: (sender, chatId) => panels.push(['expand', sender, chatId]),
     holdPanel: (sender, held) => panels.push(['hold', sender, held]),
     activity: {
@@ -365,4 +366,22 @@ test('rejects app:locale from an untrusted sender', async () => {
   await assert.rejects(invoke('app:locale', { locale: 'es' }, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), /Rejected IPC call on app:locale/);
 
   assert.deepEqual(dots, []);
+});
+
+test('window:activity hands the validated report and its sender to the window layer', async () => {
+  const { invoke, panels } = setup();
+  const sender = { id: 'full' };
+
+  assert.deepEqual(await invoke('window:activity', { chatId: 'chat-1', busy: true, extra: 1 }, { ...trusted, sender }), { ok: true, data: undefined });
+
+  assert.deepEqual(panels, [['activity', sender, { chatId: 'chat-1', busy: true }]]);
+});
+
+test('window:activity rejects an invalid report, and an untrusted sender, without reaching the window layer', async () => {
+  const { invoke, panels } = setup();
+
+  assert.deepEqual(await invoke('window:activity', { chatId: 'a/b', busy: true }), INVALID);
+  await assert.rejects(invoke('window:activity', { chatId: null, busy: false }, {}), /Rejected IPC call on window:activity/);
+
+  assert.deepEqual(panels, []);
 });

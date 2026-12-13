@@ -81,6 +81,7 @@ export function createDeskiApi(
     hidePanel: () => invoke('panel:hide'),
     expandPanel: (chatId) => invoke('panel:expand', { chatId }),
     holdPanel: (held) => invoke('panel:hold', { held }),
+    reportFullActivity: (activity) => invoke('window:activity', activity),
     setPanelFullScreen: (on) => invoke('panel:fullscreen', { on }),
     reportLocale: (locale) => invoke('app:locale', { locale }),
     getShortcut: () => invoke('shortcut:get'),

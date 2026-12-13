@@ -2,7 +2,7 @@ import type * as Electron from 'electron';
 import type * as NodeFs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, ShortcutChangeEvent, WindowMode } from '../shared/deski-api.js';
+import type { BackendMode, ChatOpenEvent, DotVisibilityEvent, FullWindowActivity, ShortcutChangeEvent, WindowMode } from '../shared/deski-api.js';
 import { createBackendClient } from './backend-client.ts';
 import { createDot } from './dot.ts';
 import { createDotState } from './dot-state.ts';
@@ -143,6 +143,11 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
 
   // The full window, while the user has it open.
   let mainWindow: Electron.BrowserWindow | null = null;
+  // What the full window last reported: its chat, and whether a reply streams in it.
+  let fullActivity: FullWindowActivity = { chatId: null, busy: false };
+  // A dot click found a reply still streaming in the full window: it is hidden and
+  // closes, handing its chat to the panel, once that reply has been saved.
+  let swapPending = false;
 
   const dot = createDot({
     screen,
@@ -184,6 +189,9 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
 
   /** Shows the full window, bringing the open one to the front or creating it. */
   async function openFullWindow(): Promise<void> {
+    // The panel and the full window are never shown together, and the user asked for this one.
+    panel.hide();
+    swapPending = false;
     if (mainWindow !== null && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -193,7 +201,25 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     await createWindow();
   }
 
+  /** Whether the user can see the full window; a minimized one is not open for this purpose. */
+  const fullWindowShown = (): boolean => mainWindow !== null && !mainWindow.isDestroyed() && mainWindow.isVisible();
+
+  /** A dot click with the full window open: it goes away and the panel takes over its chat. */
+  function swapForPanel(): void {
+    if (fullActivity.busy) {
+      // Closing now would drop the reply that is still arriving: the window hides, and the swap finishes when it settles.
+      swapPending = true;
+      mainWindow?.hide();
+      return;
+    }
+    swapPending = false;
+    const { chatId } = fullActivity;
+    mainWindow?.close();
+    void panel.show().then(() => panel.send(CHAT_OPEN, chatId)).catch(panelFailed);
+  }
+
   async function createWindow(): Promise<void> {
+    fullActivity = { chatId: null, busy: false };
     const window = secureWindow('full', {
       width: 1120,
       height: 760,
@@ -210,6 +236,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
     mainWindow = window;
     window.on('closed', () => {
       mainWindow = null;
+      swapPending = false;
       // Linux trays are not guaranteed to exist, so without the dot there would
       // be nothing left to bring Deski back from; macOS and Windows keep running.
       if (host.platform === 'linux' && !(floating && dot.isVisible())) app.quit();
@@ -255,7 +282,10 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         if (!dot.owns(sender)) return;
         // An offline dot promises to retry the connection when it is clicked.
         if (dotState.get().kind === 'offline') checkBackend();
-        togglePanel();
+        // A swap that waits for a reply owns the dot until it finishes.
+        if (swapPending) return;
+        if (fullWindowShown()) swapForPanel();
+        else togglePanel();
       },
       dotVisible: dot.isVisible,
       setDotVisible: (sender, visible) => {
@@ -271,10 +301,14 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       },
       expandPanel: (sender, chatId) => {
         if (!panel.owns(sender)) return;
-        panel.hide();
         void openFullWindow()
           .then(() => mainWindow?.webContents.send(CHAT_OPEN, chatId))
           .catch(failStartup);
+      },
+      reportFullActivity: (sender, activity) => {
+        if (mainWindow === null || mainWindow.isDestroyed() || sender !== mainWindow.webContents) return;
+        fullActivity = activity;
+        if (swapPending && !activity.busy) swapForPanel();
       },
       shortcutInfo: shortcutController.info,
       setShortcut: shortcutController.set,

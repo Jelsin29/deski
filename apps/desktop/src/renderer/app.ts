@@ -89,6 +89,8 @@ export function createApp(
   let chats: Chat[] = chatStore.load();
   let activeChatId: string | null = null;
   let turn: Turn = IDLE;
+  // The last chat and streaming state told to main, so only a change is reported.
+  let reportedActivity: { chatId: string | null; busy: boolean } | null = null;
   // A language change made mid-reply reloads once that turn has settled.
   let reloadPending = false;
   let view: View = 'chat';
@@ -231,7 +233,17 @@ export function createApp(
     return chats.find((chat) => chat.id === chatId) ?? null;
   }
 
+  /** Main swaps the full window for the panel on a dot click: it needs this window's chat and whether a reply is in flight. */
+  function reportActivity(): void {
+    if (api.windowMode !== 'full') return;
+    const activity = { chatId: activeChatId, busy: turn.kind === 'streaming' };
+    if (reportedActivity?.chatId === activity.chatId && reportedActivity.busy === activity.busy) return;
+    reportedActivity = activity;
+    ignoreFailure(api.reportFullActivity(activity));
+  }
+
   function render(): void {
+    reportActivity();
     sidebar.update({
       chats,
       activeChatId: view === 'chat' ? activeChatId : null,

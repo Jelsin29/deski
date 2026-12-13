@@ -41,6 +41,16 @@ export interface PanelExpandRequest {
   chatId: string | null;
 }
 
+/**
+ * What the full window tells main about itself: the chat it shows (null: a new
+ * one, not saved yet) and whether a reply is streaming in it. A dot click
+ * reads it to carry that chat over to the panel without cutting a reply off.
+ */
+export interface FullWindowActivity {
+  chatId: string | null;
+  busy: boolean;
+}
+
 export interface PanelHoldRequest {
   held: boolean;
 }
@@ -177,6 +187,7 @@ export interface IpcContract {
   'panel:hide': { request: undefined; response: ApiResult<void> };
   'panel:expand': { request: PanelExpandRequest; response: ApiResult<void> };
   'panel:hold': { request: PanelHoldRequest; response: ApiResult<void> };
+  'window:activity': { request: FullWindowActivity; response: ApiResult<void> };
   'app:locale': { request: LocaleReport; response: ApiResult<void> };
   'shortcut:get': { request: undefined; response: ApiResult<ShortcutInfo> };
   'shortcut:set': { request: ShortcutRequest; response: ApiResult<ShortcutOutcome> };
@@ -227,6 +238,8 @@ export interface DeskiApi {
   hidePanel(): Promise<ApiResult<void>>;
   /** Opens the full window on this chat and hides the panel. */
   expandPanel(chatId: string | null): Promise<ApiResult<void>>;
+  /** The full window tells main its chat and whether a reply streams; main ignores any other window. */
+  reportFullActivity(activity: FullWindowActivity): Promise<ApiResult<void>>;
   /** Tells main a file picker is open, so the focus it takes does not hide the panel. */
   holdPanel(held: boolean): Promise<ApiResult<void>>;
   /** Fills the panel's display work area, or restores its frame; resolves with the resulting state. */

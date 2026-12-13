@@ -4,6 +4,7 @@ import type {
   ChatChunkEvent,
   ChatReply,
   ChatStreamChunk,
+  FullWindowActivity,
   IpcChannel,
   IpcContract,
   LocaleReport,
@@ -19,6 +20,7 @@ import {
   parseDocumentId,
   parseDocumentRequest,
   parseDotVisibility,
+  parseFullWindowActivity,
   parseLocaleReport,
   parsePanelExpand,
   parsePanelFullScreen,
@@ -56,6 +58,8 @@ export interface WindowHost {
   hidePanel(sender: WebContents): void;
   expandPanel(sender: WebContents, chatId: string | null): void;
   holdPanel(sender: WebContents, held: boolean): void;
+  /** The full window reports its chat and whether a reply streams in it. */
+  reportFullActivity(sender: WebContents, activity: FullWindowActivity): void;
   /** Fills the panel's display or restores its frame; answers the resulting state. */
   setPanelFullScreen(sender: WebContents, on: boolean): boolean;
   activity: BackendActivity;
@@ -141,6 +145,10 @@ export function registerIpcHandlers(
   });
   handle('panel:hold', parsePanelHold, async ({ held }, event) => {
     host.holdPanel(event.sender, held);
+    return { ok: true, data: undefined };
+  });
+  handle('window:activity', parseFullWindowActivity, async (activity, event) => {
+    host.reportFullActivity(event.sender, activity);
     return { ok: true, data: undefined };
   });
   handle('app:locale', parseLocaleReport, async ({ locale }) => {

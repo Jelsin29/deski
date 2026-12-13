@@ -80,7 +80,9 @@ again.
   chat. A menu bar or tray icon and a global shortcut do the same. Launching
   Deski shows only the dot and the tray; the full window opens from the tray,
   the panel's expand button, a Dock click or a second launch (with the dot
-  hidden, a launch shows only the tray).
+  hidden, a launch shows only the tray). Clicking the dot while the full window
+  is open closes it and shows the panel on the same chat, so the two are never
+  on screen together.
   On native Wayland (Hyprland) the dot and panel are skipped and the tray and
   full window remain; GNOME Wayland runs under XWayland. Details:
   [apps/desktop/README.md](apps/desktop/README.md#quick-access-dot-panel-and-tray).

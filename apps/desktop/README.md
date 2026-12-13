@@ -227,6 +227,19 @@ Deski can be reached without opening the full window. The design is
   the same preload. All of them load the same `index.html`, so the trusted-sender check in `ipc.ts`
   (exact URL, top frame) covers them all. Channels that act on one window (`dot:*`, `panel:*`) also
   ignore any caller that is not that window.
+- **Dot click with the full window open.** The panel and the full window are never shown together:
+  every way of opening the full window (panel expand, tray **Open full window**, Dock click, second
+  launch without `--toggle`) hides the panel first. The reverse also holds: a dot click while the full
+  window is visible closes it and shows the panel beside the dot on the chat the full window had open
+  (an unsaved new chat opens a new one). The full window reports its chat and whether a reply is
+  streaming to main on `window:activity` (validated like the other channels, and only the full window's
+  report counts), after each change of either; main keeps the last one and asks nothing back. If a reply
+  is still streaming, closing would cut it off (the stream is tied to that window's renderer), so the
+  window only hides, the dot shows *working*, and the swap finishes when the full window reports the reply saved;
+  the panel then opens on the finished chat. Further dot clicks during that wait are ignored, and opening
+  the full window again (tray, Dock, second launch) cancels the swap. A minimized full window does not
+  count as open: the dot click toggles the panel as before and leaves it minimized. With the full
+  window closed, the dot toggles the panel as always.
 - **Closing the full window.** macOS and Windows keep running (dot, panel, tray). Linux keeps
   running only while the dot is shown, because tray icons are not guaranteed there (GNOME has none
   by default); otherwise closing the last window quits.
@@ -304,7 +317,8 @@ Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relyin
    buttons show tooltips; *Full screen* (or `Ctrl+Shift+F`) fills the work area of that display with a
    centered reading column, and `Esc` restores the panel before a second `Esc` hides it. The eye
    hides the dot; the shortcut then opens the panel at the right edge of the display under the pointer. Clicking the
-   dot while the panel is open closes it instead of closing and reopening it.
+   dot while the panel is open closes it instead of closing and reopening it. With the full window open, clicking the
+   dot closes the full window and shows the panel on the same chat (a reply still streaming finishes first).
 4. **Panel**: send a message and watch the reply stream. The dot ring turns while it streams. With
    another app in front, finish a reply: the dot shows a red badge with `1`; opening the panel clears it.
 5. **Attach** a file with the paperclip: the native picker opens and the panel stays open afterwards

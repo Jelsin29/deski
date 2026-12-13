@@ -31,6 +31,10 @@ function createBridge(calls, overrides) {
       calls.reported.push(locale);
       return { ok: true, data: undefined };
     },
+    reportFullActivity: async (activity) => {
+      calls.activity.push(activity);
+      return { ok: true, data: undefined };
+    },
     hidePanel: async () => {
       calls.panel.push(['hide']);
       return { ok: true, data: undefined };
@@ -121,7 +125,7 @@ export function mountApp(overrides = {}, { storage = {}, confirm = () => true, n
   for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
 
   const alerts = [];
-  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [], dot: [], dotVisibility: [], shortcuts: [], shortcutChange: [], reported: [] };
+  const calls = { messages: [], locales: [], moves: [], settings: [], tokens: [], deleted: [], alerts, panel: [], openChat: [], dot: [], dotVisibility: [], shortcuts: [], shortcutChange: [], reported: [], activity: [] };
   createApp(window.document.getElementById('app'), createBridge(calls, overrides), window.localStorage, {
     confirm,
     alert: (message) => alerts.push(message),
