@@ -13,6 +13,7 @@ local FastAPI backend that listens only on your computer (loopback).
 
 - [Quick start](#quick-start)
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [How it works](#how-it-works)
 - [Repository layout](#repository-layout)
 - [Commands](#commands)
@@ -97,6 +98,24 @@ again.
   language and falls back to English. You can choose a language in
   **Settings → Appearance**. All user-facing strings live in
   `apps/desktop/src/renderer/i18n/`.
+
+## Screenshots
+
+The full window keeps recent chats in the sidebar. This example shows a
+finished reply from the demo API on macOS.
+
+![Deski in dark mode with chat history and a completed English demo reply](docs/images/full-window-dark.png)
+
+Click the floating dot to chat beside your other windows. The ring around the
+dot turns while Deski streams a reply.
+
+| Light | Dark |
+| --- | --- |
+| ![Light panel streaming a reply about the attached q3-report.txt beside the working dot](docs/images/panel-streaming-light.png) | ![Dark panel showing the attachment chip and a reply in progress beside the working dot](docs/images/panel-streaming-dark.png) |
+
+See the [dot states and expanded panel](apps/desktop/README.md#dot-states-and-panel-sizes),
+[language examples](apps/desktop/README.md#languages) and
+[settings](apps/desktop/README.md#appearance-and-settings).
 
 ## How it works
 

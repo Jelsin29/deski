@@ -217,6 +217,27 @@ Deski can be reached without opening the full window. The design is
   running only while the dot is shown, because tray icons are not guaranteed there (GNOME has none
   by default); otherwise closing the last window quits.
 
+### Dot states and panel sizes
+
+From left to right, the dot is idle, working, waiting for your attention
+after an unread reply, or offline.
+
+![Deski logo alone, with a progress ring, with a red unread count of one, and in gray with a cross](../../docs/images/dot-states-dark.png)
+
+The compact panel opens beside the dot. These examples combine separate
+captures of the two windows on a plain background.
+
+| Light | Dark |
+| --- | --- |
+| ![Light panel with q3-report.txt and a streaming reply beside the dot](../../docs/images/panel-streaming-light.png) | ![Dark panel with the attached report and the dot's working ring](../../docs/images/panel-streaming-dark.png) |
+
+**Full screen** fills the display's work area. Press `Esc` to return to the
+compact panel, then `Esc` again to hide it.
+
+| Light | Dark |
+| --- | --- |
+| ![Expanded light panel with the completed report chat in a centered column](../../docs/images/panel-fullscreen-light.png) | ![Expanded dark panel with the report chat and composer across the work area](../../docs/images/panel-fullscreen-dark.png) |
+
 ### Platform support and limits
 
 | | macOS | Windows | Linux X11 | Linux GNOME Wayland (XWayland) | Linux native Wayland (Hyprland, forced) |
@@ -325,6 +346,21 @@ rebuilt; if a reply is streaming, the reload waits until that turn settles. `sta
 navigation except to the page's own URL, which is what `location.reload()` raises. To add a language,
 add a catalog typed as `Messages`, register it in `i18n/index.ts` and `features/settings/language.ts`.
 
+The demo API replies in the language of the window that sent the message.
+
+| English | Español | Türkçe |
+| --- | --- | --- |
+| ![English full window showing a completed demo reply](../../docs/images/full-window-en-light.png) | ![Spanish full window with Nuevo chat and a Spanish demo reply](../../docs/images/full-window-es-light.png) | ![Turkish full window with Yeni sohbet and a Turkish demo reply](../../docs/images/full-window-tr-light.png) |
+
+## Appearance and settings
+
+**Settings** groups the provider and model, API key, appearance and keyboard
+shortcut on one page. The demo runs with the key field empty.
+
+| Light | Dark |
+| --- | --- |
+| ![Light settings page with OpenAI selected, an empty key field and the Option+Space shortcut](../../docs/images/settings-light.png) | ![Dark settings page showing model selection, an empty API key field, language and shortcut controls](../../docs/images/settings-dark.png) |
+
 ## Design system
 
 `styles/tokens.css` is the only place with raw colors, sizes and timings; light
@@ -370,6 +406,13 @@ assert behavior; do not add coverage ignore comments.
 
 The UI was also checked by launching the app on macOS against the fake API in
 light and dark themes, and the dot, drag, panel, blur, expand and unread badge were driven in a real
-Electron run there over the Chrome DevTools Protocol (`--remote-debugging-port`). The macOS tray entry
-and the physical global shortcut were not observed. Windows and Linux were not verified (see the manual check list above), and no
-installer or signing is configured.
+Electron run there over the Chrome DevTools Protocol (`--remote-debugging-port`).
+On macOS 27.2.1, simulated system keystrokes toggled the panel from Finder
+with `Option+K`. The default `Option+Space` was unreliable with another app
+responding to it. The tray menu remains unverified. Windows and Linux were
+not verified (see the manual check list above), and no installer or signing
+is configured.
+
+In demo mode, opening a completed panel chat in the full window kept its
+title but cleared its messages. Returning from Settings to a finished chat
+also cleared the messages. These observations apply to the fake API.
