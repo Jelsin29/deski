@@ -1,4 +1,4 @@
-import type { ApiResult, ChatResponse, Settings } from '../shared/deski-api.js';
+import type { ApiResult, ChatResponse, ChatSummary, DocumentResponse, HistoryMessage, Settings } from '../shared/deski-api.js';
 import type { Locale } from '../shared/locale.ts';
 import type { BackendClient } from './backend-client.ts';
 
@@ -70,6 +70,19 @@ export function composeDemoReply(message: string, documentNames: readonly string
   ].join('\n\n');
 }
 
+const TITLE_MAX_LENGTH = 48;
+
+/** The chat's title: the first line of its first message, shortened like the app does. */
+function deriveTitle(message: string): string {
+  const firstLine = message.trim().split('\n')[0]!.replace(/\s+/g, ' ').trim();
+  return firstLine.length > TITLE_MAX_LENGTH ? `${firstLine.slice(0, TITLE_MAX_LENGTH - 1).trimEnd()}…` : firstLine;
+}
+
+interface DemoChat {
+  summary: ChatSummary;
+  messages: HistoryMessage[];
+}
+
 export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions = {}): BackendClient {
   let settings: Settings = { provider: 'openai', model: 'gpt-5' };
   let documentCount = 0;
@@ -77,6 +90,33 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
   const configuredTokens = new Set<string>();
   const documentNames = new Map<string, string>();
   let messageCount = 0;
+  let userMessageCount = 0;
+  // Everything the demo streamed stays here, so every window that asks for
+  // the chats or their messages sees what was actually said.
+  const chats = new Map<string, DemoChat>();
+
+  function remember(
+    chatId: string,
+    request: { message: string; documentIds: string[] },
+    response: ChatResponse,
+  ): void {
+    const now = new Date().toISOString();
+    const chat = chats.get(chatId) ?? {
+      summary: { chat_id: chatId, title: deriveTitle(request.message), created_at: now, updated_at: now },
+      messages: [],
+    };
+    const documents = request.documentIds.flatMap((documentId): DocumentResponse[] => {
+      const name = documentNames.get(documentId);
+      return name === undefined ? [] : [{ document_id: documentId, document_name: name }];
+    });
+    chat.messages.push(
+      { message_id: `demo-user-${++userMessageCount}`, role: 'user', content: request.message, created_at: now, documents },
+      { message_id: response.message_id, role: 'assistant', content: response.message, created_at: now, documents: [] },
+    );
+    chat.summary = { ...chat.summary, updated_at: now };
+    chats.delete(chatId);
+    chats.set(chatId, chat);
+  }
 
   function reply(
     message: string,
@@ -99,11 +139,13 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
   return {
     health: async () => ok({ status: 'ok' }),
     async streamMessage({ message, chat_id, document_ids }, onDelta, locale) {
-      const response = reply(message, chat_id, document_ids ?? [], locale);
+      const documentIds = document_ids ?? [];
+      const response = reply(message, chat_id, documentIds, locale);
       for (const chunk of splitIntoChunks(response.message)) {
         await wait(wordDelayMs);
         onDelta(chunk);
       }
+      remember(response.chat_id, { message, documentIds }, response);
       return ok(response);
     },
     async uploadDocument({ document_name }) {
@@ -127,8 +169,12 @@ export function createFakeBackendClient({ wordDelayMs = 35 }: FakeBackendOptions
     getTokenStatus: async () => ok((['anthropic', 'openai', 'deepseek'] as const).map((provider) => ({
       provider, configured: configuredTokens.has(provider),
     }))),
-    listChats: async () => ok([]),
-    getChatMessages: async () => ok([]),
-    deleteChat: async () => ok(undefined),
+    // `remember` re-inserts a chat on every turn, so the map runs oldest to most recently active.
+    listChats: async () => ok([...chats.values()].map(({ summary }) => summary).reverse()),
+    getChatMessages: async (chatId) => ok([...(chats.get(chatId)?.messages ?? [])]),
+    async deleteChat(chatId) {
+      chats.delete(chatId);
+      return ok(undefined);
+    },
   };
 }

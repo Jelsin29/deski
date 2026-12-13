@@ -3,7 +3,7 @@ import { brandMark } from '../../components/atoms/brand-mark.ts';
 import { h } from '../../dom.ts';
 import { setLocale, t } from '../../i18n/index.ts';
 import { loadLanguagePreference, resolveLocale } from '../settings/language.ts';
-import { loadThemePreference, resolveTheme } from '../settings/theme.ts';
+import { THEME_STORAGE_KEY, loadThemePreference, resolveTheme } from '../settings/theme.ts';
 
 type DotApi = Pick<DeskiApi, 'moveWindow' | 'activateDot' | 'onDotState'>;
 
@@ -32,11 +32,17 @@ export function createDotView(
   document.documentElement.lang = locale;
   document.documentElement.dataset.window = 'dot';
   const systemDark = win.matchMedia('(prefers-color-scheme: dark)');
-  const preference = loadThemePreference(storage);
+  let preference = loadThemePreference(storage);
   const applyTheme = (): void => {
     document.documentElement.dataset.theme = resolveTheme(preference, systemDark.matches);
   };
   systemDark.addEventListener('change', applyTheme);
+  // A theme chosen in another window applies here too.
+  win.addEventListener('storage', (event) => {
+    if (event.key !== THEME_STORAGE_KEY) return;
+    preference = loadThemePreference(storage);
+    applyTheme();
+  });
   applyTheme();
 
   // Best effort: a lost call only leaves the dot where it is or the click unanswered.

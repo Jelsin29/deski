@@ -26,12 +26,14 @@ import {
 import { sendMessage } from './features/chat/send-message.ts';
 import type { PendingAttachment } from './features/documents/attachments.ts';
 import {
+  THEME_STORAGE_KEY,
   loadThemePreference,
   resolveTheme,
   saveThemePreference,
   type ThemePreference,
 } from './features/settings/theme.ts';
 import {
+  LANGUAGE_STORAGE_KEY,
   loadLanguagePreference,
   resolveLocale,
   saveLanguagePreference,
@@ -173,6 +175,18 @@ export function createApp(
     if (event.key === CHAT_STORAGE_KEY && canMergeRemote(turn)) {
       chats = chatStore.load();
       render();
+    }
+  });
+  // Theme and language are shared by every window: a change made in another
+  // one applies the theme now and reloads for the language once no reply streams.
+  win.addEventListener('storage', (event) => {
+    if (event.key === THEME_STORAGE_KEY) {
+      themePreference = loadThemePreference(storage);
+      settingsPage.showTheme(themePreference);
+      applyTheme();
+    } else if (event.key === LANGUAGE_STORAGE_KEY && loadLanguagePreference(storage) !== languagePreference) {
+      reloadPending = true;
+      reloadWhenIdle();
     }
   });
   api.onOpenChat((chatId) => {

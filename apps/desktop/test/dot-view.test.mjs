@@ -220,3 +220,15 @@ test('a failed bridge call never breaks the dot', async () => {
 
   assert.ok(button.isConnected);
 });
+
+test('follows a theme chosen in another window and ignores other storage changes', () => {
+  const { window } = setup();
+  const storageEvent = (key) => Object.assign(new window.Event('storage'), { key });
+
+  window.localStorage.setItem('deski.theme', 'dark');
+  window.dispatchEvent(storageEvent('deski.chats.v1'));
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+
+  window.dispatchEvent(storageEvent('deski.theme'));
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+});

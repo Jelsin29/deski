@@ -46,6 +46,8 @@ export interface SettingsPageView {
   element: HTMLElement;
   /** Reloads backend state each time the page is shown. */
   open(): Promise<void>;
+  /** Shows the theme another window chose, so the picker never disagrees with the window. */
+  showTheme(theme: ThemePreference): void;
 }
 
 function section(title: string, description: HTMLElement, body: HTMLElement): HTMLElement {
@@ -411,5 +413,9 @@ export function createSettingsPage(api: SettingsApi, options: SettingsPageOption
 
   selectProvider(provider);
   renderShortcut();
-  return { element, open };
+  const themeInputs = Array.from(appearanceBody.querySelectorAll<HTMLInputElement>('input[name="theme"]'));
+  const showTheme = (theme: ThemePreference): void => {
+    for (const input of themeInputs) input.checked = input.value === theme;
+  };
+  return { element, open, showTheme };
 }

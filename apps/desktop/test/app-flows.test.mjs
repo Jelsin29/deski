@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { createApp } from '../src/renderer/app.ts';
+import { createFakeBackendClient } from '../src/main/fake-backend.ts';
 import { installDom } from './support/dom.mjs';
 import { FIXED_NOW, flush, mountApp, send } from './support/mount-app.mjs';
 
@@ -992,4 +993,123 @@ test('an orphan delete that keeps failing is retried once per focus and never re
 
   assert.deepEqual(deleted, ['r1', 'r1', 'r1']);
   assert.deepEqual(titles(window), []);
+});
+
+/** A bridge whose chat calls are answered by the real demo backend, as in `npm run dev:fake`. */
+function demoBackendBridge() {
+  const backend = createFakeBackendClient({ wordDelayMs: 0 });
+  return {
+    streamMessage: (request, onDelta, locale) => backend.streamMessage(request, onDelta, locale),
+    listChats: () => backend.listChats(),
+    getChatMessages: (chatId) => backend.getChatMessages(chatId),
+    deleteChat: (chatId) => backend.deleteChat(chatId),
+  };
+}
+const messageTexts = (window) => [...window.document.querySelectorAll('.message')].length;
+
+test('a demo conversation is still complete when the chat is opened again', async () => {
+  const { window } = mountApp(demoBackendBridge());
+  await send(window, 'Draft a launch checklist.');
+  assert.equal(messageTexts(window), 2);
+
+  window.document.querySelector('.chat-item__title').click();
+  await flush();
+
+  assert.equal(messageTexts(window), 2);
+  assert.match(messages(window), /Draft a launch checklist\./);
+});
+
+test('a demo conversation survives opening Settings and returning to the chat', async () => {
+  const { window } = mountApp(demoBackendBridge());
+  await send(window, 'Draft a launch checklist.');
+
+  window.document.querySelector('.nav-button').click();
+  await flush();
+  window.document.querySelector('.settings-page .page-header button').click();
+  await flush();
+
+  assert.equal(messageTexts(window), 2);
+});
+
+/** Another window of the same app saved a preference: the browser tells this one with a `storage` event. */
+function changeFromAnotherWindow(window, key, value) {
+  window.localStorage.setItem(key, value);
+  window.dispatchEvent(Object.assign(new window.Event('storage'), { key, newValue: value }));
+}
+
+test('a theme chosen in another window is applied here without a reload', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { reload: () => { reloads += 1; } });
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+
+  changeFromAnotherWindow(window, 'deski.theme', 'dark');
+
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+  assert.equal(reloads, 0);
+});
+
+test('a theme change keeps following the other window afterwards, including back to the system theme', async () => {
+  const { window, systemTheme } = mountApp();
+  systemTheme.set(true);
+
+  changeFromAnotherWindow(window, 'deski.theme', 'light');
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+
+  changeFromAnotherWindow(window, 'deski.theme', 'system');
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+});
+
+test('a language chosen in another window reloads this one', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.language', 'en');
+
+  assert.equal(reloads, 1);
+});
+
+test('a language chosen in another window waits for a streaming reply to finish', async () => {
+  let reloads = 0;
+  let finish;
+  const { window } = mountApp(
+    { streamMessage: () => new Promise((resolve) => { finish = resolve; }) },
+    { reload: () => { reloads += 1; } },
+  );
+  await send(window, 'Merhaba');
+
+  changeFromAnotherWindow(window, 'deski.language', 'en');
+  assert.equal(reloads, 0);
+
+  finish({ ok: true, data: { chat_id: 'remote-1', message_id: 'r1', message: 'Yanıt' } });
+  await flush();
+  assert.equal(reloads, 1);
+});
+
+test('storage events for other keys change neither theme nor language', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.something', 'dark');
+
+  assert.equal(window.document.documentElement.dataset.theme, 'light');
+  assert.equal(reloads, 0);
+});
+
+test('the theme picker in Settings shows the theme another window chose', async () => {
+  const { window } = mountApp();
+  const checked = () => window.document.querySelector('input[name="theme"]:checked').value;
+  assert.equal(checked(), 'system');
+
+  changeFromAnotherWindow(window, 'deski.theme', 'dark');
+
+  assert.equal(checked(), 'dark');
+});
+
+test('a language set to what this window already shows does not reload it', async () => {
+  let reloads = 0;
+  const { window } = mountApp({}, { storage: { 'deski.language': 'en' }, reload: () => { reloads += 1; } });
+
+  changeFromAnotherWindow(window, 'deski.language', 'en');
+
+  assert.equal(reloads, 0);
 });
