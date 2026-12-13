@@ -10,6 +10,7 @@ import { t } from '../i18n/index.ts';
 export interface ChatPageHandlers {
   onSubmit(text: string, attachments: PendingAttachment[]): void;
   onToggleSidebar(): void;
+  onFilePicker?(open: boolean): void;
 }
 
 export interface ChatPageState {
@@ -34,7 +35,7 @@ function hasFiles(event: DragEvent): boolean {
 export function createChatPage(handlers: ChatPageHandlers, backendMode: BackendMode): ChatPageView {
   const title = h('h1', { className: 'page-header__title' });
   const messageList = createMessageList();
-  const composer = createComposer({ onSubmit: handlers.onSubmit });
+  const composer = createComposer({ onSubmit: handlers.onSubmit, onFilePicker: handlers.onFilePicker });
   const dropOverlay = h('div', { className: 'drop-overlay', text: t.chat.dropFiles, attrs: { hidden: true } });
 
   const element = h(

@@ -38,9 +38,24 @@ function setup() {
     deleteChat: record('deleteChat'),
   };
   const moves = [];
-  const moveWindow = (sender, position) => moves.push([sender, position]);
-  registerIpcHandlers(backend, { handle: (channel, handler) => handlers.set(channel, handler) }, rendererUrl, moveWindow);
-  return { calls, moves, invoke: (channel, input, event = trusted) => handlers.get(channel)(event, input) };
+  const dots = [];
+  const panels = [];
+  const activity = [];
+  const host = {
+    moveWindow: (sender, position) => moves.push([sender, position]),
+    activateDot: (sender) => dots.push(['activate', sender]),
+    dropDot: (sender) => dots.push(['drop', sender]),
+    hidePanel: (sender) => panels.push(['hide', sender]),
+    expandPanel: (sender, chatId) => panels.push(['expand', sender, chatId]),
+    holdPanel: (sender, held) => panels.push(['hold', sender, held]),
+    activity: {
+      streamStarted: () => activity.push(['started']),
+      streamSettled: (reply) => activity.push(['settled', reply]),
+      healthChecked: (result) => activity.push(['health', result]),
+    },
+  };
+  registerIpcHandlers(backend, { handle: (channel, handler) => handlers.set(channel, handler) }, rendererUrl, host);
+  return { calls, moves, dots, panels, activity, backend, invoke: (channel, input, event = trusted) => handlers.get(channel)(event, input) };
 }
 
 const SPOOFED_SENDERS = [
@@ -73,6 +88,11 @@ test.each([
   ['chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'de' }],
   ['window:move', { dx: 1.5, dy: 2 }],
   ['window:move', undefined],
+  ['panel:expand', undefined],
+  ['panel:expand', { chatId: '' }],
+  ['panel:expand', { chatId: 5 }],
+  ['panel:hold', { held: 'yes' }],
+  ['panel:hold', undefined],
   ['documents:upload', { document_name: '', content: 'x' }],
   ['tokens:save', { provider: 'gemini', apiKey: 'k' }],
   ['chats:messages', ''],
@@ -171,3 +191,103 @@ test('stops sending chunks once the sender is destroyed', async () => {
 
   assert.deepEqual(sent, [['chat:chunk', { streamId: 's1', delta: 'a' }]]);
 });
+
+test.each([
+  ['dot:activate', 'activate'],
+  ['dot:drop', 'drop'],
+])('%s tells the host which web contents sent it', async (channel, action) => {
+  const { dots, invoke } = setup();
+  const sender = { id: 'dot' };
+
+  const result = await invoke(channel, undefined, { ...trusted, sender });
+
+  assert.deepEqual(result, { ok: true, data: undefined });
+  assert.deepEqual(dots, [[action, sender]]);
+});
+
+test.each(['dot:activate', 'dot:drop'])('rejects %s from an untrusted sender', async (channel) => {
+  const { dots, invoke } = setup();
+
+  await assert.rejects(invoke(channel, undefined, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), new RegExp(`Rejected IPC call on ${channel}`));
+
+  assert.deepEqual(dots, []);
+});
+
+test('reports a chat stream to the activity tracker from start to settled reply', async () => {
+  const { activity, invoke } = setup();
+  const sender = { isDestroyed: () => false, send() {} };
+
+  await invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'en' }, { ...trusted, sender });
+
+  assert.deepEqual(activity, [['started'], ['settled', { ok: true, data: 'stream' }]]);
+});
+
+test('settles the activity tracker even when the stream throws', async () => {
+  const { activity, backend, invoke } = setup();
+  backend.streamMessage = async () => {
+    throw new Error('boom');
+  };
+
+  await assert.rejects(
+    invoke('chat:stream', { streamId: 's1', chat: { message: 'hi' }, locale: 'en' }, { ...trusted, sender: { isDestroyed: () => false, send() {} } }),
+    /boom/,
+  );
+
+  assert.deepEqual(activity, [['started'], ['settled', undefined]]);
+});
+
+test('does not report an invalid stream request as activity', async () => {
+  const { activity, invoke } = setup();
+
+  await invoke('chat:stream', { streamId: '', chat: { message: 'hi' }, locale: 'en' });
+
+  assert.deepEqual(activity, []);
+});
+
+test('reports a health check result to the activity tracker', async () => {
+  const { activity, invoke } = setup();
+
+  await invoke('backend:health');
+
+  assert.deepEqual(activity, [['health', { ok: true, data: 'health' }]]);
+});
+
+test('panel:hide tells the host which web contents sent it', async () => {
+  const { panels, invoke } = setup();
+  const sender = { id: 'panel' };
+
+  const result = await invoke('panel:hide', undefined, { ...trusted, sender });
+
+  assert.deepEqual(result, { ok: true, data: undefined });
+  assert.deepEqual(panels, [['hide', sender]]);
+});
+
+test.each([['chat-1'], [null]])('panel:expand carries the chat %j to open in the full window', async (chatId) => {
+  const { panels, invoke } = setup();
+  const sender = { id: 'panel' };
+
+  const result = await invoke('panel:expand', { chatId }, { ...trusted, sender });
+
+  assert.deepEqual(result, { ok: true, data: undefined });
+  assert.deepEqual(panels, [['expand', sender, chatId]]);
+});
+
+test.each([[true], [false]])('panel:hold %s reaches the host', async (held) => {
+  const { panels, invoke } = setup();
+  const sender = { id: 'panel' };
+
+  await invoke('panel:hold', { held }, { ...trusted, sender });
+
+  assert.deepEqual(panels, [['hold', sender, held]]);
+});
+
+test.each([['panel:hide', undefined], ['panel:expand', { chatId: null }], ['panel:hold', { held: true }]])(
+  'rejects %s from an untrusted sender',
+  async (channel, payload) => {
+    const { panels, invoke } = setup();
+
+    await assert.rejects(invoke(channel, payload, { senderFrame: { url: 'file:///tmp/other.html', parent: null } }), new RegExp(`Rejected IPC call on ${channel}`));
+
+    assert.deepEqual(panels, []);
+  },
+);

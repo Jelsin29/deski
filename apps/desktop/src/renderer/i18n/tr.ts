@@ -80,6 +80,18 @@ export const tr = {
       dark: 'Koyu',
     },
   },
+  panel: {
+    expand: 'Tam pencerede aç',
+    close: 'Paneli kapat',
+    hintToggle: 'göster veya gizle',
+    hintExpand: 'tam pencere',
+  },
+  dot: {
+    idle: 'Deski, hızlı sohbeti aç',
+    working: 'Deski yanıt yazıyor',
+    attention: (count: number) => `Deski, ${count} okunmamış`,
+    offline: 'Deski çevrimdışı, yeniden denemek için tıklayın',
+  },
   errors: {
     offline: "Backend'e ulaşılamıyor. Sunucunun çalıştığından emin olun.",
     timeout: 'Backend yanıt vermeyi bıraktı. Bağlantıyı kontrol edip tekrar deneyin.',

@@ -81,6 +81,18 @@ export const es: Messages = {
       dark: 'Oscuro',
     },
   },
+  panel: {
+    expand: 'Abrir en ventana completa',
+    close: 'Cerrar panel',
+    hintToggle: 'mostrar u ocultar',
+    hintExpand: 'ventana completa',
+  },
+  dot: {
+    idle: 'Deski, abrir chat rápido',
+    working: 'Deski está respondiendo',
+    attention: (count: number) => `Deski, ${count} sin leer`,
+    offline: 'Deski sin conexión, haz clic para reintentar',
+  },
   errors: {
     offline: 'No se puede conectar con el backend. Comprueba que el servidor esté en marcha.',
     timeout: 'El backend dejó de responder. Revisa la conexión e inténtalo de nuevo.',

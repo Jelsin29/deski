@@ -1,4 +1,4 @@
-import { LOCALES, type Locale } from '../../../shared/locale.ts';
+import { LOCALES, localeFromTags, type Locale } from '../../../shared/locale.ts';
 
 // Language is a per-device UI preference, stored locally like the theme.
 export { LOCALES, type Locale };
@@ -22,11 +22,5 @@ export function saveLanguagePreference(storage: KeyValueStorage, preference: Lan
 
 /** `system` picks the first system language whose base subtag is supported (`es-AR` -> `es`), else English. */
 export function resolveLocale(preference: LanguagePreference, systemLanguages: readonly string[]): Locale {
-  if (preference !== 'system') return preference;
-  for (const language of systemLanguages) {
-    const base = language.split('-')[0]!.toLowerCase();
-    const match = LOCALES.find((locale) => locale === base);
-    if (match) return match;
-  }
-  return 'en';
+  return preference === 'system' ? localeFromTags(systemLanguages) : preference;
 }

@@ -38,6 +38,7 @@ const ICON_PATHS = {
     'M12 16h.01',
   ],
   check: ['M20 6 9 17l-5-5'],
+  expand: ['M15 3h6v6', 'M9 21H3v-6', 'm21 3-7 7', 'm3 21 7-7'],
 } satisfies Record<string, string[]>;
 
 export type IconName = keyof typeof ICON_PATHS;

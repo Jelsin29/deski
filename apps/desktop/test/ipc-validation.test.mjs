@@ -5,6 +5,8 @@ import {
   parseChatId,
   parseChatRequest,
   parseChatStreamRequest,
+  parsePanelExpand,
+  parsePanelHold,
   parseWindowOffset,
   parseDocumentRequest,
   parseSettingsPatch,
@@ -118,4 +120,26 @@ test('treats the whitespace the backend rejects as blank, including U+0085', () 
     assert.equal(parseChatId(blank), null, JSON.stringify(blank));
   }
   assert.deepEqual(parseChatRequest({ message: '\u0085a' })?.message, '\u0085a');
+});
+
+test.each([
+  [{ chatId: 'chat-1' }, { chatId: 'chat-1' }],
+  [{ chatId: null }, { chatId: null }],
+])('accepts the panel expand request %j', (input, expected) => {
+  assert.deepEqual(parsePanelExpand(input), expected);
+});
+
+test.each([[undefined], [null], ['chat-1'], [{}], [{ chatId: '' }], [{ chatId: 'a/b' }], [{ chatId: 3 }], [[]]])(
+  'rejects the panel expand request %j',
+  (input) => {
+    assert.equal(parsePanelExpand(input), null);
+  },
+);
+
+test.each([[true], [false]])('accepts the panel hold request held=%s', (held) => {
+  assert.deepEqual(parsePanelHold({ held, extra: 1 }), { held });
+});
+
+test.each([[undefined], [true], [{}], [{ held: 'true' }], [{ held: 1 }]])('rejects the panel hold request %j', (input) => {
+  assert.equal(parsePanelHold(input), null);
 });

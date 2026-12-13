@@ -72,6 +72,12 @@ again.
 - **Chat history** stored in a local SQLite database. It is listed newest first
   in the sidebar, and a chat can be deleted.
 - **Settings** for provider, model, API key, light or dark theme and language.
+- **Quick access.** A floating Deski dot on the desktop opens a compact chat
+  panel beside it; a menu bar or tray icon and the global shortcut
+  (`Alt+Space`, `Ctrl+Alt+Space` on Windows) do the same, and the panel can be
+  expanded into the full window on the same chat. On Linux Wayland the dot and
+  panel are skipped and the tray and full window remain. See
+  [apps/desktop/README.md](apps/desktop/README.md#quick-access-dot-panel-and-tray).
 - **Demo mode** (`--fake-api`) for UI work without a backend.
 - **Turkish, English and Spanish UI.** By default the app follows the system
   language and falls back to English. You can choose a language in
@@ -191,7 +197,14 @@ Run the checks that cover your change before you open a PR. Details are in
 - Provider keys are lost when the backend restarts (in-memory store).
 - Documents are sent whole. There is no retrieval (RAG) pipeline, because the
   earlier one was removed as unused and remains in git history.
-- It is verified on macOS only.
+- It is verified on macOS only. The floating dot, panel, tray and shortcut
+  follow the same code on Windows and Linux but are untested there; a manual
+  check list is in [apps/desktop/README.md](apps/desktop/README.md#manual-check-list-windows-and-linux).
+- On Linux Wayland an app cannot place a window or keep it on top, so the dot
+  and panel are not offered there; Deski uses the tray icon and the full window.
+- The dot works with `npm run dev`, which starts the backend for the app. The
+  desktop app does not start the backend itself yet, so launched on its own it
+  shows the dot as offline until a backend is running.
 
 ## Documentation map
 

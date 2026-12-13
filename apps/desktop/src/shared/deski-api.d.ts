@@ -36,9 +36,36 @@ export interface WindowOffset {
   dy: number;
 }
 
+/** Which chat the panel was showing when the user expanded it; null is a conversation with no chat yet. */
+export interface PanelExpandRequest {
+  chatId: string | null;
+}
+
+export interface PanelHoldRequest {
+  held: boolean;
+}
+
 export interface ChatStreamChunk {
   streamId: string;
   delta: string;
+}
+
+/**
+ * Which surface a window is: the `full` app window, the compact quick-chat
+ * `panel`, or the small floating `dot`. Main passes it to the preload.
+ */
+export type WindowMode = 'full' | 'panel' | 'dot';
+
+/**
+ * What the floating dot shows: `working` while a reply streams, `attention`
+ * when replies or errors arrived while nobody was looking (`unread` counts
+ * them), `offline` when the backend cannot be reached, `idle` otherwise.
+ */
+export type DotStateKind = 'idle' | 'working' | 'attention' | 'offline';
+
+export interface DotState {
+  kind: DotStateKind;
+  unread: number;
 }
 
 /** `fake` means the development stand-in API answers instead of FastAPI. */
@@ -93,6 +120,11 @@ export interface IpcContract {
   'chats:messages': { request: string; response: ApiResult<HistoryMessage[]> };
   'chats:delete': { request: string; response: ApiResult<void> };
   'window:move': { request: WindowOffset; response: ApiResult<void> };
+  'dot:activate': { request: undefined; response: ApiResult<void> };
+  'dot:drop': { request: undefined; response: ApiResult<void> };
+  'panel:hide': { request: undefined; response: ApiResult<void> };
+  'panel:expand': { request: PanelExpandRequest; response: ApiResult<void> };
+  'panel:hold': { request: PanelHoldRequest; response: ApiResult<void> };
 }
 
 export type IpcChannel = keyof IpcContract;
@@ -100,10 +132,19 @@ export type IpcChannel = keyof IpcContract;
 /** Main → renderer event carrying one streamed piece of a reply. */
 export type ChatChunkEvent = 'chat:chunk';
 
+/** Main → full window event: show this chat (null: a new one). */
+export type ChatOpenEvent = 'chat:open';
+
+/** Main → dot window event carrying the state to draw. */
+export type DotStateEvent = 'dot:state';
+
 /** The narrow API that the preload script exposes as `window.deski`. */
 export interface DeskiApi {
   readonly platform: string;
   readonly backendMode: BackendMode;
+  readonly windowMode: WindowMode;
+  /** The global shortcut that toggles the panel, or null when it could not be registered. */
+  readonly shortcut: string | null;
   checkHealth(): Promise<ApiResult<HealthStatus>>;
   /** Calls `onDelta` for every piece of the reply, then resolves with the full reply. */
   streamMessage(request: ChatRequest, onDelta: (delta: string) => void, locale: Locale): Promise<ChatReply>;
@@ -118,4 +159,18 @@ export interface DeskiApi {
   deleteChat(chatId: string): Promise<ApiResult<void>>;
   /** Shifts the window; used by the macOS headers, whose native drag regions do not work. */
   moveWindow(offset: WindowOffset): Promise<ApiResult<void>>;
+  /** The floating dot was clicked. */
+  activateDot(): Promise<ApiResult<void>>;
+  /** The floating dot was released after a drag: main snaps it to an edge and remembers where. */
+  dropDot(): Promise<ApiResult<void>>;
+  /** Hides the panel (Escape). */
+  hidePanel(): Promise<ApiResult<void>>;
+  /** Opens the full window on this chat and hides the panel. */
+  expandPanel(chatId: string | null): Promise<ApiResult<void>>;
+  /** Tells main a file picker is open, so the focus it takes does not hide the panel. */
+  holdPanel(held: boolean): Promise<ApiResult<void>>;
+  /** Calls `listener` with each chat main asks this window to show; returns how to stop. */
+  onOpenChat(listener: (chatId: string | null) => void): () => void;
+  /** Calls `listener` with every dot state main sends; returns how to stop. */
+  onDotState(listener: (state: DotState) => void): () => void;
 }

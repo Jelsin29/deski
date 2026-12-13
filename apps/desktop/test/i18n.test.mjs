@@ -127,7 +127,7 @@ test('uses the browser languages and window reload when the environment gives no
   const window = installDom();
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   Object.defineProperty(window.navigator, 'languages', { value: ['es-MX'] });
-  const api = { platform: 'linux', backendMode: 'fake' };
+  const api = { platform: 'linux', backendMode: 'fake', onOpenChat: () => () => {} };
 
   createApp(window.document.getElementById('app'), api, window.localStorage);
   assert.equal(window.document.documentElement.lang, 'es');

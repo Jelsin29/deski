@@ -3,13 +3,28 @@
 import { contextBridge, ipcRenderer, type IpcRenderer, type IpcRendererEvent } from 'electron';
 import type {
   ChatChunkEvent,
+  ChatOpenEvent,
   ChatStreamChunk,
   DeskiApi,
+  DotState,
+  DotStateEvent,
   IpcChannel,
   IpcContract,
+  WindowMode,
 } from '../shared/deski-api.js';
 
 const CHAT_CHUNK: ChatChunkEvent = 'chat:chunk';
+const DOT_STATE: DotStateEvent = 'dot:state';
+const CHAT_OPEN: ChatOpenEvent = 'chat:open';
+const SHORTCUT_PREFIX = '--deski-shortcut=';
+const WINDOW_MODES: readonly WindowMode[] = ['full', 'panel', 'dot'];
+
+/** The mode main passed with `--deski-window-mode=`; anything unknown is the full window. */
+function windowModeOf(argv: readonly string[]): WindowMode {
+  const prefix = '--deski-window-mode=';
+  const value = argv.find((argument) => argument.startsWith(prefix))?.slice(prefix.length);
+  return WINDOW_MODES.find((mode) => mode === value) ?? 'full';
+}
 
 export interface PreloadEnvironment {
   argv: readonly string[];
@@ -33,6 +48,8 @@ export function createDeskiApi(
   return {
     platform,
     backendMode: argv.includes('--deski-backend-mode=fake') ? 'fake' : 'live',
+    windowMode: windowModeOf(argv),
+    shortcut: argv.find((argument) => argument.startsWith(SHORTCUT_PREFIX))?.slice(SHORTCUT_PREFIX.length) ?? null,
     checkHealth: () => invoke('backend:health'),
     async streamMessage(chat, onDelta, locale) {
       const streamId = newStreamId();
@@ -56,6 +73,21 @@ export function createDeskiApi(
     getChatMessages: (chatId) => invoke('chats:messages', chatId),
     deleteChat: (chatId) => invoke('chats:delete', chatId),
     moveWindow: (offset) => invoke('window:move', offset),
+    activateDot: () => invoke('dot:activate'),
+    dropDot: () => invoke('dot:drop'),
+    hidePanel: () => invoke('panel:hide'),
+    expandPanel: (chatId) => invoke('panel:expand', { chatId }),
+    holdPanel: (held) => invoke('panel:hold', { held }),
+    onOpenChat(listener) {
+      const onOpen = (_event: IpcRendererEvent, chatId: string | null): void => listener(chatId);
+      ipc.on(CHAT_OPEN, onOpen);
+      return () => void ipc.removeListener(CHAT_OPEN, onOpen);
+    },
+    onDotState(listener) {
+      const onState = (_event: IpcRendererEvent, state: DotState): void => listener(state);
+      ipc.on(DOT_STATE, onState);
+      return () => void ipc.removeListener(DOT_STATE, onState);
+    },
   };
 }
 

@@ -594,6 +594,7 @@ test('without an injected environment the app confirms and warns through the win
   const bridge = {
     platform: 'darwin',
     backendMode: 'live',
+    onOpenChat: () => () => {},
     listChats: async () => ({ ok: true, data: [] }),
     deleteChat: async () => failure('offline'),
     streamMessage: async () => failure('offline'),
@@ -614,6 +615,7 @@ test('without an injected environment a new message still gets an id and a send 
   const bridge = {
     platform: 'darwin',
     backendMode: 'fake',
+    onOpenChat: () => () => {},
     streamMessage: async () => failure('offline'),
   };
   createApp(window.document.getElementById('app'), bridge, window.localStorage);
