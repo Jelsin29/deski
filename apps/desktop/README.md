@@ -3,7 +3,8 @@
 An Electron chat client for the Deski backend, inspired by Ollama's desktop UI:
 a chat history sidebar, a composer that accepts files, streamed replies and a
 settings page for choosing the AI provider (OpenAI, Anthropic, or DeepSeek),
-model, API key, theme and language (Turkish, English or Spanish). The renderer is framework-free TypeScript.
+model, API key, theme and language (Turkish, English or Spanish). A floating dot, a tray icon and a
+global shortcut give quick access to a compact chat panel. The renderer is framework-free TypeScript.
 
 ## Requirements and commands
 
@@ -51,7 +52,18 @@ src/
 │                           shared at runtime by main validation and renderer inputs
 ├── main/                   privileged Electron process
 │   ├── main.ts             composition root: hands Electron and process globals to startup.ts
-│   ├── startup.ts          window lifecycle and security restrictions (Electron injected)
+│   ├── startup.ts          composition of the windows, tray, shortcut and IPC (Electron injected)
+│   ├── secure-window.ts    the hardening every window gets (sandbox, isolation, denied navigation)
+│   ├── dot.ts              floating dot window: position memory, drag drop, state
+│   ├── dot-memory.ts       what the dot remembers per display (pure)
+│   ├── dot-state.ts        idle / working / attention / offline from backend activity (pure)
+│   ├── panel.ts            compact panel window: placement, hide on blur
+│   ├── placement.ts        screen geometry for the dot and the panel (pure)
+│   ├── tray.ts             tray entry and menu
+│   ├── shortcut.ts         global shortcut registration
+│   ├── platform.ts         Wayland detection
+│   ├── labels.ts           the few strings main shows itself (tray menu)
+│   ├── state-file.ts       the small JSON file the dot keeps in the data folder
 │   ├── ipc.ts              IPC handlers (trusted sender check + validation)
 │   ├── ipc-validation.ts   payload validation mirroring the backend bounds
 │   ├── backend-client.ts   typed HTTP client for /api/v1
@@ -61,13 +73,15 @@ src/
 │                           cannot load local modules
 └── renderer/               UI, no Node.js access
     ├── app.ts              application state and view switching; clock, ids, confirm
-    │                       and alert are injectable with browser defaults
-    ├── features/           pure logic: chat history, Markdown, documents, settings
+    │                       and alert are injectable with browser defaults; also the
+    │                       compact panel layout (`windowMode` `panel`)
+    ├── features/           pure logic: chat history, Markdown, documents, settings,
+    │                       dot (the floating dot view), panel (shortcut key caps)
     ├── components/         atoms → molecules → organisms (Atomic Design)
     ├── pages/              chat and settings pages
     ├── i18n/               every user-facing string: tr.ts (source of the `Messages` shape),
     │                       en.ts, es.ts (typed against it), index.ts (active locale `t`, `setLocale`)
-    └── styles/             tokens.css (design tokens), base, components, layout
+    └── styles/             tokens.css (design tokens), base, components, layout, dot
 ```
 
 Data flows one way: the renderer calls `window.deski`, the preload forwards the
@@ -109,6 +123,107 @@ the renderer. Settings reads token configuration status without exposing keys.
 Live requests can return 503 when local storage, profile authorization, or the
 selected chat provider is unavailable. The health check reports process liveness only.
 
+## Quick access: dot, panel and tray
+
+Deski can be reached without opening the full window. The design is
+`design/deski-dot/02-floating-dot.html`.
+
+- **Floating dot.** A small frameless, transparent, always-on-top window shows the brand mark. It
+  never takes focus when clicked. Drag it anywhere: it is moved by the pointer's relative travel
+  through `window:move` (the same technique as the macOS headers) and on release `dot:drop` snaps it
+  to the nearer side edge and remembers the position **per display** in `dot.json` in the app data
+  folder (`app.getPath('userData')`; `dot-memory.ts` validates the file and keeps a stale position on
+  screen). A click toggles the panel. It follows the screen: a removed display or a resolution
+  change moves it back into view.
+- **States.** The main process derives them (`dot-state.ts`) from the backend traffic it already
+  sees and sends them to the dot: **working** while a reply streams (ring turns), **attention** when
+  a reply or an error finished while neither the full window nor the panel was in front (red badge
+  with the unread count; clears when either is focused or shown), **offline** when the backend is
+  unreachable (greyed with a cross; clicking retries the health check), otherwise idle. The
+  backend is probed at launch, on a click while offline, and by every stream; it is not polled.
+- **Compact panel.** The same renderer in window mode `panel` (`--deski-window-mode=panel` read by
+  the preload): no sidebar or settings, a compact header (new chat, open in full window, close), the
+  composer and a shortcut hint. It opens beside the dot on the side with room (flipping near screen
+  edges), or in the top-right corner of the display under the cursor when the dot is hidden. `Esc` or
+  losing focus hides it. `⌘↵` / `Ctrl+Enter` expands to the full window on the same chat (the chat
+  is local, so the full window reads it from `localStorage`; chats saved by one window appear in the
+  other through the `storage` event, but never while a reply is streaming). `⌘N` / `Ctrl+N` starts a new chat. The native
+  file picker would blur the panel, so the attach button tells main (`panel:hold`) to ignore that one
+  blur. On macOS the panel is a non-activating `NSPanel` (`type: 'panel'`): it takes the keyboard
+  without activating Deski or pulling the full window forward. A click that blurs the panel and
+  arrives as a toggle within 300 ms is treated as the same gesture, so it does not reopen it.
+- **Tray.** A monochrome template glyph on macOS (`assets/tray/trayTemplate.png` and `@2x`,
+  generated by `node apps/desktop/scripts/make-tray-icons.mjs` from the ring, stem and dot of
+  `assets/logo.svg`; the test fails if the committed files drift from the script). Windows and Linux
+  have no template images and their panels are light or dark independently of the app, so they use
+  the colored app icon. A click toggles the panel and a right click opens the menu on macOS and
+  Windows; on Linux appindicator trays emit no click, so the menu opens on any click. Menu: Open
+  Deski (panel), Open full window, Show or Hide floating dot (remembered), Quit.
+- **Global shortcut.** `Alt+Space` (`Ctrl+Alt+Space` on Windows, where `Alt+Space` is the window
+  menu) toggles the panel. If it cannot be registered (another app holds it, or the system refuses)
+  the failure is logged and Deski carries on; the registered shortcut is passed to the renderer
+  (`--deski-shortcut=`) so the hint only shows a shortcut that works.
+- **Security.** Every window goes through `secure-window.ts`: sandbox, context isolation, no Node.js
+  or webviews, denied new windows, redirects and navigation (reloading the page stays allowed) and
+  the same preload. All of them load the same `index.html`, so the trusted-sender check in `ipc.ts`
+  (exact URL, top frame) covers them all. Channels that act on one window (`dot:*`, `panel:*`) also
+  ignore any caller that is not that window.
+- **Closing the full window.** macOS and Windows keep running (dot, panel, tray). Linux keeps
+  running only while the dot is shown, because tray icons are not guaranteed there (GNOME has none
+  by default); otherwise closing the last window quits.
+
+### Platform support and limits
+
+| | macOS | Windows | Linux X11 | Linux Wayland |
+| --- | --- | --- | --- | --- |
+| Floating dot, always on top | yes (over full-screen apps too) | yes | yes | **no** |
+| Compact panel beside the dot | yes | yes | yes | **no** |
+| Global shortcut | `Alt+Space` | `Ctrl+Alt+Space` | `Alt+Space` | **not registered** |
+| Tray icon | menu bar template | colored icon | colored icon (needs a tray host) | colored icon (needs a tray host) |
+| Verified here | **yes** | no | no | no |
+
+Wayland compositors do not let an application position its own windows or keep them on top, and
+global shortcuts need a desktop portal Electron does not enable by default. `platform.ts` treats a
+Linux session as Wayland when `XDG_SESSION_TYPE=wayland`, unless `--ozone-platform=x11` (or
+`--ozone-platform-hint=x11`, or `ELECTRON_OZONE_PLATFORM_HINT=x11`) forces XWayland, which can place
+windows; `--ozone-platform=wayland` forces the degraded mode. There Deski opens no dot or panel and
+registers no shortcut: the tray menu is Open Deski (the full window) and Quit, and the dot is not
+probed. On any platform the tray may be hidden by the desktop (GNOME without an extension); the dot
+or the full window are then the way in.
+
+### Manual check list: Windows and Linux
+
+Only macOS was exercised with a real Electron run (dot, drag, panel, blur, expand, states). Run this on
+Windows 10/11 and on Linux X11 and Wayland with `npm run dev:fake` before relying on it there:
+
+1. **Dot appears** at the bottom-right of the primary display, above other windows, with no taskbar
+   entry. Clicking it does not take focus from the app you were typing in.
+2. **Drag** the dot (press, move, release): it follows the pointer without running away, rests
+   against the nearer side edge and stays there after quitting and relaunching. Drag it to a second
+   display and relaunch: it returns to that display. Unplug that display: it moves back into view.
+3. **Click** the dot: the panel opens beside it (flipping to the other side near the screen edge),
+   with focus in the composer. Click again, press `Esc`, or click another app: it hides. Clicking the
+   dot while the panel is open closes it instead of closing and reopening it.
+4. **Panel**: send a message and watch the reply stream. The dot ring turns while it streams. With
+   another app in front, finish a reply: the dot shows a red badge with `1`; opening the panel clears it.
+5. **Attach** a file with the paperclip: the native picker opens and the panel stays open afterwards
+   (on Windows and Linux the picker takes the focus, so this is the case most likely to need work).
+6. **Expand** with the header button and with `Ctrl+Enter`: the full window opens on the same chat.
+7. **Shortcut**: `Ctrl+Alt+Space` (Windows) or `Alt+Space` (Linux) toggles the panel from any app. With
+   another app holding the shortcut, Deski still starts, logs the failure, and the panel hint shows no
+   shortcut.
+8. **Tray**: the icon is visible and legible on both a light and a dark taskbar. Windows: click toggles
+   the panel, right click opens the menu. Linux: any click opens the menu. Open Deski, Open full window,
+   Hide floating dot (and Show floating dot again, also after a relaunch), and Quit all work.
+9. **Offline**: start with `npm run dev:desktop` and no backend: the dot is greyed with a cross. Start the
+   backend and click the dot: it returns to normal.
+10. **Closing** the full window: Windows keeps running in the tray; Linux keeps running while the dot
+    is shown and quits when it is hidden.
+11. **Wayland session**: no dot and no panel appear, no shortcut is registered, the tray menu has only
+    Open Deski and Quit, and closing the window quits. Then launch with `--ozone-platform=x11`: the dot
+    and panel return.
+12. **High DPI / mixed scale factors** (Windows): the dot is not clipped and its badge is fully visible.
+
 ## Window dragging (macOS)
 
 macOS hides the native title bar (`titleBarStyle: 'hiddenInset'`), so the `.titlebar-drag`
@@ -147,8 +262,8 @@ Icons are inline SVG paths adapted from Lucide (ISC License).
 
 ## Security
 
-The window keeps context isolation and sandboxing on and Node.js integration and
-webviews off. Navigation (other than reloading the page itself), redirects, new windows and permission requests are
+Every window (full, panel and floating dot; see Quick access) keeps context isolation and
+sandboxing on and Node.js integration and webviews off. Navigation (other than reloading the page itself), redirects, new windows and permission requests are
 denied. The CSP allows only local scripts, styles and images and denies network
 connections, so all HTTP traffic goes through the main process. IPC handlers
 accept calls only from the bundled `file://` page and validate every payload
@@ -181,4 +296,7 @@ HTML and lcov reports are written to `coverage/`. New code needs tests that
 assert behavior; do not add coverage ignore comments.
 
 The UI was also checked by launching the app on macOS against the fake API in
-light and dark themes. Windows and Linux were not verified, and no installer or signing is configured.
+light and dark themes, and the dot, drag, panel, blur, expand and unread badge were driven in a real
+Electron run there over the Chrome DevTools Protocol (`--remote-debugging-port`). The macOS tray entry
+and the physical global shortcut were not observed. Windows and Linux were not verified (see the manual check list above), and no
+installer or signing is configured.

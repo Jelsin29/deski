@@ -25,7 +25,12 @@ export interface TrayOptions {
   /** Full-color icon for the other platforms. */
   appIconPath: string;
   labels: MainLabels;
-  dotVisible: boolean;
+  /**
+   * Whether the floating dot is shown, or null when this system cannot float
+   * windows (Wayland): then the menu offers neither the dot nor a second way
+   * to the full window, which Open Deski already is.
+   */
+  dotVisible: boolean | null;
   /** The registered global shortcut, shown beside Open Deski; null when there is none. */
   shortcut: string | null;
   actions: TrayActions;
@@ -55,6 +60,7 @@ export function createTray(
   const tray = new Tray(icon);
   tray.setToolTip(labels.tooltip);
 
+  const floating = dotVisible !== null;
   const buildMenu = (dotShown: boolean): Electron.Menu =>
     Menu.buildFromTemplate([
       {
@@ -63,12 +69,16 @@ export function createTray(
         // Only displayed: the shortcut itself is registered globally, once.
         ...(shortcut === null ? {} : { accelerator: shortcut, registerAccelerator: false }),
       },
-      { label: labels.openFullWindow, click: actions.openFullWindow },
-      { label: dotShown ? labels.hideDot : labels.showDot, click: actions.toggleDot },
+      ...(floating
+        ? [
+            { label: labels.openFullWindow, click: actions.openFullWindow },
+            { label: dotShown ? labels.hideDot : labels.showDot, click: actions.toggleDot },
+          ]
+        : []),
       { type: 'separator' },
       { label: labels.quit, click: actions.quit },
     ]);
-  let menu = buildMenu(dotVisible);
+  let menu = buildMenu(dotVisible ?? false);
   if (platform === 'linux') {
     tray.setContextMenu(menu);
   } else {
@@ -77,6 +87,7 @@ export function createTray(
   }
   return {
     setDotVisible(visible) {
+      if (!floating) return;
       menu = buildMenu(visible);
       // Appindicator trays only see a menu that is set again.
       if (platform === 'linux') tray.setContextMenu(menu);

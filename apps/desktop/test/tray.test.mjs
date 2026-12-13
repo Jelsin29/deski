@@ -159,3 +159,18 @@ test('shows no shortcut when none could be registered', () => {
 
   assert.equal('accelerator' in events.contextMenu.template[0], false);
 });
+
+test.each(['darwin', 'win32', 'linux'])('%s without floating windows offers only Open Deski and Quit', (platform) => {
+  const { events } = setup(platform, null);
+  const menu = platform === 'linux' ? events.contextMenu : (events.handlers.get('right-click')(), events.popups[0]);
+
+  assert.deepEqual(menu.template.map((item) => item.label), ['Open Deski', undefined, 'Quit Deski']);
+});
+
+test('setting the dot on a tray that has none changes nothing', () => {
+  const { events, tray } = setup('linux', null);
+
+  tray.setDotVisible(true);
+
+  assert.deepEqual(events.contextMenu.template.map((item) => item.label), ['Open Deski', undefined, 'Quit Deski']);
+});

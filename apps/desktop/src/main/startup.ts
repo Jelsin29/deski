@@ -11,6 +11,7 @@ import { registerIpcHandlers } from './ipc.ts';
 import { mainLabels } from './labels.ts';
 import { createSecureWindow } from './secure-window.ts';
 import { createPanel } from './panel.ts';
+import { supportsFloatingWindows } from './platform.ts';
 import { registerPanelShortcut } from './shortcut.ts';
 import { createStateFile, type StateFile } from './state-file.ts';
 import { createTray } from './tray.ts';
@@ -72,6 +73,9 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
   const backendMode: BackendMode = host.argv.includes('--fake-api') ? 'fake' : 'live';
 
   const log = host.log ?? console;
+  // Wayland cannot place a window or keep it on top: without the dot and the
+  // panel, the tray and the full window are what is left.
+  const floating = supportsFloatingWindows(host.platform, host.env, host.argv);
   // Known once the shortcut is registered, which happens before any panel opens.
   let shortcut: string | null = null;
   const secureWindow = (mode: WindowMode, options: Electron.BrowserWindowConstructorOptions) =>
@@ -146,7 +150,7 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       mainWindow = null;
       // Linux trays are not guaranteed to exist, so without the dot there would
       // be nothing left to bring Deski back from; macOS and Windows keep running.
-      if (host.platform === 'linux' && !dot.isVisible()) app.quit();
+      if (host.platform === 'linux' && !(floating && dot.isVisible())) app.quit();
     });
     window.on('focus', dotState.acknowledge);
     window.once('ready-to-show', () => window.show());
@@ -175,8 +179,9 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
         : createBackendClient(loopbackBackendUrl(host.env.DESKI_BACKEND_URL), host.fetch, profileToken);
     const checkBackend = (): void => void backend.health().then(dotState.healthChecked);
     const reopen = (): void => void openFullWindow().catch(failStartup);
-    const togglePanel = (): void =>
-      void panel.toggle().catch((error: unknown) => log.error('Unable to open the panel:', error));
+    const togglePanel = floating
+      ? (): void => void panel.toggle().catch((error: unknown) => log.error('Unable to open the panel:', error))
+      : reopen;
     registerIpcHandlers(backend, ipcMain, RENDERER_URL, {
       moveWindow: (sender, { dx, dy }) => {
         const window = BrowserWindow.fromWebContents(sender);
@@ -209,17 +214,19 @@ export function startDeski(electron: ElectronMain, host: HostEnvironment): void 
       activity: dotState,
     });
     app.dock?.setIcon(ICON_PATH);
-    shortcut = registerPanelShortcut(globalShortcut, host.platform, togglePanel, log);
+    if (floating) shortcut = registerPanelShortcut(globalShortcut, host.platform, togglePanel, log);
     await createWindow();
-    // The dot is a convenience: failing to open it must not take the app down.
-    await dot.open().catch((error: unknown) => log.error('Unable to open the floating dot:', error));
-    checkBackend();
+    if (floating) {
+      // The dot is a convenience: failing to open it must not take the app down.
+      await dot.open().catch((error: unknown) => log.error('Unable to open the floating dot:', error));
+      checkBackend();
+    }
     const tray = createTray(electron, {
       platform: host.platform,
       templateIconPath: TRAY_TEMPLATE_PATH,
       appIconPath: ICON_PATH,
       labels: mainLabels([app.getLocale()]),
-      dotVisible: dot.isVisible(),
+      dotVisible: floating ? dot.isVisible() : null,
       shortcut,
       actions: {
         activate: togglePanel,

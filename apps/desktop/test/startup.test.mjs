@@ -1111,3 +1111,64 @@ test('a reply streamed while the panel is open is not unread, and opening the pa
   assert.deepEqual(dotWindow().sent.at(-1)[1], { kind: 'idle', unread: 0 });
   assert.equal(panelWindow().visibleNow, true);
 });
+
+// --- Wayland: no positioning, no always-on-top --------------------------------
+
+const wayland = { env: { XDG_SESSION_TYPE: 'wayland' }, platform: 'linux', argv: ['--fake-api'] };
+
+test('on Wayland there is no floating dot and no panel, and no shortcut is registered', async () => {
+  const { windows, shortcuts, dotWindow, panelWindow, errors, fullWindows } = await boot(wayland);
+
+  assert.equal(dotWindow(), undefined);
+  assert.equal(panelWindow(), undefined);
+  assert.equal(windows.length, 1);
+  assert.equal(fullWindows().length, 1);
+  assert.deepEqual(shortcuts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('on Wayland the full window is told of no shortcut', async () => {
+  const { window } = await boot(wayland);
+
+  assert.deepEqual(window.options.webPreferences.additionalArguments, ['--deski-backend-mode=fake', '--deski-window-mode=full']);
+});
+
+test('on Wayland the tray offers only Open Deski, which opens the full window, and Quit', async () => {
+  const { trays, window } = await boot(wayland);
+  window.minimized = true;
+
+  const [open, separator, quit] = trays[0].contextMenu.template;
+  open.click();
+
+  assert.deepEqual([open.label, separator.type, quit.label], ['Open Deski', 'separator', 'Quit Deski']);
+  assert.equal(window.minimized, false);
+  assert.equal(window.focused, 1);
+});
+
+test('on Wayland closing the window quits, since a tray is not guaranteed there', async () => {
+  const { window, state } = await boot(wayland);
+
+  window.close();
+
+  assert.equal(state.quits, 1);
+});
+
+test('on Wayland nothing probes the backend for a dot that is not there', async () => {
+  const requests = [];
+  await boot({ ...wayland, argv: [], fetchImpl: async (url) => (requests.push(url), Response.json({ status: 'ok' })) });
+
+  assert.deepEqual(requests, []);
+});
+
+test('on a Wayland session forced onto X11 the dot and panel are back', async () => {
+  const { dotWindow, shortcuts } = await boot({ ...wayland, argv: ['--fake-api', '--ozone-platform=x11'] });
+
+  assert.ok(dotWindow());
+  assert.equal(shortcuts.length, 1);
+});
+
+test('an X11 session keeps the dot', async () => {
+  const { dotWindow } = await boot({ platform: 'linux', env: { XDG_SESSION_TYPE: 'x11' }, argv: ['--fake-api'] });
+
+  assert.ok(dotWindow());
+});
